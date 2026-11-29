@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   CalendarClock,
@@ -22,33 +22,23 @@ import {
 import {NavLink, Outlet, useLocation, useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {
-  getAuthStatus,
   getUnifiedGroupsUnread,
   logoutUser,
   updateMyTheme,
 } from '@/api/client';
-import type {ChatAssignmentSummary, User} from '@/api/types';
 import {LanguageToggle} from '@/components/language-toggle';
 import {AvatarMenu} from '@/components/layout/avatar-menu';
 import {Button} from '@/components/ui/button';
 import {NotificationControls} from '@/features/notifications/notification-controls';
 import {formatNavUnreadCount, shouldShowNavUnreadBadge} from '@/features/chat/chat-ui-helpers';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
-import {onWsBatch, type WsEvent} from '@/lib/events';
-import {syncLiveQueryBatch, syncLiveQueryCache} from '@/lib/live-query-sync';
+import {useLiveCoordinator} from '@/lib/live-coordinator';
 import {readNavRailExpanded, writeNavRailExpanded} from '@/lib/nav-rail';
 import {useI18n} from '@/lib/i18n';
-import {
-  extractIncomingAlertData,
-  formatUnreadTabTitle,
-  getBrowserNotificationPermission,
-  playIncomingMessageChime,
-  shouldAlertIncomingChat,
-  useNotificationPrefsStore,
-} from '@/lib/notifications';
+import {formatUnreadTabTitle} from '@/lib/notifications';
 import {cn} from '@/lib/utils';
 import {wsClient} from '@/lib/ws';
-import {hasSameAccessScope, hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
+import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
 
 export function AppShell() {
   const navigate = useNavigate();
@@ -59,8 +49,6 @@ export function AppShell() {
   const theme = useAuthStore((s) => s.theme);
   const setThemeLocal = useAuthStore((s) => s.setThemeLocal);
   const clearSession = useAuthStore((s) => s.clearSession);
-  const soundEnabled = useNotificationPrefsStore((s) => s.soundEnabled);
-  const browserEnabled = useNotificationPrefsStore((s) => s.browserEnabled);
   const [mobileOpen, setMobileOpen] = useState(false);
   // P2-3 (decision 16): the desktop rail is collapsible and defaults to
   // collapsed (62px, icons only, as before); the choice persists.
@@ -72,12 +60,6 @@ export function AppShell() {
   useEffect(() => {
     writeNavRailExpanded(railExpanded);
   }, [railExpanded]);
-  const notifiedIdsRef = useRef<Set<string>>(new Set());
-  const lifecycleMapRef = useRef<Map<string, Pick<ChatAssignmentSummary, 'status' | 'assigned_user_id'>>>(
-    new Map(),
-  );
-  const mutedKeysRef = useRef<Set<string>>(new Set());
-
   const canReadChats = hasUserPermission(user, 'chats:read');
   const canReadGroups = hasUserPermission(user, 'groups:read');
 
@@ -89,7 +71,6 @@ export function AppShell() {
     },
   }));
   const totalUnread = unreadQuery.data?.total_unread ?? 0;
-  const accounts = unreadQuery.data?.accounts ?? [];
 
   const groupsUnreadQuery = useQuery({
     queryKey: ['unified-groups-unread'],
@@ -101,27 +82,6 @@ export function AppShell() {
   const totalGroupsUnread = groupsUnreadQuery.data?.total_unread ?? 0;
 
   useEffect(() => {
-    const rows = unreadQuery.data?.data;
-    if (!rows) return;
-    const next = new Map<string, Pick<ChatAssignmentSummary, 'status' | 'assigned_user_id'>>();
-    for (const chat of rows) {
-      if (chat.lifecycle) {
-        next.set(`${chat.device_id}::${chat.jid}`, {
-          status: chat.lifecycle.status,
-          assigned_user_id: chat.lifecycle.assigned_user_id,
-        });
-      }
-    }
-    lifecycleMapRef.current = next;
-    const nextMuted = new Set<string>();
-    for (const k of unreadQuery.data?.muted_keys ?? []) {
-      nextMuted.add(k);
-      nextMuted.add(k.toLowerCase());
-    }
-    mutedKeysRef.current = nextMuted;
-  }, [unreadQuery.data]);
-
-  useEffect(() => {
     if (typeof document === 'undefined') return;
     const baseTitle = `${t.appName} — ${t.appSubtitle}`;
     document.title = formatUnreadTabTitle(totalUnread, baseTitle);
@@ -130,142 +90,16 @@ export function AppShell() {
     };
   }, [t.appName, t.appSubtitle, totalUnread]);
 
-  // skipCacheSync is set by handleLiveBatch, which already applied the whole
-  // batch's cache patches (with one coalesced inbox invalidation) up front.
-  const handleLiveEvent = useEffectEvent((event: WsEvent, skipCacheSync = false) => {
-    if (!user) return;
-    const code = (event.code || '').toUpperCase();
-    if (code === 'USER_ACCESS_UPDATED') {
-      if (event.device_id) return;
-      const update = (nextUser: User) => {
-        const current = useAuthStore.getState().user;
-        if (current?.id !== nextUser.id) return;
-        const accessChanged = !hasSameAccessScope(current, nextUser);
-        useAuthStore.getState().setUser(nextUser);
-        if (accessChanged) void queryClient.resetQueries();
-      };
-      const payloadUser = (event.result as {user?: User} | null)?.user;
-      if (payloadUser?.id === user.id) {
-        update(payloadUser);
-      } else {
-        void getAuthStatus().then((status) => {
-          if (status.authenticated && status.user) update(status.user);
-        }).catch(() => {
-          // Keep the current session until its next successful refresh.
-        });
-      }
-      return;
-    }
-    if (!skipCacheSync) syncLiveQueryCache(queryClient, event);
-
-    if (code === 'CHAT_LIFECYCLE_UPDATED' && event.result && typeof event.result === 'object') {
-      const payload = event.result as {
-        device_id?: string;
-        chat_jid?: string;
-        assignment?: {status?: ChatAssignmentSummary['status']; assigned_user_id?: number | null};
-      };
-      if (payload.device_id && payload.chat_jid && payload.assignment?.status) {
-        lifecycleMapRef.current.set(`${payload.device_id}::${payload.chat_jid}`, {
-          status: payload.assignment.status,
-          assigned_user_id: payload.assignment.assigned_user_id ?? null,
-        });
-      }
-    }
-
-    if (code === 'CHAT_DAILY_RESET' && event.result && typeof event.result === 'object') {
-      const payload = event.result as {device_id?: string; chat_jids?: unknown};
-      const devId = payload.device_id || event.device_id || '';
-      if (devId && Array.isArray(payload.chat_jids)) {
-        for (const rawJid of payload.chat_jids) {
-          if (typeof rawJid === 'string' && rawJid) {
-            lifecycleMapRef.current.set(`${devId}::${rawJid}`, {
-              status: 'pending',
-              assigned_user_id: null,
-            });
-          }
-        }
-      }
-    }
-
-    const alert = extractIncomingAlertData(event);
-    if (!alert) return;
-
-    const chatKey = `${alert.deviceId}::${alert.chatJid}`;
-    const lifecycle = lifecycleMapRef.current.get(chatKey) ?? null;
-    if (
-      !shouldAlertIncomingChat({
-        user,
-        deviceId: alert.deviceId,
-        chatJid: alert.chatJid,
-        lifecycle,
-        mutedKeys: mutedKeysRef.current,
-      })
-    ) {
-      return;
-    }
-
-    const dedupeKey = `${alert.deviceId}::${alert.messageId}`;
-    if (notifiedIdsRef.current.has(dedupeKey)) return;
-    if (notifiedIdsRef.current.size >= 200) {
-      notifiedIdsRef.current.clear();
-    }
-    notifiedIdsRef.current.add(dedupeKey);
-
-    if (soundEnabled) {
-      playIncomingMessageChime();
-    }
-
-    const isTabInactive =
-      typeof document !== 'undefined' &&
-      (document.visibilityState !== 'visible' || !document.hasFocus());
-    if (
-      browserEnabled &&
-      isTabInactive &&
-      getBrowserNotificationPermission() === 'granted'
-    ) {
-      const accountName =
-        accounts.find((a) => a.id === alert.deviceId)?.display_name ?? alert.deviceId;
-      const bodyText = alert.contentRedacted
-        ? t.chats.redactedNotificationBody
-        : alert.body ||
-          (alert.mediaType
-            ? t.chats.mediaLabels[alert.mediaType] || t.messageFallback
-            : t.messageFallback);
-      try {
-        const notif = new Notification(
-          t.nav.newMessageFromAccount(alert.senderName, accountName),
-          {
-            body: bodyText,
-            tag: `${alert.deviceId}::${alert.chatJid}`,
-          },
-        );
-        notif.onclick = () => {
-          window.focus();
-          navigate(
-            `/chats?device=${encodeURIComponent(alert.deviceId)}&jid=${encodeURIComponent(alert.chatJid)}`,
-          );
-          notif.close();
-        };
-      } catch {
-        // Ignore browser Notification construction errors
-      }
-    }
+  // Phase 4 (arch-simplify): the single live-event subscriber now lives in
+  // src/lib/live-coordinator.ts; the shell subscribes to it, not to WS
+  // directly, so one MESSAGE_RECEIVED patches `unified-chats` once.
+  useLiveCoordinator({
+    user,
+    chatsResponse: unreadQuery.data,
+    queryClient,
+    navigate,
+    t,
   });
-
-  // Batched delivery (P2): apply the whole batch's React Query patches first
-  // with one coalesced inbox invalidation, then run the per-event side
-  // effects (lifecycle map, alerts) for each event in order. Plain frames
-  // arrive here as one-event batches, so behaviour is unchanged for them.
-  const handleLiveBatch = useEffectEvent((events: WsEvent[]) => {
-    if (!user || events.length === 0) return;
-    syncLiveQueryBatch(queryClient, events);
-    for (const event of events) handleLiveEvent(event, true);
-  });
-
-  const hasSession = Boolean(user);
-  useEffect(() => {
-    if (hasSession) return onWsBatch(handleLiveBatch);
-  }, [hasSession]);
 
   const primaryNav = [
     {to: '/dashboard', label: t.nav.dashboard, icon: LayoutDashboard, perms: ['analytics:read']},

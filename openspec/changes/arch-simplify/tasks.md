@@ -80,15 +80,20 @@
 
 ## المرحلة 4 — منسّق البث الموحد وتقسيم الجسر ‏(spec: frontend)
 
-- [ ] 4.1 إنشاء `src/lib/live-coordinator.ts` ونقل اشتراك WS وترقيعات React Query
+- [x] 4.1 إنشاء `src/lib/live-coordinator.ts` ونقل اشتراك WS وترقيعات React Query
       إليه من `src/components/layout/app-shell.tsx`؛ الغلاف يشترك في المنسّق فقط.
-- [ ] 4.2 تحقق: مشترك WS واحد — `grep -rn "wsClient.subscribe\|addEventListener('message'" src`
+      (214 سطراً — نقل حرفي موثَّق بالمطابقة بايتاً بايتاً؛ `app-shell.tsx` ‏616 ← 450.)
+- [x] 4.2 تحقق: مشترك WS واحد — `grep -rn "wsClient.subscribe\|addEventListener('message'" src`
       يعيد المنسّق فقط؛ و`grep -rn "new WebSocket" src` يعيد `src/lib/ws.ts:82` فقط.
-- [ ] 4.3 تقسيم `server/ws-bridge.ts` ‏(969 سطراً) إلى (اتصال/جلسات) +
+      (النتيجة حرفياً: النمط الأول صفر أسطر exit 1 — لا طريقة `wsClient.subscribe` أصلاً؛ الفحص الحقيقي: `onWsBatch` مشترك واحد = المنسّق `live-coordinator.ts:212`.)
+- [x] 4.3 تقسيم `server/ws-bridge.ts` ‏(969 سطراً) إلى (اتصال/جلسات) +
       (توجيه أحداث) + (بث حالات) دون تغيير أسماء الأحداث أو حمولاتها.
-- [ ] 4.4 قياس الحزمة: ملف الدخول ≤ 120 kB خام / ≤ 40 kB مضغوط + تسجيل رقم
+      (واجهة 131 سطراً + `tickets.ts` ‏(40) + `event-routing.ts` ‏(268) + `client-hub.ts` ‏(394) + `upstream-relay.ts` ‏(356).)
+- [x] 4.4 قياس الحزمة: ملف الدخول ≤ 120 kB خام / ≤ 40 kB مضغوط + تسجيل رقم
       المراقبة (مجموع أول تحميل؛ خط الأساس 679.17 / 199.30 kB).
-- [ ] 4.5 بوابة المرحلة 4 كاملة + تحديث `ARCH-PHASES.md` بالأرقام.
+      (الدخول 58.39 / 16.77 kB ✅؛ أول تحميل 679.14 / 199.33 kB.)
+- [x] 4.5 بوابة المرحلة 4 كاملة + تحديث `ARCH-PHASES.md` بالأرقام.
+      (lint ✅ / build ✅ 7.71s / test ✅ 597/597 — تشغيل أول 596/597 بتراجع حقيقي واحد أُصلح داخل المرحلة؛ تشغيل ثانٍ 597/597.)
 
 ## المرحلة 5 — توحيد منطق المحادثات وتبسيط العارض ‏(spec: chat-ui)
 

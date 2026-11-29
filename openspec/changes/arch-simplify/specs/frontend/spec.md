@@ -12,8 +12,10 @@
   `src/lib/live-coordinator.ts` (تستخدم `syncLiveQueryCache` /
   `syncLiveQueryBatch` من `src/lib/live-query-sync.ts` ‏268 سطراً)، ويشترك
   الغلاف في المنسّق بدل الاشتراك المباشر في `wsClient`.
-- SHALL يبقى مشترك واحد فقط: أي `wsClient.subscribe`/`addEventListener('message')`
-  جديد في `src/` يجعل المراجعة تفشل (يُفحص بالـgrep في مهمة الإغلاق).
+- SHALL يبقى مشترك واحد فقط: أي `onWsBatch` جديد في `src/` يجعل المراجعة تفشل
+  (يُفحص بالـgrep في مهمة الإغلاق). تصحيح 2026-11-30: الصياغة الأصلية
+  (`wsClient.subscribe`/`addEventListener('message')`) لا تطابق أي سطر في
+  `src/` — الاشتراك الحقيقي عبر `onWsBatch`/`onWsEvent` في `src/lib/events.ts`.
 - SHALL تُحفَظ سياسة «ترقيع انتقائي دون إبطال شامل لقائمة المحادثات» كما هي
   (انظر `src/lib/live-query-sync.ts:73,82`).
 

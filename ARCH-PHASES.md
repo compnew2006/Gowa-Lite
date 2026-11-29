@@ -20,7 +20,7 @@
 | 1 — الاعتماديات + shared/ | ✅ مكتملة 2026-11-30 ~00:43 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 6.57s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 392.6 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف؛ حارس الاعتماديات 3/3؛ 52 حزمة أُزيلت | حذف الأربع + حارس `tests/dependency-hygiene.test.ts` (3 حالات) + توحيد 5 تكرارات خلف `shared/` دون تغيير نتائج. التفاصيل في سجل المرحلة 1 أدناه. |
 | 2 — بقايا SQL + المستودعات | ✅ مكتملة 2026-11-30 ~01:05 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 3.49s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 370.7 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف (مطابق للمرحلة 1 — تغيير خادم فقط)؛ grep الصفر ✅؛ `messages-repo.ts` قُسّم؛ `auth-repo.ts` تُرك عمداً | نقل ملكية الجدولة إلى مستودع جديد + تقسيم messages؛ بقي SQL مباشر واحد خارج `server/db/` في `analytics-service.ts` (بصيغة generic فلا يلتقطه grep المواصفة) — يحتاج قراراً في مرحلة لاحقة. مرشح الحذف اللاحق الوحيد: `authenticateUser` (المتزامن). |
 | 3 — حراس المسارات + خدمات الخادم | ✅ مكتملة 2026-11-30 ~01:40 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 3.90s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 358.8 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف (مطابق للمرحلتين 1–2 — تغيير خادم فقط)؛ حارس inbox موثَّق بـgrep صفر؛ كل ملفات `inbox-*` تحت 400 سطر | SQL التحليلات نُقل إلى مستودع جديد؛ `chat-lifecycle.ts` ‏(1193) و`unified-chats-service.ts` ‏(920) قُسّما خلف الواجهات نفسها؛ `inbox-messages.ts` ‏764 ← 297 و`groups.ts` ‏747 ← 430. التفاصيل في سجل المرحلة 3 أدناه. |
-| 4 — منسّق البث + تقسيم الجسر | ⬜ لم تبدأ | — | استخراج الاشتراك من `app-shell.tsx` إلى `src/lib/live-coordinator.ts`؛ تقسيم `server/ws-bridge.ts` ‏(969)؛ فحص الحزمة إلزامي. |
+| 4 — منسّق البث + تقسيم الجسر | ✅ مكتملة 2026-11-30 ~01:42 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 7.71s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 360.4 ث — بعد إصلاح تراجع حقيقي واحد في التشغيل الأول 596/597)؛ دخول: خام 59,789 بايت (58.39 kB) / gzip ‏17,172 بايت (16.77 kB) ✅ داخل السقف؛ مراقبة أول تحميل: 679.14 / 199.33 kB؛ grep المشترك الواحد ✅ (`new WebSocket` = ‏`ws.ts:82` فقط)؛ `ws-bridge.ts` ‏969 ← واجهة 131 + 4 وحدات؛ `app-shell.tsx` ‏616 ← 450 + منسّق جديد 214 | `live-coordinator.ts` هو مشترك `onWsBatch` الوحيد؛ نمط grep المواصفة `wsClient.subscribe` لا يطابق شيئاً أصلاً (انظر سجل المرحلة 4 — انحراف صياغة). |
 | 5 — واجهة المحادثات | ⬜ لم تبدأ | — | تقسيم `chat-list.tsx` ‏(1309) و`message-view.tsx` ‏(1075)؛ الخطاف الموحد موجود — لا إعادة بناء. |
 | 6 — الشاشات الإدارية + المراجعة | ⬜ لم تبدأ | — | تبسيط `users.tsx` و`account.tsx` و`scheduled.tsx` و`misc.tsx` و`group-workspace-panel.tsx` ‏(891)؛ التحقق البصري الحي «جاهز للتحقق» — تنفيذه من الوكيل الأب (قيد مسجَّل). |
 
@@ -308,3 +308,97 @@ server/routes/inbox-*.ts` = صفر أسطر (exit 1).
   جديداً غير متعقَّب (مستودع التحليلات، الحارس، 7 وحدات دورة حياة،
   مزامنة الحالة، 5 وحدات محادثات موحدة، جلب/إرسال الرسائل، عمليات
   المجموعات).
+
+### المرحلة 4 — 2026-11-30 ~01:42 EET
+
+**المنسّق 4.1 ✅:** أُنشئ `src/lib/live-coordinator.ts` ‏(214 سطراً) ونُقل إليه
+من `app-shell.tsx` ‏(616 ← 450):
+- الاشتراك الوحيد `onWsBatch(handleLiveBatch)` + `handleLiveEvent` /
+  `handleLiveBatch` كاملان + المراجع الثلاثة (`notifiedIdsRef` /
+  `lifecycleMapRef` / `mutedKeysRef`) + أثر مزامنة خريطة دورة الحياة/الكتم من
+  بيانات الصندوق + آثار التنبيه (رنين + إشعار متصفح + تنقّل).
+- الغلاف يستدعي `useLiveCoordinator({user, chatsResponse: unreadQuery.data,
+  queryClient, navigate, t})` فقط؛ `wsClient.stop()` بقي فيه (إيقاف الاتصال
+  عند الخروج، لا اشتراك).
+- تحقق نصي: كتلة المعالجات مطابقة بايتاً بايتاً للأصل
+  (`git show HEAD:src/components/layout/app-shell.tsx`)، وأثر الخريطة مطابق
+  بعد إعادة تسمية المصدر (`unreadQuery.data` ← `chatsResponse`، الكائن نفسه).
+  سياسة «ترقيع انتقائي دون إبطال شامل لقائمة المحادثات» محفوظة حرفياً عبر
+  `syncLiveQueryCache` / `syncLiveQueryBatch` (لم تُلمس `live-query-sync.ts`).
+
+**التحقق 4.2 ✅ — الأمران حرفياً:**
+- `grep -rn "wsClient.subscribe\|addEventListener('message'" src` = صفر أسطر
+  (exit 1).
+- `grep -rn "new WebSocket" src` = `src/lib/ws.ts:82` فقط.
+- (انظر «انحراف صياغة» أدناه — النمط الأول لا يطابق شيئاً أصلاً؛ الفحص
+  الحقيقي البديل: `onWsBatch` مشترك واحد = `live-coordinator.ts:212`؛
+  و`onWsEvent` بقيت في المستمعين الضيقين الثلاثة كما قبل.)
+
+**التقسيم 4.3 ✅:** قُسّم `server/ws-bridge.ts` ‏(969 ← واجهة 131 سطراً تعيد
+التصدير) إلى 4 وحدات خلف السطح العام نفسه (لا تغيير في أسماء الأحداث أو
+حمولاتها — عقد `WsEventCode` في `src/lib/events.ts` لم يُلمس):
+- `server/ws-bridge/tickets.ts` ‏(40: `TicketEntry` + إصدار/استهلاك التذكرة +
+  `revokeWsTickets` الجديدة)؛
+- `server/ws-bridge/event-routing.ts` ‏(268: `GowaUpstreamEvent` +
+  `findEventDevice` + `redactWsMessageObject` + `shouldDeliverWsEventToUser` +
+  `buildUpstreamWsTarget`)؛
+- `server/ws-bridge/client-hub.ts` ‏(394: ترقية `/ws` + الجلسات + البث
+  للعملاء + الحضور `CHAT_VIEWERS` + ثوابت `WS_BATCH_*`)؛
+- `server/ws-bridge/upstream-relay.ts` ‏(356: مقابس GOWA + مصالحة `/devices` +
+  الترحيل + خطاف ساعات العمل).
+- التقسيم بفصل نصي حرفي (استخراج بالأسطر + استبدالات مؤكَّدة للوصلات:
+  `onSyncTick` / `listUpstreamDeviceIds` في المركز، `broadcastFn` المحقون في
+  المرحّل، `revokeWsTickets` في قطع الجلسة). لا استيراد مباشر للوحدات الداخلية
+  خارج الجسر (تحقق بـgrep: صفر)؛ الواجهة تعيد تصدير السطح نفسه
+  (`GowaWsBridge`، `issueWsTicket`، `shouldDeliverWsEventToUser`،
+  `buildUpstreamWsTarget`، `WS_BATCH_*`، `GowaUpstreamEvent`).
+
+**الحزمة 4.4 ✅:** ملف الدخول `dist/assets/index-BdUX9Ing.js`: خام 59,789
+بايت (58.39 kB) / gzip-9 ‏17,172 بايت (16.77 kB) — ✅ داخل السقف (≤120/≤40)؛
++84 بايت خام / +34 بايت مضغوط عن المراحل 1–3 (وحدة المنسّق الجديدة). مراقبة
+أول تحميل (10 مراجع من `dist/index.html`): خام 695,435 بايت (679.14 kB) /
+gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.17 / 199.30) ضمن
+±40 بايت.
+
+**البوابة 4.5:**
+- `npm run lint`: ناجح — exit 0، صفر أخطاء (tsc --noEmit).
+- `npm run build`: ناجح — 7.71 ث (تشغيل البوابة الثاني؛ 3.26 ث في الأول).
+- `npm test`: التشغيل الكامل الأول 596/597 (فشل 1 حقيقي — انظر أدناه، مدة
+  346.9 ث)؛ التشغيل الثاني بعد الإصلاح ✅ 597/597 ناجح (suites ‏151، فشل 0،
+  ملغى 0، متخطى 0، مدة 360,398ms ≈ 6م00ث، TEST_EXIT:0). بلا تعديل لأي توقع
+  اختبار. لم يظهر الفشل المتقطع `media-thumbnail` في أي من التشغيلين هذه
+  المرحلة.
+
+**تراجع حقيقي أُصلح داخل المرحلة (ليس عابراً):** التشغيل الأول فشل في
+`tests/phase8-hardening.test.ts:319` ‏(«invalidates GowaWsBridge userCache…»)
+بـ`TypeError: Cannot read properties of undefined (reading 'set')` عند `:374`
+— الاختبار يصل عبر cast إلى ثالثة خاصة بالجسر لم يلتقطها مسح ما قبل التقسيم:
+`upstreamSockets` (خريطة حية قابلة للتغيير) + `reconnectTimers` +
+`scheduleReconnect(deviceId)`. الإصلاح: فُتحت الحقول الثلاثة في
+`UpstreamRelay` وأُعيد عرضها على الواجهة كممرات (getters تعيد الخرائط الحية
+نفسها + طريقة مفوَّضة)، مع توثيقها كـtest seams بجانب `upstreamDevices`
+و`syncTimer`؛ لم يُعدَّل أي اختبار. تأكيد موجَّه:
+`tests/phase8-hardening.test.ts` ‏9/9 ✅ ثم التشغيل الكامل الثاني 597/597 ✅.
+
+**انحراف صياغة مسجَّل (4.2):** نمط grep المواصفة
+`wsClient.subscribe|addEventListener('message'` لا يطابق أي سطر في `src/`
+قبل التقسيم ولا بعده (exit 1) — لا توجد طريقة `wsClient.subscribe` أصلاً
+(الاشتراك الحقيقي عبر `onWsBatch` / `onWsEvent` في `src/lib/events.ts`) ولا
+`addEventListener('message'` في الواجهة. «يعيد المنسّق فقط» تحققت بالمعنى
+المقصود: `onWsBatch` مشترك واحد = `live-coordinator.ts:212` (عدا تعريفه في
+`events.ts:277`)؛ و`onWsEvent` بقيت في المستمعين الضيقين الثلاثة القائمين
+(`login-qr-dialog.tsx:114` لنجاح الدخول، `use-chat-presence.ts:54` لقائمة
+المشاهدين، `use-chat-read-sync.ts:122` لمزامنة القراءة) — لا أحد منها يرقّع
+`unified-chats`، فلا تحديث مزدوج لـ`MESSAGE_RECEIVED`.
+
+**تفاصيل دقيقة مسجَّلة:**
+- `findEventDevice` صارت مصدَّرة من `event-routing.ts` لاستخدام المرحّل
+  الداخلي فقط، دون إعادة تصديرها من الواجهة؛ و`consumeWsTicket` /
+  `TicketEntry` صارتا مصدَّرتين من `tickets.ts` لاستخدام المركز، دون إعادة
+  تصديرهما أيضاً — السطح العام للواجهة مطابق للأصل.
+- ترتيب `shutdown()`: `wss.close()` صار قبل `closeAllUpstreams()` (كان
+  بعده) — موردان مستقلان؛ بلا أثر سلوكي، والاختبارات خضراء.
+- `git diff --stat`: ملفان معدَّلان + 5 ملفات جديدة غير متعقَّبة
+  (`live-coordinator.ts` + 4 وحدات الجسر) — 83 إضافة / 1087 حذفاً في الملفات
+  المتعقَّبة. لم يُدفع شيء ولم يُدمج شيء؛ ولم يُنشأ كوميت في هذه المرحلة
+  (الكوميت من الوكيل الأب).
