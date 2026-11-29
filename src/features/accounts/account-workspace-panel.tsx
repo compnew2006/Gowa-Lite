@@ -14,6 +14,7 @@ import {
   Shield,
   Smartphone,
   Star,
+  Timer,
   Trash2,
   Wrench,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {AccountProfilePanel} from '@/features/accounts/account-profile-panel';
+import {AccountBusinessHoursPanel} from '@/features/accounts/account-business-hours-panel';
 import {AccountCloseRatingPanel} from '@/features/accounts/account-close-rating-panel';
 import {AccountDailyResetPanel} from '@/features/accounts/account-daily-reset-panel';
 import {RejectCallPanel} from '@/features/accounts/reject-call-panel';
@@ -38,7 +40,7 @@ import {toastWithView} from '@/lib/toast-with-view';
 import {cn} from '@/lib/utils';
 import {hasUserPermission, useAuthStore} from '@/stores/auth';
 
-type AccountWorkspaceTab = 'connection' | 'profile' | 'tools' | 'ratings' | 'dailyReset';
+type AccountWorkspaceTab = 'connection' | 'profile' | 'tools' | 'ratings' | 'dailyReset' | 'businessHours';
 
 export function AccountWorkspacePanel({
   device,
@@ -209,6 +211,9 @@ export function AccountWorkspacePanel({
                   {id: 'dailyReset' as const, label: t.accounts.dailyReset.tab, icon: Clock},
                 ]
               : []),
+            ...(canWriteAccounts
+              ? [{id: 'businessHours' as const, label: t.accounts.businessHours.tab, icon: Timer}]
+              : []),
             ...(canRejectCalls
               ? [{id: 'tools' as const, label: t.accounts.tabTools, icon: Wrench}]
               : []),
@@ -351,6 +356,9 @@ export function AccountWorkspacePanel({
           )}
           {activeTab === 'dailyReset' && canReadAccounts && (
             <AccountDailyResetPanel key={device.id} deviceId={device.id} canWrite={canWriteAccounts} />
+          )}
+          {activeTab === 'businessHours' && canWriteAccounts && (
+            <AccountBusinessHoursPanel key={device.id} deviceId={device.id} canWrite={canWriteAccounts} />
           )}
         </div>
       </div>

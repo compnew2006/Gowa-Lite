@@ -7,7 +7,13 @@ import type {
   PairCode,
   RegistryDevice,
 } from '@/api/contracts/accounts';
-import type {AccountCloseRatings, AccountDailyResetSettings, DailyResetRunResult} from '@/api/contracts/workflow';
+import type {
+  AccountCloseRatings,
+  AccountDailyResetSettings,
+  BusinessHoursSettings,
+  BusinessHourWindowInput,
+  DailyResetRunResult,
+} from '@/api/contracts/workflow';
 
 const enc = encodeURIComponent;
 
@@ -35,6 +41,24 @@ export function saveAccountDailyReset(
 
 export function runAccountDailyResetNow(deviceId: string): Promise<DailyResetRunResult> {
   return results(http.post(`/devices/${enc(deviceId)}/daily-reset/run`));
+}
+
+export function getBusinessHours(deviceId: string): Promise<BusinessHoursSettings> {
+  return results(http.get(`/accounts/${enc(deviceId)}/business-hours`));
+}
+
+export function saveBusinessHours(
+  deviceId: string,
+  payload: {
+    enabled: boolean;
+    utc_offset_min: number;
+    away_messages: string[];
+    min_delay_min: number;
+    max_delay_min: number;
+    windows: BusinessHourWindowInput[];
+  },
+): Promise<BusinessHoursSettings> {
+  return results(http.put(`/accounts/${enc(deviceId)}/business-hours`, payload));
 }
 
 export function listUnifiedAccounts(): Promise<AccountSummary[]> {

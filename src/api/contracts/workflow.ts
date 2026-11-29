@@ -70,6 +70,22 @@ export interface AccountDailyResetSettings {
   updated_at: string | null;
 }
 
+export interface BusinessHourWindowInput {
+  days: number[];
+  start_time: string;
+  end_time: string;
+}
+
+export interface BusinessHoursSettings {
+  device_id: string;
+  enabled: boolean;
+  utc_offset_min: number;
+  away_messages: string[];
+  min_delay_min: number;
+  max_delay_min: number;
+  windows: Array<BusinessHourWindowInput & {id: number}>;
+}
+
 export interface DailyResetRunResult {
   device_id: string;
   reset_count: number;
