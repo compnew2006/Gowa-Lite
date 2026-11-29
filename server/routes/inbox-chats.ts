@@ -2,40 +2,24 @@ import type {Router} from 'express';
 import {
   clearChatHistoryInDb,
   deleteChatInDb,
-  getAccountAliases,
-  getUserMutedChatKeys,
-  listChatListsForUser,
-  markChatReadForUser,
-  markChatUnreadForUser,
   setChatArchiveOverride,
   setChatBlockedState,
   setChatPinState,
   setUserChatFavourite,
   setUserChatMute,
+  markChatReadForUser,
+  markChatUnreadForUser,
 } from '../db.ts';
-import {gowaFetch, type GowaDevice} from '../gowa-client.ts';
 import {
   handleRouteError,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
-import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
-import {getChatContentAccessState, listAssignmentsForDevices, type ChatAssignmentInfo} from '../services/chat-lifecycle.ts';
-import {resolveAccountDisplayName} from '../services/chat-sync.ts';
-import {trySyncRemoteChatState} from '../services/gowa-guards.ts';
-import {
-  computeUnifiedTabCounts,
-  enrichUnifiedChatsWithUnreadAndLifecycle,
-  fetchRemoteChatsForDevices,
-  paginateUnifiedChats,
-  parseUnifiedChatsQuery,
-  refreshAssignmentsAfterRemoteFetch,
-  resolveMissingChatMessagePresence,
-  runInitialUnreadCatchup,
-  type RemoteUnifiedChat,
-} from '../services/unified-chats-service.ts';
+import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {applyChatStateWithRemoteSync} from '../services/chat-state-sync.ts';
+import {listUnifiedChats} from '../services/unified-chats-list.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
   chatArchiveBodySchema,
@@ -55,128 +39,12 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
     requirePermission('chats', 'read'),
     async (req: AuthedRequest, res) => {
       try {
-        const query = parseUnifiedChatsQuery(req.query as Record<string, unknown>, req.user!);
-        const aliases = getAccountAliases();
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {timeoutMs: 10_000})) ?? [];
-        const devices = filterAllowedDevices(req.user!, allDevices);
-        const deviceInfoMap = new Map<string, {device: GowaDevice; displayName: string}>();
-        for (const dev of devices) {
-          deviceInfoMap.set(dev.id, {device: dev, displayName: resolveAccountDisplayName(dev, aliases)});
-        }
-
-        const targetDevices =
-          query.selectedDeviceSet.size > 0
-            ? devices.filter((d) => query.selectedDeviceSet.has(d.id))
-            : devices;
-        const targetDeviceIds = targetDevices.map((d) => d.id);
-
-        const skipRemoteScan =
-          query.offset > 0 &&
-          !query.isSearchMode &&
-          !query.hasMedia &&
-          (query.requestedTab === 'closed' ||
-            query.requestedTab === 'me' ||
-            query.requestedTab === 'open');
-
-        let assignmentsMap: Map<string, ChatAssignmentInfo> = skipRemoteScan
-          ? new Map()
-          : listAssignmentsForDevices(targetDeviceIds);
-
-        let allChats: RemoteUnifiedChat[] = [];
-        let totalRemoteChats = 0;
-        let anyDeviceHasMore = false;
-        let deviceErrors: Array<{device_id: string; display_name: string; message: string}> = [];
-
-        if (!skipRemoteScan) {
-          const remote = await fetchRemoteChatsForDevices({targetDevices, aliases, query});
-          allChats = remote.allChats;
-          totalRemoteChats = remote.totalRemoteChats;
-          anyDeviceHasMore = remote.anyDeviceHasMore;
-          deviceErrors = remote.deviceErrors;
-          assignmentsMap = refreshAssignmentsAfterRemoteFetch(
-            allChats,
-            assignmentsMap,
-            targetDeviceIds,
-          );
-        }
-
-        const remoteByKey = new Map<string, RemoteUnifiedChat>();
-        for (const chat of allChats) {
-          remoteByKey.set(`${chat.device_id}::${chat.jid}`, chat);
-        }
-
-        const effectiveMeOwnerId = query.isSupervisor
-          ? query.assignedFilterUserId !== undefined
-            ? query.assignedFilterUserId
-            : req.user!.id
-          : req.user!.id;
-
-        const tabCounts = computeUnifiedTabCounts({
-          targetDeviceIds,
-          allChats,
-          assignmentsMap,
-          remoteByKey,
-          totalRemoteChats,
-          anyDeviceHasMore,
-          skipRemoteScan,
-          effectiveMeOwnerId,
-          userId: req.user!.id,
-          query,
-        });
-
-        const {pagedChats, totalAvailable, hasMore} = paginateUnifiedChats({
-          query,
-          userId: req.user!.id,
-          targetDeviceIds,
-          deviceInfoMap,
-          allChats,
-          remoteByKey,
-          assignmentsMap,
-          tabCounts,
-          totalRemoteChats,
-          anyDeviceHasMore,
-          effectiveMeOwnerId,
-        });
-
-        if (query.offset === 0 && query.requestedTab !== 'closed' && pagedChats.length > 0) {
-          await runInitialUnreadCatchup({pagedChats, devices, user: req.user!, wsBridge});
-        }
-        if (query.requestedTab !== 'closed' && pagedChats.length > 0) {
-          await resolveMissingChatMessagePresence({pagedChats, devices, user: req.user!});
-        }
-
-        const {enrichedChats, totalUnread} = enrichUnifiedChatsWithUnreadAndLifecycle({
+        const results = await listUnifiedChats({
           user: req.user!,
-          pagedChats,
-          assignmentsMap,
+          queryParams: req.query as Record<string, unknown>,
+          wsBridge,
         });
-
-        res.json({
-          code: 'SUCCESS',
-          message: 'ok',
-          results: {
-            data: enrichedChats,
-            total: enrichedChats.length,
-            pagination: {
-              limit: query.limit,
-              offset: query.offset,
-              total: totalAvailable,
-              has_more: hasMore,
-              next_offset: query.offset + query.limit,
-            },
-            tab_counts: tabCounts,
-            total_unread: totalUnread,
-            muted_keys: getUserMutedChatKeys(req.user!.id),
-            chat_lists: listChatListsForUser(req.user!.id),
-            accounts: devices.map((d) => ({
-              id: d.id,
-              display_name: resolveAccountDisplayName(d, aliases),
-              phone_number: d.phone_number ?? null,
-              state: d.state,
-            })),
-            device_errors: deviceErrors,
-          },
-        });
+        res.json({code: 'SUCCESS', message: 'ok', results});
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -229,13 +97,12 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const chatJid = decodeRouteParam(req.params.jid);
         const {archived} = parseSchema(chatArchiveBodySchema, req.body ?? {});
 
-        const syncedRemote = await trySyncRemoteChatState(
+        const {local: state, syncedRemote} = await applyChatStateWithRemoteSync({
           deviceId,
-          `/chat/${encodeURIComponent(chatJid)}/archive`,
-          {archived},
-        );
-
-        const state = setChatArchiveOverride(deviceId, chatJid, archived);
+          path: `/chat/${encodeURIComponent(chatJid)}/archive`,
+          body: {archived},
+          applyLocal: () => setChatArchiveOverride(deviceId, chatJid, archived),
+        });
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: archived ? 'archived' : 'unarchived',
@@ -268,13 +135,12 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const chatJid = decodeRouteParam(req.params.jid);
         const {pinned} = parseSchema(chatPinBodySchema, req.body ?? {});
 
-        const syncedRemote = await trySyncRemoteChatState(
+        const {local: state, syncedRemote} = await applyChatStateWithRemoteSync({
           deviceId,
-          `/chat/${encodeURIComponent(chatJid)}/pin`,
-          {pinned},
-        );
-
-        const state = setChatPinState(deviceId, chatJid, pinned);
+          path: `/chat/${encodeURIComponent(chatJid)}/pin`,
+          body: {pinned},
+          applyLocal: () => setChatPinState(deviceId, chatJid, pinned),
+        });
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: pinned ? 'pinned' : 'unpinned',

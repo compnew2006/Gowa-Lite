@@ -2,13 +2,15 @@ import type {Router} from 'express';
 import {GowaError} from '../gowa-client.ts';
 import {buildGowaAssetUrl, GOWA_MEDIA_ROUTE, sendGowaAsset} from '../media-access.ts';
 import {
-  assertDeviceAccess,
   handleRouteError,
   requireAnyPermission,
   requireAuth,
 } from '../middleware/auth.ts';
-import {hasChatReadPermission, hasDeviceAccess} from '../rbac.ts';
-import {assertChatContentAccess} from '../services/chat-lifecycle.ts';
+import {
+  assertInboxChatContentAccess,
+  assertInboxChatReadAccess,
+  assertInboxDeviceAccess,
+} from '../middleware/inbox-guard.ts';
 import {resolveAndCacheAvatar, resolveChatMediaDownload, resolveChatMediaThumbnail} from '../services/inbox-media.ts';
 import type {AuthedRequest} from '../types.ts';
 
@@ -27,11 +29,13 @@ export function registerInboxMediaRoutes(router: Router): void {
       }
 
       try {
-        assertDeviceAccess(req.user, deviceId);
-        if (!hasChatReadPermission(req.user!, phone)) {
-          throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية الوصول إلى هذه الوسائط');
-        }
-        assertChatContentAccess(req.user!, deviceId, phone);
+        assertInboxChatReadAccess(
+          req.user,
+          deviceId,
+          phone,
+          'ليس لديك صلاحية الوصول إلى هذه الوسائط',
+        );
+        assertInboxChatContentAccess(req.user!, deviceId, phone);
 
         const resolved = await resolveChatMediaDownload(deviceId, phone, messageId);
         res.json({
@@ -67,11 +71,13 @@ export function registerInboxMediaRoutes(router: Router): void {
       }
 
       try {
-        assertDeviceAccess(req.user, deviceId);
-        if (!hasChatReadPermission(req.user!, phone)) {
-          throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية الوصول إلى هذه الوسائط');
-        }
-        assertChatContentAccess(req.user!, deviceId, phone);
+        assertInboxChatReadAccess(
+          req.user,
+          deviceId,
+          phone,
+          'ليس لديك صلاحية الوصول إلى هذه الوسائط',
+        );
+        assertInboxChatContentAccess(req.user!, deviceId, phone);
 
         const thumbnail = await resolveChatMediaThumbnail(deviceId, phone, messageId);
         res.setHeader('Content-Type', thumbnail.contentType);
@@ -97,11 +103,16 @@ export function registerInboxMediaRoutes(router: Router): void {
         if (!deviceId) {
           throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف الحساب مطلوب');
         }
-        assertDeviceAccess(req.user, deviceId);
-        if (!chatJid || !hasChatReadPermission(req.user!, chatJid)) {
+        if (!chatJid) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية الوصول إلى هذه الوسائط');
         }
-        assertChatContentAccess(req.user!, deviceId, chatJid);
+        assertInboxChatReadAccess(
+          req.user,
+          deviceId,
+          chatJid,
+          'ليس لديك صلاحية الوصول إلى هذه الوسائط',
+        );
+        assertInboxChatContentAccess(req.user!, deviceId, chatJid);
         await sendGowaAsset(req, res, GOWA_MEDIA_ROUTE, deviceId, chatJid);
       } catch (err) {
         handleRouteError(res, err);
@@ -118,29 +129,27 @@ export function registerInboxMediaRoutes(router: Router): void {
       const jid = typeof req.query.jid === 'string' ? req.query.jid.trim() : '';
       const force = req.query.force === 'true';
 
-      if (!deviceId || !jid) {
-        res.status(400).json({code: 'VALIDATION_ERROR', message: 'معرّف الحساب والمستلم مطلوبان'});
-        return;
-      }
-      if (!hasDeviceAccess(req.user!, deviceId)) {
-        res.status(403).json({
-          code: 'DEVICE_FORBIDDEN',
-          message: 'غير مصرح لك بالوصول إلى حساب واتساب هذا',
-        });
-        return;
-      }
-      if (jid === 'status@broadcast') {
-        res.status(204).end();
-        return;
-      }
+      try {
+        if (!deviceId || !jid) {
+          res.status(400).json({code: 'VALIDATION_ERROR', message: 'معرّف الحساب والمستلم مطلوبان'});
+          return;
+        }
+        assertInboxDeviceAccess(req.user, deviceId);
+        if (jid === 'status@broadcast') {
+          res.status(204).end();
+          return;
+        }
 
-      const resolved = await resolveAndCacheAvatar(deviceId, jid, force);
-      if (resolved && resolved.status === 'ok' && resolved.image_blob && resolved.image_blob.byteLength > 0) {
-        res.setHeader('Content-Type', resolved.content_type || 'image/jpeg');
-        res.send(Buffer.from(resolved.image_blob));
-        return;
+        const resolved = await resolveAndCacheAvatar(deviceId, jid, force);
+        if (resolved && resolved.status === 'ok' && resolved.image_blob && resolved.image_blob.byteLength > 0) {
+          res.setHeader('Content-Type', resolved.content_type || 'image/jpeg');
+          res.send(Buffer.from(resolved.image_blob));
+          return;
+        }
+        res.status(204).end();
+      } catch (err) {
+        handleRouteError(res, err);
       }
-      res.status(204).end();
     },
   );
 }

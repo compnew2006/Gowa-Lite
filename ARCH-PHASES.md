@@ -19,7 +19,7 @@
 | 0 — خط الأساس + المواصفة | ✅ مكتملة 2026-11-30 ~00:30 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 7.00s؛ test: ✅ 594/594 (suites ‏150، فشل 0، ملغى 0، متخطى 0، مدة 416.4 ث)؛ دخول: خام 60,085 بايت (58.68 kB) / gzip ‏17,211 بايت (16.81 kB) ✅ داخل السقف؛ مراقبة أول تحميل كامل: 679.17 kB خام / 199.30 kB مضغوط | أهم اكتشاف: الخطة تصف حالة قديمة — `server/db.ts` ‏182 سطراً واجهة توافق قائمة، `src/api/client.ts` ‏17 سطراً واجهة قائمة، `use-inbox-controller` موجود، مشترك WS واحد، كاش المجموعات في الخدمة أصلاً. الحزم الأربع حُذفت في `9599a32` وعادت في `a8ecb28` (تراجع). انظر `proposal.md` — قسم التحقق + Expert Council. |
 | 1 — الاعتماديات + shared/ | ✅ مكتملة 2026-11-30 ~00:43 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 6.57s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 392.6 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف؛ حارس الاعتماديات 3/3؛ 52 حزمة أُزيلت | حذف الأربع + حارس `tests/dependency-hygiene.test.ts` (3 حالات) + توحيد 5 تكرارات خلف `shared/` دون تغيير نتائج. التفاصيل في سجل المرحلة 1 أدناه. |
 | 2 — بقايا SQL + المستودعات | ✅ مكتملة 2026-11-30 ~01:05 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 3.49s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 370.7 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف (مطابق للمرحلة 1 — تغيير خادم فقط)؛ grep الصفر ✅؛ `messages-repo.ts` قُسّم؛ `auth-repo.ts` تُرك عمداً | نقل ملكية الجدولة إلى مستودع جديد + تقسيم messages؛ بقي SQL مباشر واحد خارج `server/db/` في `analytics-service.ts` (بصيغة generic فلا يلتقطه grep المواصفة) — يحتاج قراراً في مرحلة لاحقة. مرشح الحذف اللاحق الوحيد: `authenticateUser` (المتزامن). |
-| 3 — حراس المسارات + خدمات الخادم | ⬜ لم تبدأ | — | تقسيم `chat-lifecycle.ts` ‏(1193) و`unified-chats-service.ts` ‏(920)؛ ترحيل `Map` من `inbox-chats.ts`. |
+| 3 — حراس المسارات + خدمات الخادم | ✅ مكتملة 2026-11-30 ~01:40 EET | lint: ناجح (صفر أخطاء)؛ build: ناجح 3.90s؛ test: ✅ 597/597 (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة 358.8 ث)؛ دخول: خام 59,705 بايت (58.31 kB) / gzip ‏17,138 بايت (16.74 kB) ✅ داخل السقف (مطابق للمرحلتين 1–2 — تغيير خادم فقط)؛ حارس inbox موثَّق بـgrep صفر؛ كل ملفات `inbox-*` تحت 400 سطر | SQL التحليلات نُقل إلى مستودع جديد؛ `chat-lifecycle.ts` ‏(1193) و`unified-chats-service.ts` ‏(920) قُسّما خلف الواجهات نفسها؛ `inbox-messages.ts` ‏764 ← 297 و`groups.ts` ‏747 ← 430. التفاصيل في سجل المرحلة 3 أدناه. |
 | 4 — منسّق البث + تقسيم الجسر | ⬜ لم تبدأ | — | استخراج الاشتراك من `app-shell.tsx` إلى `src/lib/live-coordinator.ts`؛ تقسيم `server/ws-bridge.ts` ‏(969)؛ فحص الحزمة إلزامي. |
 | 5 — واجهة المحادثات | ⬜ لم تبدأ | — | تقسيم `chat-list.tsx` ‏(1309) و`message-view.tsx` ‏(1075)؛ الخطاف الموحد موجود — لا إعادة بناء. |
 | 6 — الشاشات الإدارية + المراجعة | ⬜ لم تبدأ | — | تبسيط `users.tsx` و`account.tsx` و`scheduled.tsx` و`misc.tsx` و`group-workspace-panel.tsx` ‏(891)؛ التحقق البصري الحي «جاهز للتحقق» — تنفيذه من الوكيل الأب (قيد مسجَّل). |
@@ -121,6 +121,7 @@ package.json package-lock.json` = صفر؛ ولا أثر لـ `node_modules/@goo
 - `git diff --stat`: 7 ملفات، 21 إضافة / 747 حذفاً (أغلبها تقليم
   `package-lock.json`)؛ لم يُدفع شيء ولم يُدمج شيء.
 
+
 ### المرحلة 2 — 2026-11-30 ~01:05 EET
 
 **النقل (2.1):** أُنشئ `server/db/schedule-ownership-repo.ts` ‏(103 سطور — اختير
@@ -193,3 +194,117 @@ presence/previews/unread/read-unread + `listCachedCustomerMessagesSince`)،
   `server/db/messages-repo.ts` ‏502، `server/services/schedule-ownership.ts`
   ‏99؛ + ملفان جديدان غير متعقَّبين (`schedule-ownership-repo.ts` ‏103،
   `messages-read-repo.ts` ‏491). لم يُدفع شيء ولم يُدمج شيء.
+
+### المرحلة 3 — 2026-11-30 ~01:40 EET
+
+**النقل 3.0 (إغلاق انحراف المرحلة 2) ✅ — نُقل SQL التحليلات:** أُنشئ
+`server/db/analytics-repo.ts` ‏(77 سطراً) ونُقلت إليه عبارات SQL السبع من
+`server/services/analytics-service.ts` ‏(112 ← 86 سطراً): خمسة عدّادات
+(`countOpenChats` / `countWaitingChats` / `countClosedChatsToday` /
+`countMessagesToday(isFromMe, …)` — والاستعلامان اللذان كانا يختلفان
+حرفياً بـ`is_from_me = 0/1` صارا استعلاماً واحداً بمعامل) + استعلاما
+القوائم (`listAssignedChatCountsByUser` / `listClosedChatCountsByActor`)؛
+كلها مصدَّرة عبر `server/db.ts` بالتوقيعات نفسها، والخدمة تركّب العدّادات
+فقط. التحقق الأوسع من فحص المرحلة 2:
+`grep -rn "\.prepare(\|queryAll<\|queryOne<" server/services server/routes
+server/gowa-client.ts server/ws-bridge.ts server.ts` = صفر أسطر (exit 1)
+— أي لا SQL مباشر خارج `server/db/` حتى بالصيغة الـgeneric.
+
+**الحارس 3.1 ✅:** أُنشئ `server/middleware/inbox-guard.ts` ‏(164 سطراً) —
+نقطة الاختناق الوحيدة لفحوص سياق الحساب/الحظر في موجهات `inbox-*` الستة،
+مبنياً على `server/middleware/auth.ts` ‏(`assertDeviceAccess`) +
+`server/services/gowa-guards.ts` ‏(`assertChatNotBlocked` /
+`assertDeviceConnected`) + `rbac.ts` ‏(`hasChatReadPermission`) +
+`chat-lifecycle.ts` ‏(`assertChatContentAccess`):
+`assertInboxDeviceAccess`، `requireInboxDeviceAccess`،
+`assertInboxChatReadAccess` ‏(رسالة 403 قابلة للتخصيص لكل مسار)،
+`assertInboxChatContentAccess`، `requireInboxChatAccess` ‏(middleware
+لمسارات `:deviceId/:jid` التي ترمي عند الحجب)،
+`assertInboxSendContext` (+ الغلافان المنفصلان
+`assertInboxChatNotBlocked` / `assertInboxDeviceConnected` للحفاظ على
+ترتيب `send-media` الأصلي: حظر ← تحديد نوع الوسائط ← اتصال)،
+`assertCanRevokeMessage` ‏(قاعدة `revoke_own`: الرسالة المخزّنة يجب أن
+تثبت أنها من هذا الجهاز)، `assertCanEditNote` / `assertCanDeleteNote`
+‏(قاعدة الملاحظات: الكاتب فقط إلا المشرف). طُبّق في الستة: `inbox-media`
+‏(مسارات query) و`inbox-notes` و`inbox-schedules` ‏(middleware حيث كان فحص
+المحتوى أول شيء) و`inbox-messages` ‏(دالة داخل `try` في الموضع الأصلي
+تماماً حيث كان هناك فحص سابق — للحفاظ على ترتيب الأخطاء حرفياً)؛
+و`groups.ts` استبدلت استدعاءاتها الـ19 لـ`assertDeviceAccess` بالغلاف.
+التحقق:
+`grep -rn "hasChatReadPermission\|hasPermission\|hasDeviceAccess\|assertDeviceAccess\|assertChatContentAccess\|assertChatNotBlocked\|assertDeviceConnected\|isAdminSubject\|hasAnyPermission"
+server/routes/inbox-*.ts` = صفر أسطر (exit 1).
+**بقي عمداً (موثَّق، ليس منطقاً محلياً):** فروع الرد المنقّح
+(`getChatContentAccessState` — دالة خدمة، والفرع يقرر شكل الرد لا الصلاحية)
+في GET الرسائل/الملاحظات/الجدولات وقراءة المحادثة؛ و`canManageSchedule`
+‏(سياسة ملكية في خدمة)؛ وmiddleware ‏`requirePermission` /
+`requireAnyPermission` نفسها (هي الحارس المشترك أصلاً). خارج نطاق
+`inbox-*`: فحص `reset` في رابط دعوة المجموعة انتقل إلى
+`group-operations.ts` مع التقسيم، وبقي `isAdminSubject` في مسار
+`/api/unified/groups/unread` ‏(ملخّص إجمالي، بلا منطق محلي للفحص).
+**انحراف دقيق مسجَّل:** مسار الأفاتار في `inbox-media.ts` كان فحص الجهاز
+خارج `try` وأخطاء `resolveAndCacheAvatar` غير ممسوكة (500 HTML الافتراضي
+من Express)؛ بعد تغليفه بـ`try/catch` مع `handleRouteError` صارت أخطاؤه
+غير المتوقعة 500 JSON ‏(`INTERNAL_ERROR`) كباقي المسارات — الردود
+المقصودة (400/403/204) مطابقة كما قبل، والاختبارات تمر.
+
+**التقسيم 3.2 ✅:** قُسّم `server/services/chat-lifecycle.ts` ‏(1193 ←
+واجهة 129 سطراً تعيد التصدير + مساعدان صغيران) إلى 7 وحدات خلف التوقيعات
+نفسها: `chat-lifecycle-shared.ts` ‏(72: `hasSupervisorView`،
+`normalizeLifecycleTarget`، `buildLifecycleWsPayload`، نوع الحمولة)،
+`chat-lifecycle-access.ts` ‏(86: الحجب/الوصول للمحتوى)،
+`chat-lifecycle-policy.ts` ‏(226: سياسة البريد + سياسة ما قبل الإرسال)،
+`chat-lifecycle-assign.ts` ‏(330: استلام/تعيين/تحرير/الوكلاء)،
+`chat-lifecycle-close.ts` ‏(164: إغلاق/إعادة فتح)،
+`chat-lifecycle-incoming.ts` ‏(194: إعادة الفتح برسالة عميل + التقييم)،
+`chat-lifecycle-bulk.ts` ‏(119: الإجراء الجماعي). لا استيراد دائري بينها
+‏(المشترك لا يستورد أحداً؛ والواجهة تعيد تصدير كل شيء — مستوردو
+`chat-lifecycle.ts` الـ30 كما هم، واختبارات `typeof import` تمر).
+**توحيد الرجوع الآمن:** أُنشئ `server/services/chat-state-sync.ts` ‏(18
+سطراً: `applyChatStateWithRemoteSync`) — المزامنة البعيدة أولاً ثم الكتابة
+المحلية مهما كانت حالة الاتصال، والخطأ غير العابر يرمي قبل الكتابة المحلية
+كما كان؛ ويستخدمه مسارا الأرشفة والتثبيت في `inbox-chats.ts` بدل
+استدعاء `trySyncRemoteChatState` المكرر.
+
+**التقسيم 3.3 ✅:** قُسّم `server/services/unified-chats-service.ts`
+‏(920 ← واجهة 28 سطراً) إلى 4 وحدات خلف التوقيعات نفسها:
+`unified-chats-query.ts` ‏(98: تحليل الاستعلام + قواعد المشرف)،
+`unified-chats-fetch.ts` ‏(238: الجلب البعيد + تطبيق حالة الجهاز +
+`sortChatsDesc`)، `unified-chats-tabs.ts` ‏(305: عدّادات التبويبات +
+الترقيم)، `unified-chats-enrich.ts` ‏(292: اللحاق بغير المقروء + الحضور +
+الإثراء + تحديث التعيينات). `server/services/chat-sync.ts` ما زال واجهة
+المزامنة الوحيدة مع البوابة (لم تُلمس).
+
+**الترحيل 3.4 ✅ — أحجام ملفات المسارات قبل/بعد:**
+
+| الملف | قبل | بعد | ما حدث |
+|---|---|---|---|
+| `server/routes/inbox-chats.ts` | 458 | 324 | جسم GET القائمة كاملاً (ومنها `Map` ‏:62، :82، :103) ← `server/services/unified-chats-list.ts` ‏(185 سطراً: `listUnifiedChats`)؛ خرائط التجميع لكل طلب فقط، بحدود مسماة: مهلة جلب الأجهزة 10 ث + حد الصفحة ≤100 لكل جهاز + سقف اللحاق 10 + تزامن الحضور 16 — بلا كاش عبر الطلبات (خلاف `groupMetaCache` ‏TTL 60 ث لبيانات الدليل المشتركة) وبلا سقف اقتطاع جديد يغيّر النتائج. |
+| `server/routes/inbox-lists.ts` | 97 | 97 | دون تغيير (رفيع أصلاً). |
+| `server/routes/inbox-media.ts` | 146 | 155 | الحارس فقط (+9: تغليف الأفاتار بـtry/catch — انظر 3.1). |
+| `server/routes/inbox-messages.ts` | 764 | 297 | القراءة ← `server/services/inbox-message-fetch.ts` ‏(171)؛ الإرسال/الوسائط/التفاعل/السحب/التوجيه ← `server/services/inbox-message-send.ts` ‏(424)؛ أخطاء التحقق ترمي `GowaError` بالرمز/الرسالة نفسها فيُصيّرها `handleRouteError` إلى JSON المطابق. |
+| `server/routes/inbox-notes.ts` | 262 | 253 | الحارس فقط. |
+| `server/routes/inbox-schedules.ts` | 388 | 386 | الحارس فقط — يلبي الهدف (~400)؛ بقي فيه مساعدا الرفع/التطبيع + مسح الأجهزة (منطق تحليل خاص بالمسار). |
+| `server/routes/groups.ts` | 747 | 430 | القائمة الموحدة ← `listUnifiedDirectory` في `group-directory.ts` ‏(309 ← 471)؛ عمليات الأجهزة الـ17 ← `server/services/group-operations.ts` ‏(387)؛ ملف `groups.ts` خارج `inbox-*` فهدف ~400 لا ينطبق عليه حرفياً — سُجّل 430 كحجم نهائي (20 تسجيل مسار + كتلة إعادة التصدير التي تعتمد عليها الاختبارات). |
+
+**البوابة (3.5):**
+- `npm run lint`: ناجح — exit 0، صفر أخطاء (tsc --noEmit).
+- `npm run build`: ناجح — 3.90 ث.
+- ملف الدخول `dist/assets/index-Nj4kb0VQ.js` (نفس الهاش والرقم كالمرحلتين
+  1–2 — تغيير خادم فقط): خام 59,705 بايت (58.31 kB) / gzip-9 ‏17,138
+  بايت (16.74 kB) — ✅ داخل السقف.
+- `npm test`: ✅ 597/597 ناجح (suites ‏151، فشل 0، ملغى 0، متخطى 0، مدة
+  358,794ms ≈ 5م59ث، TEST_EXIT:0). بلا تعديل لأي توقع اختبار؛ والاختبارات
+  المسماة في المهمة (`chat-close-rating` و`phase5-lifecycle` و
+  `closed-chat-reopen` و`groups-*` و`multipart-upload` و`media-*`) كلها
+  ضمن هذا التشغيل الناجح (كذلك 30/30 في تشغيل موجَّه سابق لدورة الحياة +
+  التحليلات، و6/6 لـ`media-thumbnail` وحده).
+- **ملاحظة تشغيل:** التشغيل الكامل الأول أظهر فشلاً واحداً عابراً في
+  `tests/media-thumbnail.test.ts` ‏(خطاف `before`: «Express server failed
+  to start» بعد 12.6 ث — الخادم الفرعي لم يكمل الإقلاع ضمن نافذة الانتظار
+  ~9 ث تحت حمل التشغيل المتوازي على 1.5 وحدة معالجة مشتركة)؛ ينجح الملف
+  وحده 6/6، ولم يتكرر الفشل في إعادة التشغيل الكامل (0 فشل) — عيب تحميل
+  لا تراجع سلوكي. لم يُدفع شيء ولم يُدمج شيء.
+- `git diff --stat`: 11 ملفاً معدلاً، 483 إضافة / 3209 حذفاً؛ + 17 ملفاً
+  جديداً غير متعقَّب (مستودع التحليلات، الحارس، 7 وحدات دورة حياة،
+  مزامنة الحالة، 5 وحدات محادثات موحدة، جلب/إرسال الرسائل، عمليات
+  المجموعات).

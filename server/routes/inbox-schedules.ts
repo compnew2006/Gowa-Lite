@@ -12,7 +12,8 @@ import {
 } from '../middleware/auth.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
-import {assertChatContentAccess, getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {requireInboxChatAccess} from '../middleware/inbox-guard.ts';
 import {
   MAX_MEDIA_UPLOAD_BYTES,
   normalizePhoneQueryForGowa,
@@ -267,12 +268,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules',
     requireAuth,
     requirePermission('schedules', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         if (!(await parseScheduleUpload(req, res))) return;
         const uploaded = req.file;
         const body = normalizeScheduleBody(
@@ -325,12 +325,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules/:id',
     requireAuth,
     requirePermission('schedules', 'manage'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const scheduleId = decodeRouteParam(req.params.id);
         if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
@@ -348,12 +347,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules/:id/:action',
     requireAuth,
     requirePermission('schedules', 'manage'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const scheduleId = decodeRouteParam(req.params.id);
         if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');

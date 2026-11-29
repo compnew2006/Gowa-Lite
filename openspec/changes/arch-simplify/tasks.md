@@ -58,18 +58,25 @@
 
 ## المرحلة 3 — حراس المسارات وعزل خدمات الخادم ‏(spec: server)
 
-- [ ] 3.1 استخراج حارس سياق الحساب/الحظر المشترك من `server/middleware/auth.ts`
+- [x] 3.1 استخراج حارس سياق الحساب/الحظر المشترك من `server/middleware/auth.ts`
       و`server/services/gowa-guards.ts` وحقنه في موجهات `inbox-*` الستة؛
-      تحقق: لا فحص صلاحية بمنطق محلي داخل أي ملف `server/routes/inbox-*.ts`.
-- [ ] 3.2 تقسيم `server/services/chat-lifecycle.ts` ‏(1193 سطراً) إلى وحدات
+      تحقق: لا فحص صلاحية بمنطق محلي داخل أي ملف `server/routes/inbox-*.ts`
+      (حارس جديد `server/middleware/inbox-guard.ts` ‏164 سطراً؛ grep صفر —
+      التفاصيل في `ARCH-PHASES.md` سجل المرحلة 3). ‏(3.0: نُقل SQL
+      التحليلات السبع إلى `server/db/analytics-repo.ts` جديد ‏77 سطراً؛
+      صفر SQL مباشر خارج `server/db/` حتى بالصيغة الـgeneric.)
+- [x] 3.2 تقسيم `server/services/chat-lifecycle.ts` ‏(1193 سطراً) إلى وحدات
       نطاقية خلف التوقيعات نفسها؛ توحيد سياسة الرجوع الآمن (أرشفة/تثبيت) في
-      دالة مساعدة واحدة.
-- [ ] 3.3 تقسيم `server/services/unified-chats-service.ts` ‏(920 سطراً):
-      فصل بناء القائمة/البحث عن الإثراء وحساب غير المقروء.
-- [ ] 3.4 ترحيل تجميع `Map` المحلي من `server/routes/inbox-chats.ts:62,82,103`
-      إلى خدمات بحدود سعة ومهلة؛ اختصار `inbox-messages.ts` ‏(764) و`groups.ts`
-      ‏(747) إلى موجهات رفيعة (هدف: لا ملف مسارات `inbox-*` فوق ~400 سطر).
-- [ ] 3.5 بوابة المرحلة 3 كاملة + تحديث `ARCH-PHASES.md` بالأرقام.
+      دالة مساعدة واحدة (`server/services/chat-state-sync.ts`).
+- [x] 3.3 تقسيم `server/services/unified-chats-service.ts` ‏(920 سطراً):
+      فصل بناء القائمة/البحث عن الإثراء وحساب غير المقروء؛ و`chat-sync.ts`
+      ما زال واجهة المزامنة الوحيدة مع البوابة.
+- [x] 3.4 ترحيل تجميع `Map` المحلي من `server/routes/inbox-chats.ts:62,82,103`
+      إلى خدمات بحدود سعة ومهلة؛ اختصار `inbox-messages.ts` ‏(764 ← 297)
+      و`groups.ts` ‏(747 ← 430) إلى موجهات رفيعة (هدف: لا ملف مسارات
+      `inbox-*` فوق ~400 سطر — تحقق: الأكبر `inbox-schedules.ts` ‏386؛
+      `groups.ts` ‏430 خارج `inbox-*` فسُجّل كحجم نهائي في `ARCH-PHASES.md`).
+- [x] 3.5 بوابة المرحلة 3 كاملة + تحديث `ARCH-PHASES.md` بالأرقام.
 
 ## المرحلة 4 — منسّق البث الموحد وتقسيم الجسر ‏(spec: frontend)
 

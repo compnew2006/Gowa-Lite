@@ -1,4 +1,12 @@
-import {listUsers, queryAll, queryOne} from '../db.ts';
+import {
+  countClosedChatsToday,
+  countMessagesToday,
+  countOpenChats,
+  countWaitingChats,
+  listAssignedChatCountsByUser,
+  listClosedChatCountsByActor,
+  listUsers,
+} from '../db.ts';
 import {getRiyadhDayBounds} from '../../shared/analytics.ts';
 
 /**
@@ -21,6 +29,9 @@ import {getRiyadhDayBounds} from '../../shared/analytics.ts';
  *   user sent a message (cached_messages only has sender_jid 'me'), and
  *   attributing sends to the current assignee would present wrong data
  *   as fact. Dropped from v1 by owner-delegated decision (2026-11-29).
+ *
+ * All SQL lives in `server/db/analytics-repo.ts` (behind `server/db.ts`);
+ * this service only composes the repo counts.
  */
 export interface AnalyticsOverview {
   /** Riyadh calendar date the numbers cover, YYYY-MM-DD. */
@@ -40,59 +51,22 @@ export interface AgentAnalyticsRow {
   closedToday: number;
 }
 
-function countOne(sql: string, ...params: (string | number | null)[]): number {
-  const row = queryOne<{n: number}>(sql, ...params);
-  return row?.n ?? 0;
-}
-
 export function getAnalyticsOverview(nowMs: number = Date.now()): AnalyticsOverview {
   const {day, startMs, endMs} = getRiyadhDayBounds(nowMs);
-  const openChats = countOne(
-    `SELECT COUNT(*) AS n FROM chat_assignments WHERE status = 'open'`,
-  );
-  const waitingChats = countOne(
-    `SELECT COUNT(*) AS n FROM chat_assignments
-     WHERE status = 'pending' AND assigned_user_id IS NULL`,
-  );
-  const closedToday = countOne(
-    `SELECT COUNT(*) AS n FROM (
-       SELECT DISTINCT device_id, chat_jid FROM chat_lifecycle_events
-       WHERE event_type = 'closed' AND created_at_ms >= ? AND created_at_ms < ?
-     )`,
-    startMs,
-    endMs,
-  );
-  const messagesReceivedToday = countOne(
-    `SELECT COUNT(*) AS n FROM cached_messages
-     WHERE is_from_me = 0 AND is_revoked = 0 AND timestamp_ms >= ? AND timestamp_ms < ?`,
-    startMs,
-    endMs,
-  );
-  const messagesSentToday = countOne(
-    `SELECT COUNT(*) AS n FROM cached_messages
-     WHERE is_from_me = 1 AND is_revoked = 0 AND timestamp_ms >= ? AND timestamp_ms < ?`,
-    startMs,
-    endMs,
-  );
-  return {day, openChats, waitingChats, closedToday, messagesReceivedToday, messagesSentToday};
+  return {
+    day,
+    openChats: countOpenChats(),
+    waitingChats: countWaitingChats(),
+    closedToday: countClosedChatsToday(startMs, endMs),
+    messagesReceivedToday: countMessagesToday(false, startMs, endMs),
+    messagesSentToday: countMessagesToday(true, startMs, endMs),
+  };
 }
 
 export function getAnalyticsAgents(nowMs: number = Date.now()): AgentAnalyticsRow[] {
   const {startMs, endMs} = getRiyadhDayBounds(nowMs);
-  const assignedRows = queryAll<{assigned_user_id: number; n: number}>(
-    `SELECT assigned_user_id, COUNT(*) AS n FROM chat_assignments
-     WHERE status = 'open' AND assigned_user_id IS NOT NULL
-     GROUP BY assigned_user_id`,
-  );
-  const closedRows = queryAll<{actor_user_id: number; n: number}>(
-    `SELECT actor_user_id, COUNT(*) AS n FROM (
-       SELECT DISTINCT device_id, chat_jid, actor_user_id FROM chat_lifecycle_events
-       WHERE event_type = 'closed' AND actor_user_id IS NOT NULL
-         AND created_at_ms >= ? AND created_at_ms < ?
-     ) GROUP BY actor_user_id`,
-    startMs,
-    endMs,
-  );
+  const assignedRows = listAssignedChatCountsByUser();
+  const closedRows = listClosedChatCountsByActor(startMs, endMs);
   const assignedByUser = new Map(assignedRows.map((row) => [row.assigned_user_id, row.n]));
   const closedByUser = new Map(closedRows.map((row) => [row.actor_user_id, row.n]));
   return listUsers()

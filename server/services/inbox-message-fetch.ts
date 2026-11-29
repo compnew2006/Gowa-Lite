@@ -1,0 +1,171 @@
+import {
+  markChatReadForUser,
+  parseTimestampMs,
+  setChatMessagePresence,
+  syncAndMergeChatMessages,
+  type PublicUser,
+} from '../db.ts';
+import {
+  gowaFetch,
+  type GowaChatInfo,
+  type GowaMessageInfo,
+  type GowaPagination,
+} from '../gowa-client.ts';
+import {
+  assertInboxChatContentAccess,
+  assertInboxChatReadAccess,
+} from '../middleware/inbox-guard.ts';
+import {evaluateCustomerMessagesReopen, getChatContentAccessState} from './chat-lifecycle.ts';
+import {buildCloseRatingUpdatedEvent} from './chat-close-rating.ts';
+import {resolveIsFromMe} from '../../shared/whatsapp-identity.ts';
+import type {GowaWsBridge} from '../ws-bridge.ts';
+
+/**
+ * Inbox message reads (phase 3.4): the `GET .../messages` and
+ * `POST .../history` handler bodies, moved out of the route file behind
+ * the same responses. Guard checks run here, in the same order the route
+ * applied them (chat-read permission, then content access).
+ */
+
+export async function fetchChatMessages(params: {
+  user: PublicUser;
+  deviceId: string;
+  chatJid: string;
+  limit: number;
+  offset: number;
+  search: string;
+  mediaOnly: boolean;
+  wsBridge: GowaWsBridge;
+}): Promise<Record<string, unknown>> {
+  const {user, deviceId, chatJid, limit, offset, search, mediaOnly, wsBridge} = params;
+  assertInboxChatReadAccess(user, deviceId, chatJid);
+  const access = getChatContentAccessState(user, deviceId, chatJid);
+  if (!access.allowed) {
+    let safeChatInfo: GowaChatInfo = {
+      jid: chatJid,
+      name: access.assignment.cached_title || '',
+      last_message_time: '',
+      ephemeral_expiration: 0,
+      created_at: '',
+      updated_at: '',
+      archived: false,
+    };
+    try {
+      const probe = await gowaFetch<{
+        data: GowaMessageInfo[];
+        pagination: GowaPagination;
+        chat_info: GowaChatInfo;
+      }>(`/chat/${encodeURIComponent(chatJid)}/messages`, {
+        deviceId,
+        query: {limit: 1, offset: 0},
+      });
+      if (probe?.chat_info) {
+        safeChatInfo = {
+          ...safeChatInfo,
+          jid: probe.chat_info.jid || chatJid,
+          name: probe.chat_info.name || safeChatInfo.name,
+        };
+      }
+    } catch {
+      // Keep safe identity fallback when upstream probe fails
+    }
+    return {
+      data: [],
+      pagination: {limit, offset, total: 0, raw_count: 0},
+      chat_info: safeChatInfo,
+      content_redacted: true,
+      redaction_reason: access.reason,
+    };
+  }
+
+  const data = await gowaFetch<{
+    data: GowaMessageInfo[];
+    pagination: GowaPagination;
+    chat_info: GowaChatInfo;
+  }>(`/chat/${encodeURIComponent(chatJid)}/messages`, {
+    deviceId,
+    query: {
+      limit,
+      offset,
+      search: search || undefined,
+      media_only: mediaOnly ? true : undefined,
+    },
+  });
+  // GOWA omits the reactions field when the last reaction is removed.
+  // `is_from_me` is derived on the server from sender_jid == device
+  // JID (decision 19): the gateway omits (or misreports) the flag on
+  // some paths, which made quoted own messages render as incoming.
+  const deviceOwnJid = wsBridge.getDeviceOwnJid(deviceId);
+  const snapshot = (data?.data ?? []).map((message) => ({
+    ...message,
+    is_from_me: resolveIsFromMe(message.sender_jid, deviceOwnJid, message.is_from_me),
+    reactions: message.reactions ?? [],
+  }));
+  const merged = syncAndMergeChatMessages(deviceId, chatJid, snapshot, {
+    offset,
+    limit,
+    search: search || undefined,
+    mediaOnly,
+  });
+  const liveTotal = data?.pagination?.total;
+  if (offset === 0 && !search && !mediaOnly) {
+    // A closed chat reopens the moment it is opened with a post-close
+    // customer message in the fetched snapshot — the live event may
+    // never have arrived. Close-rating replies are captured first and
+    // never reopen (mirrors the live-event path); history/search/
+    // media-only fetches skip this.
+    const reopened = evaluateCustomerMessagesReopen(
+      deviceId,
+      chatJid,
+      snapshot
+        .filter((message) => !message.is_from_me)
+        .map((message) => ({
+          id: message.id,
+          text: message.content,
+          mediaType: message.media_type,
+          timestampMs: parseTimestampMs(message.timestamp),
+          contextMetadata: message.context_metadata,
+          senderDisplayName: message.sender_display_name,
+        })),
+      {
+        onRatingRecorded: (ratedDeviceId) =>
+          wsBridge.broadcast(buildCloseRatingUpdatedEvent(ratedDeviceId)),
+      },
+    );
+    if (reopened) wsBridge.broadcast(reopened);
+    setChatMessagePresence(
+      deviceId,
+      chatJid,
+      merged.messages.length > 0 || (liveTotal ?? 0) > 0,
+      data?.chat_info?.last_message_time,
+    );
+  }
+  return {
+    ...data,
+    data: merged.messages,
+    reaction_webhook_configured: Boolean(process.env.GOWA_WEBHOOK_SECRET?.trim()),
+    pagination: {
+      ...(data?.pagination ?? {limit, offset, total: merged.messages.length}),
+      total: (liveTotal ?? merged.messages.length) + merged.injectedCount,
+      live_total: liveTotal,
+      raw_count: merged.rawCount,
+      next_offset: offset + merged.rawCount,
+    },
+  };
+}
+
+export async function requestChatHistory(params: {
+  user: PublicUser;
+  deviceId: string;
+  chatJid: string;
+  count: number;
+}): Promise<unknown> {
+  const {user, deviceId, chatJid, count} = params;
+  assertInboxChatReadAccess(user, deviceId, chatJid);
+  assertInboxChatContentAccess(user, deviceId, chatJid);
+  return gowaFetch(`/chat/${encodeURIComponent(chatJid)}/history`, {
+    method: 'POST',
+    deviceId,
+    body: {count},
+  });
+}

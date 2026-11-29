@@ -14,10 +14,14 @@ import {
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
-import {hasPermission, isAdminSubject} from '../rbac.ts';
+import {
+  assertCanDeleteNote,
+  assertCanEditNote,
+  requireInboxChatAccess,
+} from '../middleware/inbox-guard.ts';
 import {decodeRouteParam} from '../security.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
-import {assertChatContentAccess, getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
   conversationNoteCreateSchema,
@@ -109,12 +113,11 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes',
     requireAuth,
     requirePermission('notes', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const parsed = parseSchema(conversationNoteCreateSchema, req.body ?? {});
         const note = createConversationNote({
           deviceId,
@@ -151,12 +154,11 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes/:noteId',
     requireAuth,
     requirePermission('notes', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
 
         const existing = getConversationNoteById(noteId, deviceId, chatJid);
@@ -169,12 +171,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
         const hasContent = parsed.content !== undefined;
         const hasPin = typeof parsed.is_pinned === 'boolean';
 
-        const canModerateNotes =
-          isAdminSubject(req.user!) || hasPermission(req.user!, 'notes', 'delete');
-        if (hasContent && existing.created_by_id !== req.user!.id && !canModerateNotes) {
-          res.status(403).json({code: 'FORBIDDEN', message: 'يمكنك تعديل ملاحظاتك فقط'});
-          return;
-        }
+        assertCanEditNote(req.user!, existing, hasContent);
 
         const updated = updateConversationNote(
           noteId,
@@ -216,12 +213,11 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes/:noteId',
     requireAuth,
     requireAnyPermission(['notes:write', 'notes:delete']),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
 
         const existing = getConversationNoteById(noteId, deviceId, chatJid);
@@ -229,12 +225,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           res.status(404).json({code: 'NOT_FOUND', message: 'الملاحظة غير موجودة'});
           return;
         }
-        const canDeleteOthers =
-          isAdminSubject(req.user!) || hasPermission(req.user!, 'notes', 'delete');
-        if (existing.created_by_id !== req.user!.id && !canDeleteOthers) {
-          res.status(403).json({code: 'FORBIDDEN', message: 'يمكنك حذف ملاحظاتك فقط'});
-          return;
-        }
+        assertCanDeleteNote(req.user!, existing);
 
         deleteConversationNote(noteId, deviceId, chatJid);
         // P2-11: the deletion shows as a system line carrying an excerpt

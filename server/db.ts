@@ -185,6 +185,17 @@ export {
 } from './db/business-hours-repo.ts';
 
 export {
+  countClosedChatsToday,
+  countMessagesToday,
+  countOpenChats,
+  countWaitingChats,
+  listAssignedChatCountsByUser,
+  listClosedChatCountsByActor,
+  type AssignedChatCountRow,
+  type ClosedChatCountRow,
+} from './db/analytics-repo.ts';
+
+export {
   deleteScheduleOwnership,
   getScheduleChatJid,
   getScheduleOwnership,
