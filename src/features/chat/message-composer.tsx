@@ -19,15 +19,18 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  Smile,
   X,
 } from 'lucide-react';
 import {toast} from 'sonner';
 import type {MessageInfo} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {senderDisplayName} from '@/features/chat/display-name';
+import {EmojiPicker} from '@/features/chat/emoji-picker';
 import {isCallMessage} from '@/lib/chat-preview';
 import {formatBytes} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
+import {insertAtCursor} from '@/lib/insert-at-cursor';
 
 export const MAX_CHAT_MEDIA_BYTES = 20 * 1024 * 1024;
 
@@ -117,6 +120,51 @@ export function MessageComposer({
   const {lang, t} = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  // Last known cursor/selection in the composer input. Clicking the emoji
+  // toggle or an emoji blurs the input, so the selection is tracked on
+  // select/click/key/change instead of being read only at insert time.
+  const lastSelectionRef = useRef<{start: number; end: number} | null>(null);
+
+  const recordSelection = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (start !== null && end !== null) {
+      lastSelectionRef.current = {start, end};
+    }
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const input = inputRef.current;
+    const selection =
+      lastSelectionRef.current ??
+      (input
+        ? {
+            start: input.selectionStart ?? draft.length,
+            end: input.selectionEnd ?? draft.length,
+          }
+        : {start: draft.length, end: draft.length});
+    const {value, cursor} = insertAtCursor(draft, emoji, selection.start, selection.end);
+    lastSelectionRef.current = {start: cursor, end: cursor};
+    onDraftChange(value);
+    window.setTimeout(() => {
+      if (!input) return;
+      input.focus();
+      try {
+        input.setSelectionRange(cursor, cursor);
+      } catch {
+        // setSelectionRange throws on some input types; the text input used
+        // here supports it, so this is only a safety net.
+      }
+    }, 0);
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    setEmojiOpen(false);
+    onSubmit(event);
+  };
 
   useEffect(() => {
     if (!attachment || !attachment.type.startsWith('image/') || attachment.type === 'image/svg+xml') {
@@ -314,10 +362,14 @@ export function MessageComposer({
         </div>
       )}
 
-      <form
-        onSubmit={onSubmit}
-        className="mx-auto flex max-w-4xl items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
-      >
+      <div className="relative mx-auto max-w-4xl">
+        {canWrite && emojiOpen && (
+          <EmojiPicker onSelect={insertEmoji} onClose={() => setEmojiOpen(false)} />
+        )}
+        <form
+          onSubmit={handleSubmit}
+          className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
+        >
         {canWrite && (
           <>
             <input
@@ -339,6 +391,20 @@ export function MessageComposer({
             >
               <Paperclip className="size-4" />
             </button>
+            <button
+              type="button"
+              data-emoji-toggle
+              disabled={!isDeviceReady || isSending}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setEmojiOpen((open) => !open)}
+              title={t.chats.emojiPickerTitle}
+              aria-label={t.chats.emojiPickerTitle}
+              aria-expanded={emojiOpen}
+              aria-haspopup="dialog"
+              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Smile className="size-4" />
+            </button>
 
             <input
               ref={inputRef}
@@ -352,11 +418,20 @@ export function MessageComposer({
               }
               value={draft}
               disabled={!isDeviceReady || isSending}
-              onChange={(event) => onDraftChange(event.target.value)}
+              onChange={(event) => {
+                onDraftChange(event.target.value);
+                recordSelection();
+              }}
+              onSelect={recordSelection}
+              onClick={recordSelection}
+              onKeyUp={recordSelection}
               onPaste={handlePaste}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
-                  if (attachment) {
+                  if (emojiOpen) {
+                    event.preventDefault();
+                    setEmojiOpen(false);
+                  } else if (attachment) {
                     event.preventDefault();
                     onAttachmentChange(null);
                   } else if (replyingTo) {
@@ -394,7 +469,8 @@ export function MessageComposer({
             {isSending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>
         )}
-      </form>
+        </form>
+      </div>
     </div>
   );
 }
