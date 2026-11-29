@@ -15,6 +15,7 @@ import {
   StickyNote,
   UserCheck,
   UserMinus,
+  UserRound,
   X,
 } from 'lucide-react';
 import type {ChatAssignmentInfo, ChatAssignmentSummary, UnifiedChat} from '@/api/types';
@@ -403,6 +404,24 @@ export function MessageViewHeader({
               <X className="size-3.5" />
             </button>
           </div>
+        )}
+
+        {!isContentRedacted && (
+          <button
+            type="button"
+            onClick={() => onToggleDrawerTab('contact')}
+            title={t.chats.contactTitle}
+            aria-label={t.chats.contactTitle}
+            aria-pressed={drawerTab === 'contact'}
+            className={cn(
+              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              drawerTab === 'contact'
+                ? 'bg-accent text-accent-foreground'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+            )}
+          >
+            <UserRound className="size-4" />
+          </button>
         )}
 
         {canReadNotes && !isContentRedacted && (
