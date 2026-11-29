@@ -122,6 +122,15 @@ export {
 } from './db/chat-states-repo.ts';
 
 export {
+  createCannedResponse,
+  deleteCannedResponse,
+  getCannedResponseById,
+  listCannedResponses,
+  updateCannedResponse,
+  type CannedResponse,
+} from './db/canned-responses-repo.ts';
+
+export {
   getDailyResetSettings,
   listEnabledDailyResets,
   resetAssignedChatsForDevice,
