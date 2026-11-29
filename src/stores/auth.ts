@@ -80,6 +80,7 @@ export function hasUserDeviceAccess(
 
 export function firstAllowedRoute(user: User | null | undefined): string {
   if (!user) return '/login';
+  if (hasUserPermission(user, 'analytics:read')) return '/dashboard';
   if (hasUserPermission(user, 'chats:read')) return '/chats';
   if (hasUserAnyPermission(user, ['schedules:read', 'schedules:write', 'schedules:manage'])) {
     return '/scheduled';

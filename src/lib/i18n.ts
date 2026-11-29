@@ -28,6 +28,7 @@ const ar = {
 
   nav: {
     ariaLabel: 'التنقل الرئيسي',
+    dashboard: 'لوحة التحكم',
     chats: 'المحادثات',
     scheduled: 'المجدولة',
     groups: 'المجموعات',
@@ -1214,6 +1215,26 @@ const ar = {
     discoverEmptyHint: 'اضغط «بحث في الدليل» لاكتشاف القنوات حسب الدولة أو الفئة.',
     lookupEmptyHint: 'أدخل رابط دعوة قناة أو معرّف @newsletter لعرض تفاصيلها ومنشوراتها.',
     backToChannels: 'العودة للقنوات',
+  },
+  dashboard: {
+    pageTitle: 'لوحة التحكم',
+    pageSubtitle: 'أرقام اليوم وأداء الوكلاء — بتوقيت الرياض.',
+    dayLabel: 'اليوم',
+    refresh: 'تحديث',
+    openChats: 'شاتات مفتوحة',
+    waitingChats: 'مستنية تعيين',
+    closedToday: 'اتقفلت النهاردة',
+    messagesReceivedToday: 'رسايل واردة النهاردة',
+    messagesSentToday: 'رسايل صادرة النهاردة',
+    agentsTitle: 'الوكلاء',
+    agentsSubtitle: 'شاتات معيّنة لكل وكيل دلوقتي، وشاتات قفلها النهاردة.',
+    colAgent: 'الوكيل',
+    colAssignedNow: 'معيّن ليه دلوقتي',
+    colClosedToday: 'قفل النهاردة',
+    noAgents: 'مفيش وكلاء نشطين بعد.',
+    sentPerAgentNote:
+      'عدد رسايل كل وكيل مش متوفر في النسخة دي: النظام بيسجّل الرسالة من رقم الفرع، مش من الوكيل اللي بعتها.',
+    loadError: 'تعذّر تحميل أرقام اللوحة.',
   },
 };
 

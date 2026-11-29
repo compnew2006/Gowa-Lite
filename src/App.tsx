@@ -21,6 +21,7 @@ const AccountPage = lazy(() => import('@/pages/account'));
 const AccountsPage = lazy(() => import('@/pages/accounts'));
 const loadChatsPage = () => import('@/pages/chats');
 const ChatsPage = lazy(loadChatsPage);
+const DashboardPage = lazy(() => import('@/pages/dashboard'));
 const GroupsPage = lazy(() => import('@/pages/groups'));
 const LoginPage = lazy(() => import('@/pages/login'));
 const MiscPage = lazy(() => import('@/pages/misc'));
@@ -143,6 +144,14 @@ export default function App() {
     content = (
       <Routes>
         <Route element={<AppShell />}>
+          <Route
+            path="/dashboard"
+            element={
+              <RequirePermission perms={['analytics:read']}>
+                <DashboardPage />
+              </RequirePermission>
+            }
+          />
           <Route
             path="/chats"
             element={
