@@ -1,4 +1,5 @@
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
+import {asRecord, firstNonEmptyString} from '../../shared/gowa-payload.ts';
 import {
   beginCallRejection,
   completeCallRejection,
@@ -99,19 +100,6 @@ const CALL_OFFER_CODES = new Set([
 
 export function isCallOfferEventCode(code: string): boolean {
   return CALL_OFFER_CODES.has(code.trim().toUpperCase());
-}
-
-function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null;
-}
-
-function firstNonEmptyString(...values: unknown[]): string {
-  for (const val of values) {
-    if (typeof val === 'string' && val.trim()) return val.trim();
-  }
-  return '';
 }
 
 function extractCallOfferDetails(rawPayload: unknown): {

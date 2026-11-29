@@ -1,30 +1,27 @@
 import {parseTimestampMs, storeMessageReaction, type CachedReactionLike} from '../db.ts';
+import {asRecord, firstNonEmptyString} from '../../shared/gowa-payload.ts';
 import {normalizeWhatsAppJid} from './chat-sync.ts';
 
 export function isGowaReactionEvent(code: string): boolean {
   return code.toUpperCase().replace('.', '_') === 'MESSAGE_REACTION';
 }
 
+// Kept (same signature) for gowa-webhook.ts / ws-bridge.ts: shared asRecord
+// returns null where this historically returned undefined.
 export function asReactionRecord(value: unknown): Record<string, unknown> | undefined {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-}
-
-function readString(...values: unknown[]): string {
-  return values.find((value): value is string => typeof value === 'string' && Boolean(value.trim()))?.trim() ?? '';
+  return asRecord(value) ?? undefined;
 }
 
 export function readGowaReaction(result: unknown) {
   const envelope = asReactionRecord(result);
   const payload = asReactionRecord(envelope?.payload) ?? envelope;
   if (!payload) return null;
-  const chatJid = normalizeWhatsAppJid(readString(payload.chat_id, payload.chat_jid));
-  const messageId = readString(payload.reacted_message_id, payload.target_message_id, payload.message_id);
+  const chatJid = normalizeWhatsAppJid(firstNonEmptyString(payload.chat_id, payload.chat_jid));
+  const messageId = firstNonEmptyString(payload.reacted_message_id, payload.target_message_id, payload.message_id);
   const emoji = payload.reaction ?? payload.emoji;
   const isFromMe = payload.is_from_me === true || payload.from_me === true;
-  const senderJid = normalizeWhatsAppJid(readString(payload.from, payload.sender_jid));
-  const timestamp = readString(payload.timestamp);
+  const senderJid = normalizeWhatsAppJid(firstNonEmptyString(payload.from, payload.sender_jid));
+  const timestamp = firstNonEmptyString(payload.timestamp);
   if (!chatJid || !messageId || typeof emoji !== 'string' || emoji.length > 32 ||
       (!senderJid && !isFromMe) || !parseTimestampMs(timestamp)) return null;
   return {
@@ -33,7 +30,7 @@ export function readGowaReaction(result: unknown) {
     reaction: {
       emoji,
       sender_jid: senderJid,
-      sender_display_name: readString(payload.sender_display_name, payload.from_name) || undefined,
+      sender_display_name: firstNonEmptyString(payload.sender_display_name, payload.from_name) || undefined,
       is_from_me: isFromMe,
       timestamp,
     },

@@ -1,6 +1,8 @@
 import {create} from 'zustand';
 import type {ChatAssignmentSummary, User} from '@/api/types';
 import {extractWsEventTarget, type WsEvent} from '@/lib/events';
+import {unwrapGowaPayload} from '../../shared/gowa-payload.ts';
+import {isExcludedFromUnifiedChats} from '../../shared/whatsapp-identity.ts';
 
 const SOUND_STORAGE_KEY = 'gowa-lite:notify-sound';
 const BROWSER_STORAGE_KEY = 'gowa-lite:notify-browser';
@@ -59,23 +61,11 @@ export interface IncomingAlertPayload {
   contentRedacted?: boolean;
 }
 
-function unwrapPayload(result: unknown): Record<string, unknown> | null {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
-  const obj = result as Record<string, unknown>;
-  if (obj.payload && typeof obj.payload === 'object' && !Array.isArray(obj.payload)) {
-    return obj.payload as Record<string, unknown>;
-  }
-  if (obj.message && typeof obj.message === 'object' && !Array.isArray(obj.message)) {
-    return obj.message as Record<string, unknown>;
-  }
-  return obj;
-}
-
 export function extractIncomingAlertData(event: WsEvent): IncomingAlertPayload | null {
   const code = (event.code || '').toUpperCase();
   if (code !== 'MESSAGE_RECEIVED' && code !== 'MESSAGE') return null;
 
-  const raw = unwrapPayload(event.result);
+  const raw = unwrapGowaPayload(event.result);
   if (!raw) return null;
 
   if (Boolean(raw.is_from_me ?? raw.from_me)) return null;
@@ -84,14 +74,7 @@ export function extractIncomingAlertData(event: WsEvent): IncomingAlertPayload |
   const target = extractWsEventTarget(event);
   const deviceId = target.deviceId || '';
   const chatJid = target.chatJid || '';
-  const lowerJid = chatJid.toLowerCase();
-  if (
-    !deviceId ||
-    !chatJid ||
-    lowerJid.endsWith('@newsletter') ||
-    lowerJid.endsWith('@g.us') ||
-    lowerJid === 'status@broadcast'
-  ) {
+  if (!deviceId || !chatJid || isExcludedFromUnifiedChats(chatJid)) {
     return null;
   }
 
@@ -210,11 +193,7 @@ export function shouldAlertIncomingChat(params: {
   const cleanDevice = deviceId.trim();
   const cleanJid = chatJid.trim().toLowerCase();
   if (!cleanDevice || !cleanJid) return false;
-  if (
-    cleanJid.endsWith('@newsletter') ||
-    cleanJid.endsWith('@g.us') ||
-    cleanJid === 'status@broadcast'
-  ) {
+  if (isExcludedFromUnifiedChats(cleanJid)) {
     return false;
   }
 

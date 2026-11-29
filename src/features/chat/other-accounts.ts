@@ -1,4 +1,5 @@
 import type {UnifiedChat} from '@/api/types';
+import {isNewsletterJid, isStatusBroadcastJid} from '../../../shared/whatsapp-identity.ts';
 
 export interface OtherAccountRef {
   device_id: string;
@@ -7,7 +8,7 @@ export interface OtherAccountRef {
 
 export function normalizeSharedChatJid(jid: string): string {
   const clean = jid.trim().toLowerCase();
-  if (!clean || clean === 'status@broadcast' || clean.endsWith('@newsletter')) {
+  if (!clean || isStatusBroadcastJid(clean) || isNewsletterJid(clean)) {
     return '';
   }
   if (clean.endsWith('@c.us')) {
