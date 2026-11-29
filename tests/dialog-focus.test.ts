@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 import React, {act, createElement as el, useState} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
+import {MemoryRouter} from 'react-router-dom';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import UserDialogs from '../src/features/users/user-dialogs.tsx';
 import type {RoleRecord} from '../src/api/types.ts';
@@ -44,9 +45,13 @@ interface HarnessProps {
 function Harness({queryClient, onCloseVersion, onClosed}: HarnessProps) {
   const [showDialog, setShowDialog] = useState(false);
   const [handlerVersion, setHandlerVersion] = useState(1);
+  // CreateUserDialog calls useNavigate(); MemoryRouter provides the router context.
   return el(
-    QueryClientProvider,
-    {client: queryClient},
+    MemoryRouter,
+    {},
+    el(
+      QueryClientProvider,
+      {client: queryClient},
     el(
       'button',
       {id: 'open-trigger', type: 'button', onClick: () => setShowDialog(true)},
@@ -78,6 +83,7 @@ function Harness({queryClient, onCloseVersion, onClosed}: HarnessProps) {
           },
         })
       : null,
+    ),
   );
 }
 
