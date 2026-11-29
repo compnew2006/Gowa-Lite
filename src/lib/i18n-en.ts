@@ -1107,6 +1107,7 @@ const en: AppTranslations = {
     previewOnly: 'Preview thumbnail',
     communityAvatar: 'Community avatar',
     noAvatarFound: 'No avatar found or hidden by privacy settings.',
+    noBusinessProfile: 'This number is not a WhatsApp Business account — there is no business profile to show.',
     businessEmail: 'Email',
     businessAddress: 'Address',
     businessCategories: 'Categories',
