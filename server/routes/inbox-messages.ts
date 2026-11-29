@@ -4,6 +4,7 @@ import {
   getCachedMessage,
   markCachedMessageRevoked,
   markChatReadForUser,
+  parseTimestampMs,
   setChatMessagePresence,
   syncAndMergeChatMessages,
   upsertCachedMessages,
@@ -31,8 +32,10 @@ import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {
   assertChatContentAccess,
   enforceInboxPolicyBeforeSend,
+  evaluateCustomerMessagesReopen,
   getChatContentAccessState,
 } from '../services/chat-lifecycle.ts';
+import {buildCloseRatingUpdatedEvent} from '../services/chat-close-rating.ts';
 import {
   inferForwardMimeType,
   isNewsletterJid,
@@ -186,6 +189,30 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
         });
         const liveTotal = data?.pagination?.total;
         if (offset === 0 && !search && !mediaOnly) {
+          // A closed chat reopens the moment it is opened with a post-close
+          // customer message in the fetched snapshot — the live event may
+          // never have arrived. Close-rating replies are captured first and
+          // never reopen (mirrors the live-event path); history/search/
+          // media-only fetches skip this.
+          const reopened = evaluateCustomerMessagesReopen(
+            deviceId,
+            chatJid,
+            snapshot
+              .filter((message) => !message.is_from_me)
+              .map((message) => ({
+                id: message.id,
+                text: message.content,
+                mediaType: message.media_type,
+                timestampMs: parseTimestampMs(message.timestamp),
+                contextMetadata: message.context_metadata,
+                senderDisplayName: message.sender_display_name,
+              })),
+            {
+              onRatingRecorded: (ratedDeviceId) =>
+                wsBridge.broadcast(buildCloseRatingUpdatedEvent(ratedDeviceId)),
+            },
+          );
+          if (reopened) wsBridge.broadcast(reopened);
           setChatMessagePresence(
             deviceId,
             chatJid,

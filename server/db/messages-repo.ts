@@ -705,6 +705,42 @@ export function listPendingCatchupChats(limit = 10): PendingCatchupChat[] {
   );
 }
 
+export interface CachedCustomerMessageRow {
+  id: string;
+  content: string;
+  media_type: string;
+  timestamp_ms: number;
+  context_metadata: string;
+  sender_display_name: string;
+}
+
+/**
+ * Reopen evaluation needs the whole row, not just MAX(timestamp_ms):
+ * a close-rating reply (content 1–5) must be captured as a rating and
+ * excluded from the reopen timestamp (gap 2). Returns non-from-me messages
+ * at/after `sinceMs`, oldest first so ratings are captured in order.
+ */
+export function listCachedCustomerMessagesSince(
+  deviceId: string,
+  chatJid: string,
+  sinceMs: number,
+  limit = 50,
+): CachedCustomerMessageRow[] {
+  if (!deviceId || !chatJid) return [];
+  const safeLimit = Math.max(1, Math.min(limit, 100));
+  return queryAll<CachedCustomerMessageRow>(
+    `SELECT id, content, media_type, timestamp_ms, context_metadata, sender_display_name
+     FROM cached_messages
+     WHERE device_id = ? AND chat_jid = ? AND is_from_me = 0 AND timestamp_ms >= ?
+     ORDER BY timestamp_ms ASC, id ASC
+     LIMIT ?`,
+    deviceId,
+    chatJid,
+    sinceMs,
+    safeLimit,
+  );
+}
+
 export function clearChatCatchup(deviceId: string, chatJid: string): void {
   db.prepare(
     `UPDATE chat_sync_state

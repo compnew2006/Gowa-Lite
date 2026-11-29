@@ -22,12 +22,14 @@ import {
   type GowaPagination,
 } from '../gowa-client.ts';
 import {hasDeviceAccess, hasPermission, isAdminSubject} from '../rbac.ts';
+import {listClosedChatsWithNewerCachedCustomerMessage} from '../db/lifecycle-repo.ts';
 import {
   buildCloseRatingUpdatedEvent,
   captureChatCloseRating,
   hasPendingChatCloseRating,
 } from './chat-close-rating.ts';
 import {
+  evaluateCachedCustomerMessageReopen,
   getAssignmentStatsForDevices,
   getChatLifecycleMap,
   handleIncomingCustomerMessageLifecycle,
@@ -671,6 +673,35 @@ export async function runInitialUnreadCatchup(params: {
       last_message_time: c.last_message_time,
     })),
   );
+  // Reopen must not depend on a cache-miss: a closed chat whose newest
+  // cached customer message is newer than the close reopens even when its
+  // watermark already advanced (needs_catchup = 0). The helper short-circuits
+  // on one indexed assignment read for non-closed chats.
+  const onRatingRecorded = (deviceId: string): void => {
+    wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId));
+  };
+  for (const chat of pagedChats) {
+    const reopened = evaluateCachedCustomerMessageReopen(chat.device_id, chat.jid, {
+      onRatingRecorded,
+    });
+    if (reopened) wsBridge.broadcast(reopened);
+  }
+  // Tab-independent reopen (gap 1): closed chats never reach `pagedChats`
+  // for agents — paginateUnifiedChats excludes them from every non-closed
+  // tab — so scan closed assignments directly. One bounded query, no
+  // upstream fetch; each candidate still goes through the rating-aware
+  // helper. This runs only where this catchup runs (offset 0, non-closed
+  // tab); the closed tab deliberately does not trigger it (see plan).
+  for (const candidate of listClosedChatsWithNewerCachedCustomerMessage(
+    devices.map((d) => d.id),
+  )) {
+    const reopened = evaluateCachedCustomerMessageReopen(
+      candidate.device_id,
+      candidate.chat_jid,
+      {onRatingRecorded},
+    );
+    if (reopened) wsBridge.broadcast(reopened);
+  }
   if (pendingCatchups.length === 0) return;
 
   const onlineDeviceSet = new Set(
