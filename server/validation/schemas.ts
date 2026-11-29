@@ -1,4 +1,5 @@
 import {z, type ZodType} from 'zod';
+import {windowsOverlap} from '../../shared/business-hours.ts';
 import {GowaError} from '../errors.ts';
 
 export function parseSchema<T>(
@@ -192,6 +193,88 @@ export const dailyResetSettingsSchema = z.object({
       {message: 'المنطقة الزمنية غير صالحة (استخدم صيغة IANA مثل Asia/Riyadh)'},
     ),
 });
+
+export const businessHourWindowSchema = z
+  .object({
+    days: z
+      .array(
+        z
+          .number({error: 'أيام النافذة يجب أن تكون أرقامًا'})
+          .int({message: 'أيام النافذة يجب أن تكون أرقامًا صحيحة بين 0 و 6'})
+          .min(0, {message: 'أيام النافذة يجب أن تكون بين 0 (الأحد) و 6 (السبت)'})
+          .max(6, {message: 'أيام النافذة يجب أن تكون بين 0 (الأحد) و 6 (السبت)'}),
+        {
+          error: 'أيام النافذة مطلوبة',
+        },
+      )
+      .min(1, {message: 'اختر يومًا واحدًا على الأقل للنافذة'})
+      .max(7, {message: 'أيام النافذة غير صالحة'})
+      .refine((days) => new Set(days).size === days.length, {
+        message: 'أيام النافذة مكررة',
+      }),
+    start_time: z
+      .string({error: 'وقت البداية مطلوب'})
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, {message: 'صيغة وقت البداية غير صالحة (HH:MM)'}),
+    end_time: z
+      .string({error: 'وقت النهاية مطلوب'})
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, {
+        message: 'صيغة وقت النهاية غير صالحة (HH:MM، ويُسمح بـ 24:00)',
+      }),
+  })
+  .refine((window) => window.start_time !== window.end_time, {
+    message: 'وقت البداية يجب أن يختلف عن وقت النهاية',
+  });
+
+export const businessHoursUpdateSchema = z
+  .object({
+    enabled: z.boolean({error: 'حالة التفعيل مطلوبة'}),
+    utc_offset_min: z
+      .number({error: 'فرق التوقيت مطلوب'})
+      .int({message: 'فرق التوقيت يجب أن يكون رقمًا صحيحًا بالدقائق'})
+      .min(-720, {message: 'فرق التوقيت يجب أن يكون بين -720 و 840 دقيقة'})
+      .max(840, {message: 'فرق التوقيت يجب أن يكون بين -720 و 840 دقيقة'}),
+    away_messages: z
+      .array(
+        z
+          .string({error: 'نص الرد مطلوب'})
+          .trim()
+          .min(1, {message: 'لا يمكن أن تكون صيغة الرد فارغة'})
+          .max(1000, {message: 'نص الرد طويل جدًا (الحد الأقصى 1000 حرف)'}),
+        {error: 'صيغ الرد مطلوبة'},
+      )
+      .min(1, {message: 'أضف صيغة واحدة على الأقل للرد'})
+      .max(4, {message: 'الحد الأقصى 4 صيغ للرد'}),
+    min_delay_min: z
+      .number({error: 'حد التأخير الأدنى مطلوب'})
+      .int({message: 'حد التأخير يجب أن يكون رقمًا صحيحًا بالدقائق'})
+      .min(0, {message: 'حد التأخير يجب أن يكون بين 0 و 60 دقيقة'})
+      .max(60, {message: 'حد التأخير يجب أن يكون بين 0 و 60 دقيقة'}),
+    max_delay_min: z
+      .number({error: 'حد التأخير الأقصى مطلوب'})
+      .int({message: 'حد التأخير يجب أن يكون رقمًا صحيحًا بالدقائق'})
+      .min(0, {message: 'حد التأخير يجب أن يكون بين 0 و 60 دقيقة'})
+      .max(60, {message: 'حد التأخير يجب أن يكون بين 0 و 60 دقيقة'}),
+    windows: z
+      .array(businessHourWindowSchema, {error: 'قائمة النوافذ غير صالحة'})
+      .max(14, {message: 'الحد الأقصى 14 نافذة'}),
+  })
+  .refine((data) => data.min_delay_min <= data.max_delay_min, {
+    message: 'حد التأخير الأدنى يجب ألا يتجاوز الحد الأقصى',
+    path: ['min_delay_min'],
+  })
+  .superRefine((data, ctx) => {
+    for (let i = 0; i < data.windows.length; i++) {
+      for (let j = i + 1; j < data.windows.length; j++) {
+        if (windowsOverlap(data.windows[i], data.windows[j])) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `النافذتان ${i + 1} و ${j + 1} متعارضتان في نفس اليوم`,
+            path: ['windows', j],
+          });
+        }
+      }
+    }
+  });
 
 export const cannedResponseCreateSchema = z.object({
   title: z
