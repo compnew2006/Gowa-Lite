@@ -82,13 +82,15 @@ describe('misc status tab: single active account (MISC-SINGLE-ACCOUNT)', () => {
     assert.ok(misc.includes("filterStatusGroups(statusGroups, deviceId || 'all', statusSearch)"));
   });
 
-  it('the account switcher is shown in the status tab and resets the selection', () => {
+  it('the account list is shown in the status tab and resets the selection', () => {
     const misc = readSource('src/pages/misc.tsx');
 
-    // Previously the switcher was hidden with `mode !== 'status'`; it must
-    // now render for every tab, including status.
+    // Previously the account switcher was a dropdown widget hidden with
+    // `mode !== 'status'`; accounts must now render as a list of standard
+    // rows for every tab, including status.
     assert.ok(!misc.includes("mode !== 'status'"));
-    assert.ok(misc.includes('<SidebarAccountSelect'));
+    assert.ok(!misc.includes('SidebarAccountSelect'));
+    assert.ok(misc.includes('<AccountListSelect'));
     // Switching accounts clears the selected status group from the old device.
     assert.ok(misc.includes('setSelectedStatusGroupKey(null)'));
     // Mode pills follow the standard padding (px-3, not px-2.5).

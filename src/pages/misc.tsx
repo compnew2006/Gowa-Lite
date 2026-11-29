@@ -20,7 +20,7 @@ import {
   searchNewsletterDirectory,
 } from '@/api/client';
 import type {NewsletterMetadata, UnifiedNewsletterItem} from '@/api/types';
-import {SidebarAccountSelect, useActiveDevice} from '@/components/device-selector-bar';
+import {useActiveDevice} from '@/components/device-selector-bar';
 import {
   GowaSetupNotice,
   isGowaConnectionError,
@@ -30,6 +30,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
+import {AccountListSelect} from '@/features/accounts/account-list-select';
 import {RejectCallPanel} from '@/features/accounts/reject-call-panel';
 import {
   NewsletterAvatar,
@@ -418,10 +419,14 @@ export default function MiscPage() {
             </button>
           </div>
 
-          {/* Account Switcher & Mode Pills */}
+          {/* Account List & Mode Pills */}
           <div className="flex flex-col gap-2.5 border-b border-border/60 px-3 pb-3">
             {deviceState.isLoading ? (
-              <Skeleton className="h-8 w-full rounded-lg" />
+              <div className="space-y-0.5" aria-busy="true">
+                {Array.from({length: 3}).map((_, index) => (
+                  <Skeleton key={index} className="h-14 w-full" />
+                ))}
+              </div>
             ) : deviceState.error ? (
               <p className="text-[11px] text-destructive">
                 {toApiError(deviceState.error).message}
@@ -432,9 +437,8 @@ export default function MiscPage() {
                 <p className="mt-0.5">{t.deviceSelector.noDevicesDesc}</p>
               </div>
             ) : (
-              <SidebarAccountSelect
+              <AccountListSelect
                 devices={deviceState.devices}
-                selectedDevice={activeDevice}
                 selectedDeviceId={deviceId}
                 onSelectDevice={(id) => {
                   deviceState.setSelectedDeviceId(id);
