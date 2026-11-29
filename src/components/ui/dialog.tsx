@@ -23,6 +23,16 @@ export function Dialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  // Keep the latest onOpenChange without re-running the focus effect: callers
+  // pass a fresh inline callback on every render (e.g. the user dialogs), and
+  // re-running the effect would yank focus out of the field being typed in.
+  // The effect below therefore depends only on `open`, and the Escape handler
+  // always calls through this ref so it never goes stale.
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  });
+
   useEffect(() => {
     if (!open) return;
 
@@ -41,7 +51,7 @@ export function Dialog({
     }, 0);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChange(false);
+      if (event.key === 'Escape') onOpenChangeRef.current(false);
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -54,7 +64,7 @@ export function Dialog({
         prev.focus();
       }
     };
-  }, [open, onOpenChange]);
+  }, [open]);
 
   if (!open || typeof document === 'undefined') return null;
 
