@@ -705,6 +705,16 @@ export function listPendingCatchupChats(limit = 10): PendingCatchupChat[] {
   );
 }
 
+export function getLatestCachedCustomerMessageMs(deviceId: string, chatJid: string): number {
+  if (!deviceId || !chatJid) return 0;
+  const row = queryOne<{max_ts: number}>(
+    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ts FROM cached_messages WHERE device_id = ? AND chat_jid = ? AND is_from_me = 0',
+    deviceId,
+    chatJid,
+  );
+  return Number(row?.max_ts) || 0;
+}
+
 export function clearChatCatchup(deviceId: string, chatJid: string): void {
   db.prepare(
     `UPDATE chat_sync_state

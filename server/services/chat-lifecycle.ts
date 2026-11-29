@@ -1,4 +1,5 @@
 import {
+  getLatestCachedCustomerMessageMs,
   getSetting,
   getUserById,
   listUsers,
@@ -843,6 +844,29 @@ export function handleIncomingCustomerMessageLifecycle(
 
     return buildLifecycleWsPayload(assignment, event);
   });
+}
+
+/**
+ * Reopen evaluation from the already-cached messages: a closed chat reopens
+ * when its newest cached non-from-me message is newer than the close, even
+ * when that message arrived through a fetch (not a live event) and the
+ * watermark already advanced. Returns null unless the chat is closed or the
+ * cached customer message does not pass the closed_at floor guard inside
+ * handleIncomingCustomerMessageLifecycle.
+ */
+export function evaluateCachedCustomerMessageReopen(
+  deviceIdRaw: string,
+  chatJidRaw: string,
+): ChatLifecycleWsPayload | null {
+  const deviceId = deviceIdRaw.trim();
+  const trimmedJid = chatJidRaw.trim();
+  const chatJid = normalizeWhatsAppJid(trimmedJid) || trimmedJid;
+  if (!deviceId || !chatJid) return null;
+  const existing = readChatAssignmentRow(deviceId, chatJid);
+  if (!existing || existing.status !== 'closed') return null;
+  const newestCustomerMs = getLatestCachedCustomerMessageMs(deviceId, chatJid);
+  if (newestCustomerMs <= 0) return null;
+  return handleIncomingCustomerMessageLifecycle(deviceId, chatJid, newestCustomerMs);
 }
 
 export function enforceInboxPolicyBeforeSend(

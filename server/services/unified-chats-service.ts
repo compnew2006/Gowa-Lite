@@ -28,6 +28,7 @@ import {
   hasPendingChatCloseRating,
 } from './chat-close-rating.ts';
 import {
+  evaluateCachedCustomerMessageReopen,
   getAssignmentStatsForDevices,
   getChatLifecycleMap,
   handleIncomingCustomerMessageLifecycle,
@@ -671,6 +672,14 @@ export async function runInitialUnreadCatchup(params: {
       last_message_time: c.last_message_time,
     })),
   );
+  // Reopen must not depend on a cache-miss: a closed chat whose newest
+  // cached customer message is newer than the close reopens even when its
+  // watermark already advanced (needs_catchup = 0). The helper short-circuits
+  // on one indexed assignment read for non-closed chats.
+  for (const chat of pagedChats) {
+    const reopened = evaluateCachedCustomerMessageReopen(chat.device_id, chat.jid);
+    if (reopened) wsBridge.broadcast(reopened);
+  }
   if (pendingCatchups.length === 0) return;
 
   const onlineDeviceSet = new Set(

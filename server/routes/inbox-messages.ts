@@ -4,6 +4,7 @@ import {
   getCachedMessage,
   markCachedMessageRevoked,
   markChatReadForUser,
+  parseTimestampMs,
   setChatMessagePresence,
   syncAndMergeChatMessages,
   upsertCachedMessages,
@@ -32,6 +33,7 @@ import {
   assertChatContentAccess,
   enforceInboxPolicyBeforeSend,
   getChatContentAccessState,
+  handleIncomingCustomerMessageLifecycle,
 } from '../services/chat-lifecycle.ts';
 import {
   inferForwardMimeType,
@@ -186,6 +188,23 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
         });
         const liveTotal = data?.pagination?.total;
         if (offset === 0 && !search && !mediaOnly) {
+          // A closed chat reopens the moment it is opened with a post-close
+          // customer message in the fetched snapshot — the live event may
+          // never have arrived. The lifecycle guard ignores messages older
+          // than the close; history/search/media-only fetches skip this.
+          const newestCustomerMs = snapshot.reduce((max, message) => {
+            if (message.is_from_me) return max;
+            const ms = parseTimestampMs(message.timestamp);
+            return ms > max ? ms : max;
+          }, 0);
+          if (newestCustomerMs > 0) {
+            const reopened = handleIncomingCustomerMessageLifecycle(
+              deviceId,
+              chatJid,
+              newestCustomerMs,
+            );
+            if (reopened) wsBridge.broadcast(reopened);
+          }
           setChatMessagePresence(
             deviceId,
             chatJid,

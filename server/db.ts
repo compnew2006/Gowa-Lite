@@ -72,6 +72,7 @@ export {
   getChatsMessagePresenceMap,
   getGroupUnreadSummaryForUser,
   getLastMessagePreviews,
+  getLatestCachedCustomerMessageMs,
   getUnreadCountsForUser,
   listPendingCatchupChats,
   markCachedMessageRevoked,

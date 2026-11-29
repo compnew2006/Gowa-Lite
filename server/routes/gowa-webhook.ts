@@ -57,6 +57,16 @@ export function registerGowaWebhookRoutes(wsBridge: GowaWsBridge): Router {
       }
 
       const deviceId = await wsBridge.resolveWebhookDevice(upstreamId, sessionId);
+      if (!deviceId) {
+        // Diagnostic only: live-event delivery is out of scope, but a silent
+        // miss here hides dropped events (unread badges, reopen). Never log
+        // the payload or the secret — only the event code and which ids were
+        // present for matching.
+        console.warn('[gowa-webhook] no device matched event', code, {
+          hasUpstreamId: Boolean(upstreamId),
+          hasSessionId: Boolean(sessionId),
+        });
+      }
       if (deviceId) {
         if (change) {
           const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction);
