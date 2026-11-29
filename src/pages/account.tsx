@@ -43,6 +43,7 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {formatJidPhone} from '@/features/chat/display-name';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
+import {isBusinessProfileNotFoundCode} from '../../shared/business-profile.ts';
 import {matchesNormalizedQuery, normalizeSearchInput, toWhatsAppJid} from '@/lib/phone';
 import {cn} from '@/lib/utils';
 import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
@@ -74,6 +75,7 @@ export default function AccountPage() {
   const [isPreviewAvatar, setIsPreviewAvatar] = useState(false);
   const [isCommunityAvatar, setIsCommunityAvatar] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [businessNotFound, setBusinessNotFound] = useState(false);
   const [userInfoResult, setUserInfoResult] = useState<UserInfoResponse | null>(null);
   const [checkResult, setCheckResult] = useState<CheckResponse | null>(null);
   const [avatarResult, setAvatarResult] = useState<AvatarResponse | null>(null);
@@ -90,6 +92,7 @@ export default function AccountPage() {
 
   const resetResults = useCallback(() => {
     setLookupError(null);
+    setBusinessNotFound(false);
     setUserInfoResult(null);
     setCheckResult(null);
     setAvatarResult(null);
@@ -173,7 +176,15 @@ export default function AccountPage() {
       ) {
         return;
       }
-      setLookupError(toApiError(err).message);
+      const apiErr = toApiError(err);
+      // A personal number has no business profile: show an informative
+      // empty state instead of the red server-error box. Real server
+      // errors still use the error box below.
+      if (vars.targetMode === 'business' && isBusinessProfileNotFoundCode(apiErr.code)) {
+        setBusinessNotFound(true);
+        return;
+      }
+      setLookupError(apiErr.message);
     },
   });
 
@@ -543,6 +554,13 @@ export default function AccountPage() {
                   <div className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
                     <AlertCircle className="size-4 shrink-0" />
                     <span>{lookupError}</span>
+                  </div>
+                )}
+
+                {lookupMode === 'business' && businessNotFound && !businessResult && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+                    <Building2 className="size-4 shrink-0" />
+                    <span>{t.account.noBusinessProfile}</span>
                   </div>
                 )}
 

@@ -1,6 +1,6 @@
 import type {Router} from 'express';
 import {deleteCachedAvatars} from '../db.ts';
-import {gowaFetch} from '../gowa-client.ts';
+import {GowaError, gowaFetch} from '../gowa-client.ts';
 import {
   assertDeviceAccess,
   createApiRouter,
@@ -27,6 +27,11 @@ import {
   dailyResetSettingsSchema,
   parseSchema,
 } from '../validation/schemas.ts';
+import {
+  BUSINESS_PROFILE_NOT_FOUND_CODE,
+  BUSINESS_PROFILE_NOT_FOUND_MESSAGE,
+  isMissingBusinessProfileErrorMessage,
+} from '../../shared/business-profile.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
 
 export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
@@ -297,6 +302,17 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         const result = await gowaFetch('/user/business-profile', {deviceId, query: {phone}});
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
+        // A personal (non-business) number has no business profile: the
+        // gateway reports it as a 500 `missing jid in business profile`.
+        // That case — and only that case — becomes a 404 so the UI can
+        // show an informative empty state; real gateway failures stay 502.
+        if (err instanceof GowaError && isMissingBusinessProfileErrorMessage(err.message)) {
+          res.status(404).json({
+            code: BUSINESS_PROFILE_NOT_FOUND_CODE,
+            message: BUSINESS_PROFILE_NOT_FOUND_MESSAGE,
+          });
+          return;
+        }
         handleRouteError(res, err);
       }
     },

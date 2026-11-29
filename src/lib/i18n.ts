@@ -1106,6 +1106,7 @@ const ar = {
     previewOnly: 'نسخة معاينة (مصغرة)',
     communityAvatar: 'صورة مجتمع',
     noAvatarFound: 'لم يتم العثور على صورة شخصية أو الخصوصية تخفيها.',
+    noBusinessProfile: 'هذا الرقم ليس حساب واتساب أعمال — لا يوجد ملف أعمال لعرضه.',
     businessEmail: 'البريد الإلكتروني',
     businessAddress: 'العنوان',
     businessCategories: 'التصنيفات',
