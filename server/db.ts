@@ -122,6 +122,15 @@ export {
 } from './db/chat-states-repo.ts';
 
 export {
+  createCannedResponse,
+  deleteCannedResponse,
+  getCannedResponseById,
+  listCannedResponses,
+  updateCannedResponse,
+  type CannedResponse,
+} from './db/canned-responses-repo.ts';
+
+export {
   getDailyResetSettings,
   listEnabledDailyResets,
   resetAssignedChatsForDevice,
@@ -153,3 +162,21 @@ export {
   type CallRejectStatus,
   type CallReplyStatus,
 } from './db/call-reject-repo.ts';
+
+export {
+  claimPendingAwayReply,
+  defaultBusinessHoursSettings,
+  deletePendingAwayReply,
+  getAwayReplyLog,
+  getBusinessHoursSettings,
+  getPendingAwayReply,
+  hasAgentRepliedSince,
+  listPendingAwayReplies,
+  updateAwayReplyLog,
+  upsertBusinessHoursSettings,
+  type AwayReplyLogEntry,
+  type BusinessHoursSettings,
+  type BusinessHoursSettingsInput,
+  type BusinessWindowRow,
+  type PendingAwayReply,
+} from './db/business-hours-repo.ts';

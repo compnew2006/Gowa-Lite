@@ -1,4 +1,5 @@
 import {SettingsTabs} from '@/components/settings-tabs';
+import {CannedResponsesForm} from '@/features/settings/canned-responses-form';
 import {GowaSettingsForm} from '@/features/settings/gowa-settings-form';
 import {InboxPolicyForm} from '@/features/settings/inbox-policy-form';
 import {useI18n} from '@/lib/i18n';
@@ -22,6 +23,7 @@ export default function SettingsPage() {
 
       <GowaSettingsForm canWrite={canWrite} />
       <InboxPolicyForm canWrite={canWrite} />
+      <CannedResponsesForm canWrite={canWrite} />
     </div>
   );
 }

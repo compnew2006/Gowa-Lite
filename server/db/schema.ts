@@ -344,6 +344,71 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_schedule_ownership_creator
     ON schedule_ownership(created_by_user_id);
+
+  -- Track A2: global canned responses, admin-managed. No per-agent rows in
+  -- v1; any logged-in user may read, only settings:write may manage.
+  CREATE TABLE IF NOT EXISTS canned_responses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_by INTEGER,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_canned_responses_title
+    ON canned_responses(title COLLATE NOCASE);
+
+  -- Track E1: business hours + auto-reply, per device. away_messages is a
+  -- JSON array of 1-4 variants; business_hour_windows holds one row per
+  -- flexible window (days JSON, start/end HH:MM, end may be 24:00).
+  CREATE TABLE IF NOT EXISTS device_business_settings (
+    device_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    utc_offset_min INTEGER NOT NULL DEFAULT 180,
+    away_messages TEXT NOT NULL DEFAULT '[]',
+    min_delay_min INTEGER NOT NULL DEFAULT 2,
+    max_delay_min INTEGER NOT NULL DEFAULT 5,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS business_hour_windows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    days TEXT NOT NULL DEFAULT '[]',
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_business_hour_windows_device
+    ON business_hour_windows(device_id);
+
+  -- One row per (device, customer): last_sent_at is set at schedule time
+  -- (the 12h cooldown is reserved when the reply is scheduled, not when
+  -- it fires) and refreshed at send time; last_variant_idx drives the
+  -- no-immediate-repeat rotation (-1 = nothing sent yet).
+  CREATE TABLE IF NOT EXISTS away_reply_log (
+    device_id TEXT NOT NULL,
+    jid TEXT NOT NULL,
+    last_sent_at INTEGER NOT NULL,
+    last_variant_idx INTEGER NOT NULL DEFAULT -1,
+    PRIMARY KEY (device_id, jid)
+  );
+
+  -- One row per scheduled away reply; deleted after send or cancel.
+  CREATE TABLE IF NOT EXISTS pending_away_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    jid TEXT NOT NULL,
+    scheduled_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_pending_away_replies_device_jid
+    ON pending_away_replies(device_id, jid);
+  CREATE INDEX IF NOT EXISTS idx_pending_away_replies_scheduled
+    ON pending_away_replies(scheduled_at);
 `);
 
 {

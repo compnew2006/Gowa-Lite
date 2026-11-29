@@ -4,6 +4,7 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  LayoutDashboard,
   LogOut,
   Menu,
   MessagesSquare,
@@ -267,6 +268,7 @@ export function AppShell() {
   }, [hasSession]);
 
   const primaryNav = [
+    {to: '/dashboard', label: t.nav.dashboard, icon: LayoutDashboard, perms: ['analytics:read']},
     {to: '/chats', label: t.nav.chats, icon: MessagesSquare, perms: ['chats:read']},
     {
       to: '/scheduled',
