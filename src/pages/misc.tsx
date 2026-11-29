@@ -29,17 +29,14 @@ import {
 } from '@/components/layout/split-workspace';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {Skeleton} from '@/components/ui/skeleton';
 import {RejectCallPanel} from '@/features/accounts/reject-call-panel';
 import {
   NewsletterAvatar,
   NewsletterWorkspacePanel,
 } from '@/features/groups/newsletter-workspace-panel';
 import {filterStatusGroups, groupStatusesByContact} from '@/features/misc/status-helpers';
-import {
-  StatusAccountFilterBar,
-  StatusDetailPanel,
-  StatusGroupList,
-} from '@/features/misc/status-workspace';
+import {StatusDetailPanel, StatusGroupList} from '@/features/misc/status-workspace';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {matchesNormalizedQuery} from '@/lib/phone';
@@ -92,7 +89,6 @@ export default function MiscPage() {
       setMode(allowedTabs[0].id);
     }
   }, [allowedTabs, mode]);
-  const [statusAccountFilter, setStatusAccountFilter] = useState('all');
   const [statusSearch, setStatusSearch] = useState('');
   const [selectedStatusGroupKey, setSelectedStatusGroupKey] = useState<string | null>(null);
   const [followingSearch, setFollowingSearch] = useState('');
@@ -112,10 +108,12 @@ export default function MiscPage() {
   const [lookupInput, setLookupInput] = useState('');
   const [lookupResult, setLookupResult] = useState<NewsletterMetadata | null>(null);
 
+  // Status tab shows the single active account only, like every other
+  // misc tab: the server scopes the fetch to that device.
   const statusesQuery = useQuery({
-    queryKey: ['misc-statuses'],
-    queryFn: () => listMiscStatuses(),
-    enabled: canViewStatuses && mode === 'status',
+    queryKey: ['misc-statuses', deviceId],
+    queryFn: () => listMiscStatuses(deviceId ? [deviceId] : []),
+    enabled: canViewStatuses && mode === 'status' && Boolean(deviceId),
     retry: 1,
     refetchInterval: 60_000,
   });
@@ -192,8 +190,8 @@ export default function MiscPage() {
   );
 
   const visibleStatusGroups = useMemo(
-    () => filterStatusGroups(statusGroups, statusAccountFilter, statusSearch),
-    [statusGroups, statusAccountFilter, statusSearch],
+    () => filterStatusGroups(statusGroups, deviceId || 'all', statusSearch),
+    [statusGroups, deviceId, statusSearch],
   );
 
   const selectedStatusGroup = useMemo(
@@ -378,17 +376,13 @@ export default function MiscPage() {
                 {t.misc.pageTitle}
               </h1>
               {mode === 'status' ? (
-                (statusesQuery.data?.data.length ?? 0) > 0 && (
-                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                    {statusesQuery.data?.data.length}
-                  </span>
-                )
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                  {statusesQuery.data?.data.length ?? 0}
+                </span>
               ) : (
-                followedNewsletters.length > 0 && (
-                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                    {followedNewsletters.length}
-                  </span>
-                )
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                  {followedNewsletters.length}
+                </span>
               )}
             </div>
 
@@ -426,13 +420,25 @@ export default function MiscPage() {
 
           {/* Account Switcher & Mode Pills */}
           <div className="flex flex-col gap-2.5 border-b border-border/60 px-3 pb-3">
-            {mode !== 'status' && (
+            {deviceState.isLoading ? (
+              <Skeleton className="h-8 w-full rounded-lg" />
+            ) : deviceState.error ? (
+              <p className="text-[11px] text-destructive">
+                {toApiError(deviceState.error).message}
+              </p>
+            ) : deviceState.devices.length === 0 ? (
+              <div className="text-xs text-muted-foreground">
+                <p className="font-medium text-foreground">{t.deviceSelector.noDevicesTitle}</p>
+                <p className="mt-0.5">{t.deviceSelector.noDevicesDesc}</p>
+              </div>
+            ) : (
               <SidebarAccountSelect
                 devices={deviceState.devices}
                 selectedDevice={activeDevice}
                 selectedDeviceId={deviceId}
                 onSelectDevice={(id) => {
                   deviceState.setSelectedDeviceId(id);
+                  setSelectedStatusGroupKey(null);
                   setSelectedChannel(null);
                   setDirResults([]);
                   setLookupResult(null);
@@ -460,7 +466,7 @@ export default function MiscPage() {
                       }
                     }}
                     className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors',
+                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors',
                       active
                         ? 'bg-accent text-accent-foreground'
                         : 'bg-secondary text-muted-foreground hover:text-foreground',
@@ -474,23 +480,16 @@ export default function MiscPage() {
             </div>
 
             {mode === 'status' && (
-              <>
-                <StatusAccountFilterBar
-                  accounts={statusesQuery.data?.accounts ?? []}
-                  selectedAccountId={statusAccountFilter}
-                  onSelectAccount={setStatusAccountFilter}
+              <div className="relative">
+                <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={statusSearch}
+                  onChange={(e) => setStatusSearch(e.target.value)}
+                  placeholder={t.misc.statusSearchPlaceholder}
+                  className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 />
-                <div className="relative">
-                  <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    type="search"
-                    value={statusSearch}
-                    onChange={(e) => setStatusSearch(e.target.value)}
-                    placeholder={t.misc.statusSearchPlaceholder}
-                    className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                  />
-                </div>
-              </>
+              </div>
             )}
 
             {mode === 'following' && (
@@ -597,18 +596,25 @@ export default function MiscPage() {
           {/* Channel / Status / Tool List Body */}
           <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {mode === 'status' ? (
-              <StatusGroupList
-                groups={visibleStatusGroups}
-                totalGroupsCount={statusGroups.length}
-                isLoading={statusesQuery.isLoading}
-                error={statusesQuery.error}
-                deviceErrors={statusesQuery.data?.device_errors ?? []}
-                selectedGroupKey={selectedStatusGroupKey}
-                onSelectGroup={(key) => {
-                  setSelectedStatusGroupKey(key);
-                  setMobileShowDetail(true);
-                }}
-              />
+              !deviceId && !deviceState.isLoading ? (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">{t.deviceSelector.noDevicesTitle}</p>
+                  <p className="mt-1">{t.deviceSelector.noDevicesDesc}</p>
+                </div>
+              ) : (
+                <StatusGroupList
+                  groups={visibleStatusGroups}
+                  totalGroupsCount={statusGroups.length}
+                  isLoading={statusesQuery.isLoading || deviceState.isLoading}
+                  error={statusesQuery.error}
+                  deviceErrors={statusesQuery.data?.device_errors ?? []}
+                  selectedGroupKey={selectedStatusGroupKey}
+                  onSelectGroup={(key) => {
+                    setSelectedStatusGroupKey(key);
+                    setMobileShowDetail(true);
+                  }}
+                />
+              )
             ) : deviceState.isLoading ? (
               <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />

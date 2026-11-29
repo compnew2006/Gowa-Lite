@@ -10,7 +10,7 @@ import {
   Video,
 } from 'lucide-react';
 import {Link} from 'react-router-dom';
-import type {UnifiedStatusAccountSummary, UnifiedStatusItem} from '@/api/types';
+import type {UnifiedStatusItem} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {accountDotTone, shortAccountWidgetLabel} from '@/features/accounts/account-display';
 import {formatJidPhone} from '@/features/chat/display-name';
@@ -37,80 +37,6 @@ function statusMediaIcon(mediaType: string) {
     default:
       return CircleDashed;
   }
-}
-
-export function StatusAccountFilterBar({
-  accounts,
-  selectedAccountId,
-  onSelectAccount,
-}: {
-  accounts: UnifiedStatusAccountSummary[];
-  selectedAccountId: string;
-  onSelectAccount: (deviceId: string) => void;
-}) {
-  const {t} = useI18n();
-  if (accounts.length === 0) return null;
-
-  const onlineCount = accounts.filter(
-    (a) => a.state === 'logged_in' || a.state === 'connected',
-  ).length;
-  const totalStatuses = accounts.reduce((sum, a) => sum + a.status_count, 0);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <span>{t.misc.accountsOverviewConnected(onlineCount, accounts.length)}</span>
-        <span className="font-medium tabular-nums">{t.misc.statusesCount(totalStatuses)}</span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onSelectAccount('all')}
-          className={cn(
-            'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors',
-            selectedAccountId === 'all'
-              ? 'bg-primary text-primary-foreground'
-              : 'bg-secondary text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <span>{t.misc.allAccounts}</span>
-          <span className="tabular-nums opacity-80">{totalStatuses}</span>
-        </button>
-
-        {accounts.map((acc) => {
-          const isOnline = acc.state === 'logged_in' || acc.state === 'connected';
-          const active = selectedAccountId === acc.id;
-          return (
-            <button
-              key={acc.id}
-              type="button"
-              onClick={() => onSelectAccount(acc.id)}
-              className={cn(
-                'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors',
-                active
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-secondary text-muted-foreground hover:text-foreground',
-                !isOnline && !active && 'opacity-65',
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'size-1.5 shrink-0 rounded-full',
-                  isOnline ? accountDotTone(acc.id) : 'bg-muted-foreground/50',
-                )}
-              />
-              <span className="max-w-[120px] truncate">
-                {shortAccountWidgetLabel(acc.display_name)}
-              </span>
-              <span className="tabular-nums opacity-80">{acc.status_count}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
 }
 
 export function StatusGroupList({
