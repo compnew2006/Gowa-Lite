@@ -193,6 +193,38 @@ export const dailyResetSettingsSchema = z.object({
     ),
 });
 
+export const cannedResponseCreateSchema = z.object({
+  title: z
+    .string({error: 'عنوان الرد مطلوب'})
+    .trim()
+    .min(1, {message: 'عنوان الرد مطلوب'})
+    .max(100, {message: 'عنوان الرد يجب ألا يتجاوز 100 حرف'}),
+  body: z
+    .string({error: 'نص الرد مطلوب'})
+    .trim()
+    .min(1, {message: 'نص الرد مطلوب'})
+    .max(4000, {message: 'نص الرد طويل جدًا (الحد الأقصى 4000 حرف)'}),
+});
+
+export const cannedResponseUpdateSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(1, {message: 'عنوان الرد مطلوب'})
+      .max(100, {message: 'عنوان الرد يجب ألا يتجاوز 100 حرف'})
+      .optional(),
+    body: z
+      .string()
+      .trim()
+      .min(1, {message: 'نص الرد مطلوب'})
+      .max(4000, {message: 'نص الرد طويل جدًا (الحد الأقصى 4000 حرف)'})
+      .optional(),
+  })
+  .refine((data) => data.title !== undefined || data.body !== undefined, {
+    message: 'لا توجد تعديلات لحفظها',
+  });
+
 export const conversationNoteCreateSchema = z.object({
   content: z
     .string({error: 'نص الملاحظة مطلوب'})

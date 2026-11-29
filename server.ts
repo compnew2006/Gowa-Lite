@@ -9,6 +9,7 @@ import {cleanupExpiredRecords, closeDatabaseSafely} from './server/db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
 import {registerAccountRoutes} from './server/routes/account.ts';
 import {registerAuthRoutes} from './server/routes/auth.ts';
+import {registerCannedResponseRoutes} from './server/routes/canned-responses.ts';
 import {registerChatLifecycleRoutes} from './server/routes/chat-lifecycle.ts';
 import {registerDeviceRoutes} from './server/routes/devices.ts';
 import {registerGowaWebhookRoutes} from './server/routes/gowa-webhook.ts';
@@ -70,6 +71,7 @@ async function startServer(): Promise<void> {
 
   app.use(registerAuthRoutes(wsBridge));
   app.use(registerRoleRoutes(wsBridge));
+  app.use(registerCannedResponseRoutes());
   app.use(registerDeviceRoutes(wsBridge));
   app.use(registerChatLifecycleRoutes(wsBridge));
   app.use(registerUnifiedInboxRoutes(wsBridge));

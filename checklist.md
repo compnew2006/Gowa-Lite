@@ -244,4 +244,10 @@
 
 - [x] **CALL-AUTO-REJECT-01** — إعداد اختياري لكل حساب واتساب لرفض أي مكالمة واردة تلقائيًا (`POST /call/reject`) وإرسال رسالة مخصصة للمتصل (`POST /send/message` مع حفظ الرسالة في كاش المحادثة)، مع معالجة أحداث `call.offer` عبر Webhook موقّع وبث WebSocket (`CALL_OFFER`) مع منع التكرار الذري في جدول `call_auto_reject_logs`، ودعم الرفض الصامت أو استعادة النص الافتراضي واستثناء المحادثات المحظورة، وبث `CALL_AUTO_REJECTED` لتحديث سجل المكالمات لحظيًا في `/#/accounts` (`server/services/call-auto-reject.ts`, `server/routes/misc.ts`, `server/routes/gowa-webhook.ts`, `server/services/chat-sync.ts`, `server/ws-bridge.ts`, `src/features/accounts/reject-call-panel.tsx`, `tests/call-auto-reject.test.ts`).
 
+### خطة النقل — المسار A2: الردود الجاهزة (`3/3`)
+
+- [x] **PORT-A2-01** — ردود جاهزة عامة لكل الفريق في جدول واحد جديد `canned_responses` (`id`، `title`، `body`، `created_by`، `created_at`، `updated_at`) مع كتابة بـ SQL ببارامترات والتحقق في `cannedResponseCreateSchema` / `cannedResponseUpdateSchema` (`server/db/canned-responses-repo.ts`، `server/validation/schemas.ts`).
+- [x] **PORT-A2-02** — واجهة برمجية `GET /api/canned-responses` لأي مستخدم مسجل و`POST/PUT/DELETE` بصلاحية `settings:write` فقط (الأدمن؛ المشرف لديه `settings:read` فقط والوكيل لا يملكها) بلا مفاتيح صلاحية جديدة (`server/routes/canned-responses.ts`).
+- [x] **PORT-A2-03** — زرار «ردود جاهزة» في الـ composer جنب الإيموجي يفتح قايمة بحث فوق الـ composer؛ ضغطة تدخل نص الرد كاملًا في موضع المؤشر عبر `insertAtCursor` المشترك مع A1 (بلا helper ثانٍ). الإدارة قسم في صفحة الإعدادات الموجودة (إضافة/تعديل/حذف مع حوار تأكيد)، ويشترك الـ picker وقسم الإعدادات في مفتاح الاستعلام `['canned-responses']` فالحذف من الإعدادات يختفي من الـ composer فورًا. مفاتيح i18n عربي/إنجليزي متطابقة. بلا مكتبات جديدة. التغطية: `tests/canned-responses.test.ts` (CRUD + تحقق + 403 للوكيل)، `tests/canned-responses-repo.test.ts`، `tests/canned-responses-picker.test.ts` (بحث/إدخال في المسودة/إدارة الإعدادات).
+
 </details>

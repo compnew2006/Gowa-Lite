@@ -58,6 +58,7 @@ import {
   repliedToId,
 } from '@/features/chat/message-reactions';
 import {MessageViewHeader} from '@/features/chat/message-view-header';
+import {useCannedResponses} from '@/features/chat/canned-responses-picker';
 import {useChatPresence} from '@/features/chat/use-chat-presence';
 import {chatLifecycleQueryKeys, messageQueryKeys} from '@/features/chat/message-query-keys';
 import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
@@ -122,6 +123,10 @@ export function MessageView({
   const canViewAllChats = hasUserPermission(user, 'chats:view_all');
   const canReadNotes = hasUserPermission(user, 'notes:read');
   const canReadSchedules = hasUserPermission(user, 'schedules:read');
+  // A2: global canned responses for the composer. Fetched once per chat view
+  // (shared query key with the Settings form) — only when the agent can
+  // write, so read-only viewers never fire the request.
+  const cannedResponsesQuery = useCannedResponses({enabled: canWriteChats});
 
   // P2-1 presence (warning only, decision 7): announce viewing while this
   // chat is open; the header badges the other viewers. Announced even when
@@ -975,6 +980,7 @@ export function MessageView({
           onReopenFromComposer={() => reopenMutation.mutate(canAssignChats)}
           onUnblockFromComposer={() => unblockMutation.mutate()}
           draft={draft}
+          cannedResponses={cannedResponsesQuery.data ?? []}
           attachment={attachment}
           replyingTo={replyingTo}
           isSending={isAnySending}
