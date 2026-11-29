@@ -989,11 +989,15 @@ export function MessageView({
       {drawerTab &&
         !isContentRedacted &&
         ((drawerTab === 'notes' && canReadNotes) ||
-          (drawerTab === 'scheduled' && canReadSchedules)) && (
+          (drawerTab === 'scheduled' && canReadSchedules) ||
+          drawerTab === 'contact') && (
           <Suspense fallback={null}>
             <ChatContextDrawer
               chat={chat}
+              displayName={displayName}
               activeTab={drawerTab}
+              lifecycle={effectiveLifecycle}
+              currentUserId={user?.id}
               isContentRedacted={isContentRedacted}
               canReadNotes={canReadNotes}
               canReadSchedules={canReadSchedules}

@@ -1,15 +1,20 @@
-import {CalendarClock, StickyNote, X} from 'lucide-react';
-import type {UnifiedChat} from '@/api/types';
+import {CalendarClock, StickyNote, UserRound, X} from 'lucide-react';
+import type {ChatAssignmentInfo, ChatAssignmentSummary, UnifiedChat} from '@/api/types';
+import {ChatContactPanelBody} from '@/features/chat/chat-contact-panel';
+import {chatDisplayName} from '@/features/chat/display-name';
 import {NotesPanelBody} from '@/features/chat/drawer-notes-panel';
 import {ScheduledPanelBody} from '@/features/chat/drawer-schedules-panel';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
 
-export type ContextDrawerTab = 'notes' | 'scheduled';
+export type ContextDrawerTab = 'notes' | 'scheduled' | 'contact';
 
 export function ChatContextDrawer({
   chat,
+  displayName,
   activeTab,
+  lifecycle,
+  currentUserId,
   isContentRedacted = false,
   canReadNotes = true,
   canReadSchedules = true,
@@ -20,7 +25,10 @@ export function ChatContextDrawer({
   onOpenCreateSchedule,
 }: {
   chat: UnifiedChat;
+  displayName?: string;
   activeTab: ContextDrawerTab;
+  lifecycle?: ChatAssignmentSummary | ChatAssignmentInfo;
+  currentUserId?: number;
   isContentRedacted?: boolean;
   canReadNotes?: boolean;
   canReadSchedules?: boolean;
@@ -35,7 +43,11 @@ export function ChatContextDrawer({
   return (
     <aside
       aria-label={
-        activeTab === 'notes' ? t.chats.notesTitle : t.chats.scheduledMessagesTitle
+        activeTab === 'notes'
+          ? t.chats.notesTitle
+          : activeTab === 'scheduled'
+            ? t.chats.scheduledMessagesTitle
+            : t.chats.contactTitle
       }
       className="absolute inset-0 z-30 flex min-h-0 flex-col border-s border-border bg-card md:static md:w-80 lg:w-[344px] md:shrink-0"
     >
@@ -44,6 +56,22 @@ export function ChatContextDrawer({
           role="tablist"
           className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-secondary p-0.5 text-xs"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'contact'}
+            onClick={() => onTabChange('contact')}
+            className={cn(
+              'flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1.5 font-medium transition-colors',
+              activeTab === 'contact'
+                ? 'bg-card text-foreground shadow-2xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <UserRound className="size-3.5 shrink-0" />
+            <span className="truncate">{t.chats.contactTab}</span>
+          </button>
+
           {canReadNotes && (
             <button
               type="button"
@@ -102,7 +130,17 @@ export function ChatContextDrawer({
         </button>
       </div>
 
-      {activeTab === 'notes' && canReadNotes ? (
+      {activeTab === 'contact' ? (
+        <ChatContactPanelBody
+          chat={chat}
+          displayName={displayName ?? chatDisplayName(chat)}
+          lifecycle={lifecycle}
+          currentUserId={currentUserId}
+          notesCount={notesCount}
+          canReadNotes={canReadNotes}
+          onOpenNotes={() => onTabChange('notes')}
+        />
+      ) : activeTab === 'notes' && canReadNotes ? (
         <NotesPanelBody chat={chat} isContentRedacted={isContentRedacted} />
       ) : activeTab === 'scheduled' && canReadSchedules ? (
         <ScheduledPanelBody
