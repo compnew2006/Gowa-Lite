@@ -8,6 +8,7 @@ import {isPrivateAssetPath} from './shared/static-assets.ts';
 import {cleanupExpiredRecords, closeDatabaseSafely} from './server/db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
 import {registerAccountRoutes} from './server/routes/account.ts';
+import {registerAnalyticsRoutes} from './server/routes/analytics.ts';
 import {registerAuthRoutes} from './server/routes/auth.ts';
 import {registerBusinessHoursRoutes} from './server/routes/business-hours.ts';
 import {registerCannedResponseRoutes} from './server/routes/canned-responses.ts';
@@ -75,6 +76,7 @@ async function startServer(): Promise<void> {
   app.use(registerRoleRoutes(wsBridge));
   app.use(registerBusinessHoursRoutes());
   app.use(registerCannedResponseRoutes());
+  app.use(registerAnalyticsRoutes());
   app.use(registerDeviceRoutes(wsBridge));
   app.use(registerChatLifecycleRoutes(wsBridge));
   app.use(registerUnifiedInboxRoutes(wsBridge));

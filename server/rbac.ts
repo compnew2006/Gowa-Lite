@@ -11,7 +11,8 @@ export type PermissionResource =
   | 'misc'
   | 'users'
   | 'roles'
-  | 'settings';
+  | 'settings'
+  | 'analytics';
 
 export interface PermissionDefinition {
   key: string;
@@ -107,6 +108,10 @@ export const PERMISSION_GROUPS: PermissionGroupDefinition[] = [
       {key: 'settings:read', resource: 'settings', action: 'read'},
       {key: 'settings:write', resource: 'settings', action: 'write'},
     ],
+  },
+  {
+    resource: 'analytics',
+    permissions: [{key: 'analytics:read', resource: 'analytics', action: 'read'}],
   },
 ];
 

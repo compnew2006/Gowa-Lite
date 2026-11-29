@@ -25,6 +25,7 @@ const en: AppTranslations = {
 
   nav: {
     ariaLabel: 'Main Navigation',
+    dashboard: 'Dashboard',
     chats: 'Chats',
     scheduled: 'Scheduled',
     groups: 'Groups',
@@ -1215,6 +1216,26 @@ const en: AppTranslations = {
     discoverEmptyHint: 'Run a directory search to discover WhatsApp Channels by region or category.',
     lookupEmptyHint: 'Enter a channel invite link or @newsletter ID to inspect its info and posts.',
     backToChannels: 'Back to channels',
+  },
+  dashboard: {
+    pageTitle: 'Dashboard',
+    pageSubtitle: "Today's numbers and agent performance — Riyadh time.",
+    dayLabel: 'Day',
+    refresh: 'Refresh',
+    openChats: 'Open chats',
+    waitingChats: 'Waiting for assignment',
+    closedToday: 'Closed today',
+    messagesReceivedToday: 'Messages received today',
+    messagesSentToday: 'Messages sent today',
+    agentsTitle: 'Agents',
+    agentsSubtitle: 'Chats assigned to each agent now, and chats they closed today.',
+    colAgent: 'Agent',
+    colAssignedNow: 'Assigned now',
+    colClosedToday: 'Closed today',
+    noAgents: 'No active agents yet.',
+    sentPerAgentNote:
+      'Per-agent sent messages are not available in this version: the system records a message from the branch number, not from the agent who sent it.',
+    loadError: 'Could not load the dashboard numbers.',
   },
 };
 
