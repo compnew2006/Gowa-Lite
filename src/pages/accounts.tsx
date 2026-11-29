@@ -2,7 +2,6 @@ import {useEffect, useMemo, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {QrCode, RefreshCw, Search, Smartphone} from 'lucide-react';
 import type {RegistryDevice} from '@/api/types';
-import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
 import {useDevicesQuery} from '@/components/device-selector-bar';
 import {
@@ -12,13 +11,12 @@ import {
   WorkspaceEmptyState,
 } from '@/components/layout/split-workspace';
 import {Skeleton} from '@/components/ui/skeleton';
+import {AccountRowButton} from '@/features/accounts/account-row';
 import {AccountWorkspacePanel} from '@/features/accounts/account-workspace-panel';
 import {CreateDeviceDialog} from '@/features/accounts/create-device-dialog';
 import {EditAliasDialog} from '@/features/accounts/edit-alias-dialog';
 import {LoginCodeDialog} from '@/features/accounts/login-code-dialog';
 import {LoginQrDialog} from '@/features/accounts/login-qr-dialog';
-import {accountDotTone, accountStateToneClass} from '@/features/accounts/account-display';
-import {phoneFromJid} from '@/features/chat/display-name';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {matchesNormalizedQuery} from '@/lib/phone';
@@ -196,78 +194,18 @@ export default function AccountsPage() {
                   {visibleDevices.map((dev) => {
                     const isSelected = selectedDeviceId === dev.id;
                     const title = dev.resolved_name || dev.alias || dev.display_name || dev.id;
-                    const accountPhone = dev.phone_number || phoneFromJid(dev.jid);
                     const isLoggedIn = dev.state === 'logged_in';
-                    const stateLabel =
-                      t.accounts.states[dev.state] ?? t.accounts.states.disconnected;
-                    const toneClass = accountStateToneClass[dev.state] ?? accountStateToneClass.disconnected;
 
                     return (
                       <li key={dev.id} className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDeviceId(dev.id);
+                        <AccountRowButton
+                          device={dev}
+                          isSelected={isSelected}
+                          onSelect={(id) => {
+                            setSelectedDeviceId(id);
                             setMobileShowDetail(true);
                           }}
-                          className={cn(
-                            'flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-start transition-colors',
-                            isSelected ? 'bg-secondary' : 'hover:bg-secondary/60',
-                          )}
-                        >
-                          {dev.jid || dev.phone_number ? (
-                            <ContactAvatar
-                              deviceId={dev.id}
-                              jid={dev.jid || dev.phone_number || ''}
-                              name={title}
-                              sizeClass="size-11"
-                            />
-                          ) : (
-                            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                              <Smartphone className="size-5" />
-                            </span>
-                          )}
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="truncate text-[14.5px] font-medium text-foreground">
-                                {title}
-                              </span>
-                              <span
-                                className={cn(
-                                  'shrink-0 text-[11px] font-medium whitespace-nowrap',
-                                  toneClass,
-                                )}
-                              >
-                                {stateLabel}
-                              </span>
-                            </div>
-
-                            <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <span
-                                aria-hidden="true"
-                                className={cn(
-                                  'size-1.5 shrink-0 rounded-full',
-                                  accountDotTone(dev.id),
-                                )}
-                              />
-                              <span dir="ltr" className="truncate font-mono text-[11px]">
-                                {dev.id}
-                              </span>
-                              {accountPhone && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span
-                                    dir="ltr"
-                                    className="truncate font-mono text-[11px] tabular-nums"
-                                  >
-                                    {accountPhone}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </button>
+                        />
                         {/* P2-5 (decision 21): a direct reconnect button on
                             disconnected rows — it opens the same QR pairing
                             dialog as the workspace panel (the phone-code
