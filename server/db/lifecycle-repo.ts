@@ -172,6 +172,43 @@ export function readChatAssignmentRow(deviceId: string, chatJid: string): ChatAs
   return row ? hydrateAssignmentRow(row) : null;
 }
 
+export interface ClosedChatReopenCandidate {
+  device_id: string;
+  chat_jid: string;
+  newest_customer_ms: number;
+}
+
+/**
+ * Bounded tab-independent reopen scan (gap 1): closed chats never reach
+ * `pagedChats` for agents — paginateUnifiedChats excludes them from every
+ * non-closed tab — so find them directly. One query over closed assignments
+ * joined with the newest cached non-from-me message, keeping only rows whose
+ * message is newer than the closed_at floor. Callers still run the
+ * rating-aware helper per row; the scan only finds candidates.
+ */
+export function listClosedChatsWithNewerCachedCustomerMessage(
+  deviceIds: string[],
+  limit = 50,
+): ClosedChatReopenCandidate[] {
+  if (deviceIds.length === 0) return [];
+  const safeLimit = Math.max(1, Math.min(limit, 100));
+  const placeholders = deviceIds.map(() => '?').join(', ');
+  return queryAll<ClosedChatReopenCandidate>(
+    `SELECT a.device_id, a.chat_jid, MAX(m.timestamp_ms) AS newest_customer_ms
+     FROM chat_assignments a
+     JOIN cached_messages m
+       ON m.device_id = a.device_id AND m.chat_jid = a.chat_jid AND m.is_from_me = 0
+     WHERE a.status = 'closed'
+       AND a.device_id IN (${placeholders})
+       AND m.timestamp_ms >= CAST(strftime('%s', a.closed_at) AS INTEGER) * 1000
+     GROUP BY a.device_id, a.chat_jid
+     ORDER BY newest_customer_ms DESC
+     LIMIT ?`,
+    ...deviceIds,
+    safeLimit,
+  );
+}
+
 export function resolveKnownChatActivityMs(
   deviceId: string,
   chatJid: string,

@@ -34,6 +34,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
 
   let dbMod: typeof import('../server/db.ts');
   let lifecycleMod: typeof import('../server/services/chat-lifecycle.ts');
+  let lifecycleRepoMod: typeof import('../server/db/lifecycle-repo.ts');
   let messagesMod: typeof import('../server/db/messages-repo.ts');
   let unifiedMod: typeof import('../server/services/unified-chats-service.ts');
 
@@ -43,6 +44,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
+    lifecycleRepoMod = await import('../server/db/lifecycle-repo.ts');
     messagesMod = await import('../server/db/messages-repo.ts');
     unifiedMod = await import('../server/services/unified-chats-service.ts');
 
@@ -262,6 +264,203 @@ describe('Closed-chat reopen on already-cached customer message', () => {
       null,
     );
   });
+
+  function seedClosedChatWithPendingRating(
+    jid: string,
+    messages: Array<{id: string; content: string; offsetMs: number}>,
+  ): {closedAtMs: number} {
+    dbMod.setSetting('close_rating_enabled:dev-1', 'true');
+    lifecycleMod.claimChat(agent, 'dev-1', jid);
+    const closed = lifecycleMod.closeChat(agent, 'dev-1', jid, {reason: 'Resolved'});
+    const closedAtMs = Date.parse(closed.assignment.closed_at ?? '');
+    assert.ok(Number.isFinite(closedAtMs), 'closed_at must parse');
+    assert.ok(closed.event, 'close must record an event');
+    // Move the queued rating to 'pending' (prompt sent at close time), as
+    // sendChatCloseRatingPrompt would after a successful gateway send.
+    const claimed = dbMod.claimQueuedRating(closed.event.id, Date.now());
+    assert.ok(claimed, 'queued rating must be claimable');
+    dbMod.markRatingPromptSent(
+      closed.event.id,
+      'prompt-msg-1',
+      closedAtMs,
+      closedAtMs + 48 * 60 * 60 * 1000,
+    );
+    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1'), true);
+    messagesMod.upsertCachedMessages(
+      'dev-1',
+      jid,
+      messages.map((m) => ({
+        id: m.id,
+        chat_jid: jid,
+        sender_jid: jid,
+        sender_display_name: 'Customer',
+        content: m.content,
+        timestamp: new Date(closedAtMs + m.offsetMs).toISOString(),
+        is_from_me: false,
+        media_type: '',
+        filename: '',
+        url: '',
+        file_length: 0,
+      })),
+    );
+    messagesMod.syncChatWatermarks([
+      {
+        device_id: 'dev-1',
+        chat_jid: jid,
+        last_message_time: new Date(
+          closedAtMs + Math.max(...messages.map((m) => m.offsetMs)),
+        ).toISOString(),
+      },
+    ]);
+    return {closedAtMs};
+  }
+
+  it('(gap2-i) helper: a close-rating reply "5" is recorded and does not reopen', () => {
+    const jid = '966500010101@s.whatsapp.net';
+    seedClosedChatWithPendingRating(jid, [{id: 'm-rate-1', content: '5', offsetMs: 60_000}]);
+
+    const payload = lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid);
+    assert.equal(payload, null);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'closed');
+    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1'), true);
+    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1'), false);
+    assert.equal(
+      lifecycleMod
+        .listChatLifecycleEvents('dev-1', jid)
+        .some((e) => e.event_type === 'reopened_by_customer'),
+      false,
+    );
+    assert.equal(
+      lifecycleMod
+        .listChatLifecycleEvents('dev-1', jid)
+        .some((e) => e.event_type === 'rating_submitted'),
+      true,
+    );
+  });
+
+  it('(gap2-ii) helper: a rating plus a LATER ordinary message records the rating AND reopens', async () => {
+    const jid = '966500010102@s.whatsapp.net';
+    const {closedAtMs} = seedClosedChatWithPendingRating(jid, [
+      {id: 'm-rate-1', content: '5', offsetMs: 60_000},
+      {id: 'm-help-1', content: 'I still need help', offsetMs: 120_000},
+    ]);
+
+    const broadcasts = await runCatchup(jid, closedAtMs + 120_000);
+    // Two broadcasts: the rating-updated event (as the reference catchup
+    // path emits when a rating is recorded) plus the reopen event.
+    assert.equal(broadcasts.length, 2);
+    assert.equal(
+      broadcasts.some((b) => b.code === 'CHAT_CLOSE_RATING_UPDATED'),
+      true,
+    );
+    const reopen = broadcasts.find((b) => b.code === 'CHAT_LIFECYCLE_UPDATED') as {
+      code: string;
+      result: {assignment: {status: string}; event?: {event_type: string}};
+    };
+    assert.ok(reopen, 'expected a lifecycle reopen broadcast');
+    assert.equal(reopen.result.assignment.status, 'pending');
+    assert.equal(reopen.result.event?.event_type, 'reopened_by_customer');
+    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1'), true);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'pending');
+    assert.equal(
+      lifecycleMod
+        .listChatLifecycleEvents('dev-1', jid)
+        .some((e) => e.event_type === 'rating_submitted'),
+      true,
+    );
+  });
+
+  it('(gap3) helper returns null for a group JID and a status-broadcast JID', () => {
+    for (const jid of ['120363012345678@g.us', 'status@broadcast']) {
+      messagesMod.upsertCachedMessages('dev-1', jid, [
+        {
+          id: 'm-cust-1',
+          chat_jid: jid,
+          sender_jid: jid,
+          content: 'Hello again',
+          timestamp: new Date(Date.now() + 60_000).toISOString(),
+          is_from_me: false,
+          media_type: '',
+          filename: '',
+          url: '',
+          file_length: 0,
+        },
+      ]);
+      assert.equal(lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid), null);
+    }
+  });
+
+  it('(gap3) an open chat is untouched by the catchup reopen', async () => {
+    const jid = '966500010103@s.whatsapp.net';
+    lifecycleMod.claimChat(agent, 'dev-1', jid);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'open');
+    const customerMs = Date.now() + 60_000;
+    messagesMod.upsertCachedMessages('dev-1', jid, [
+      {
+        id: 'm-cust-1',
+        chat_jid: jid,
+        sender_jid: jid,
+        content: 'Hello',
+        timestamp: new Date(customerMs).toISOString(),
+        is_from_me: false,
+        media_type: '',
+        filename: '',
+        url: '',
+        file_length: 0,
+      },
+    ]);
+    messagesMod.syncChatWatermarks([
+      {
+        device_id: 'dev-1',
+        chat_jid: jid,
+        last_message_time: new Date(customerMs).toISOString(),
+      },
+    ]);
+
+    const broadcasts = await runCatchup(jid, customerMs);
+    assert.equal(broadcasts.length, 0);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'open');
+    assert.equal(
+      lifecycleMod
+        .listChatLifecycleEvents('dev-1', jid)
+        .some((e) => e.event_type === 'reopened_by_customer'),
+      false,
+    );
+  });
+
+  it('(gap1) scan returns only closed chats with a post-close cached customer message', () => {
+    const postClose = '966500010104@s.whatsapp.net';
+    seedClosedChat(postClose, {customerMsOffset: 60_000});
+    const preClose = '966500010105@s.whatsapp.net';
+    seedClosedChat(preClose, {customerMsOffset: -60_000});
+    const openChat = '966500010106@s.whatsapp.net';
+    lifecycleMod.claimChat(agent, 'dev-1', openChat);
+    messagesMod.upsertCachedMessages('dev-1', openChat, [
+      {
+        id: 'm-cust-1',
+        chat_jid: openChat,
+        sender_jid: openChat,
+        content: 'Hello',
+        timestamp: new Date(Date.now() + 60_000).toISOString(),
+        is_from_me: false,
+        media_type: '',
+        filename: '',
+        url: '',
+        file_length: 0,
+      },
+    ]);
+
+    const found = lifecycleRepoMod.listClosedChatsWithNewerCachedCustomerMessage(['dev-1']);
+    const foundJids = found.map((row) => row.chat_jid);
+    // The gap2-i chat (closed, newest message is a rating reply) is a
+    // legitimate scan candidate — the helper, not the scan, excludes ratings.
+    assert.equal(foundJids.includes(postClose), true);
+    assert.equal(foundJids.includes(preClose), false);
+    assert.equal(foundJids.includes(openChat), false);
+    assert.ok(
+      found.find((row) => row.chat_jid === postClose)?.newest_customer_ms ?? 0 > 0,
+    );
+  });
 });
 
 describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', () => {
@@ -278,7 +477,103 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
   let serverLogs = '';
 
   const reopenJid = '966505555555@s.whatsapp.net';
-  let reopenMessageIso = '';
+  const mockChats = new Map<string, {last_message_time: string}>();
+  const mockMessages = new Map<string, Array<Record<string, unknown>>>();
+  const mockSends: Array<{phone: string; message: string}> = [];
+
+  let adminToken = '';
+  let saraToken = '';
+
+  function setMockChat(jid: string, lastMessageIso: string): void {
+    mockChats.set(jid, {last_message_time: lastMessageIso});
+  }
+
+  function setMockMessages(jid: string, messages: Array<Record<string, unknown>>): void {
+    mockMessages.set(jid, messages);
+  }
+
+  function mockCustomerMessage(
+    jid: string,
+    id: string,
+    content: string,
+    timestampIso: string,
+  ): Record<string, unknown> {
+    return {
+      id,
+      chat_jid: jid,
+      sender_jid: jid,
+      sender_display_name: 'Customer',
+      content,
+      timestamp: timestampIso,
+      is_from_me: false,
+      media_type: '',
+    };
+  }
+
+  async function openWs(token: string): Promise<{
+    ws: WebSocket;
+    collector: ReturnType<typeof createCollector>;
+  }> {
+    const ticketRes = await api('/api/auth/ws-ticket', {method: 'POST', token});
+    assert.equal(ticketRes.status, 200);
+    const ticket = (ticketRes.body?.results as {ticket: string}).ticket;
+    const ws = new WebSocket(`${wsBaseUrl}?ticket=${encodeURIComponent(ticket)}`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    return {ws, collector: createCollector(ws)};
+  }
+
+  async function closeChatAs(jid: string): Promise<{ratingPrompt?: string}> {
+    const claimRes = await api(
+      `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/claim`,
+      {method: 'POST', token: saraToken},
+    );
+    assert.equal(claimRes.status, 200);
+    const closeRes = await api(
+      `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/close`,
+      {method: 'POST', token: adminToken, body: JSON.stringify({reason: 'Resolved'})},
+    );
+    assert.equal(closeRes.status, 200);
+    const results = (closeRes.body?.results ?? {}) as {rating_prompt?: string};
+    return {ratingPrompt: results.rating_prompt};
+  }
+
+  async function lifecycleStatus(jid: string): Promise<{
+    status: string;
+    events: Array<{event_type: string}>;
+  }> {
+    const res = await api(
+      `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/lifecycle`,
+      {token: adminToken},
+    );
+    assert.equal(res.status, 200);
+    const data = res.body?.results as {
+      assignment: {status: string};
+      events: Array<{event_type: string}>;
+    };
+    return {status: data.assignment.status, events: data.events};
+  }
+
+  async function assertNoReopenEvent(
+    collector: ReturnType<typeof createCollector>,
+    jid: string,
+    waitMs = 700,
+  ): Promise<void> {
+    await new Promise((r) => setTimeout(r, waitMs));
+    assert.equal(
+      collector.messages.some(
+        (m) =>
+          m.code === 'CHAT_LIFECYCLE_UPDATED' &&
+          (m.result as {chat_jid?: string})?.chat_jid === jid &&
+          (m.result as {event?: {event_type: string}})?.event?.event_type ===
+            'reopened_by_customer',
+      ),
+      false,
+      `unexpected reopen event for ${jid}`,
+    );
+  }
 
   const mockDevices = [
     {
@@ -357,24 +652,48 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
         );
         return;
       }
+      if (url.pathname === '/send/message' && req.method === 'POST') {
+        let raw = '';
+        req.on('data', (chunk) => {
+          raw += chunk;
+        });
+        req.on('end', () => {
+          try {
+            const body = JSON.parse(raw || '{}') as {phone?: unknown; message?: unknown};
+            mockSends.push({
+              phone: String(body.phone ?? ''),
+              message: String(body.message ?? ''),
+            });
+          } catch {
+            // ignore malformed send bodies
+          }
+          res.end(
+            JSON.stringify({
+              code: 'SUCCESS',
+              message: 'ok',
+              results: {message_id: `prompt-${mockSends.length}`},
+            }),
+          );
+        });
+        return;
+      }
       if (url.pathname === '/chats' && req.method === 'GET') {
+        const data = [...mockChats.entries()].map(([jid, entry]) => ({
+          jid,
+          name: 'Customer',
+          last_message_time: entry.last_message_time,
+          ephemeral_expiration: 0,
+          created_at: '2026-11-29T00:00:00Z',
+          updated_at: entry.last_message_time,
+          archived: false,
+        }));
         res.end(
           JSON.stringify({
             code: 'SUCCESS',
             message: 'ok',
             results: {
-              data: [
-                {
-                  jid: reopenJid,
-                  name: 'Reopen Customer',
-                  last_message_time: reopenMessageIso || '2026-11-29T19:00:59Z',
-                  ephemeral_expiration: 0,
-                  created_at: '2026-11-29T00:00:00Z',
-                  updated_at: '2026-11-29T19:00:59Z',
-                  archived: false,
-                },
-              ],
-              pagination: {limit: 50, offset: 0, total: 1},
+              data,
+              pagination: {limit: 50, offset: 0, total: data.length},
             },
           }),
         );
@@ -382,21 +701,7 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
       }
       if (/^\/chat\/[^/]+\/messages$/.test(url.pathname) && req.method === 'GET') {
         const jid = decodeURIComponent(url.pathname.split('/')[2]);
-        const data =
-          jid === reopenJid && reopenMessageIso
-            ? [
-                {
-                  id: 'm-reopen-1',
-                  chat_jid: reopenJid,
-                  sender_jid: reopenJid,
-                  sender_display_name: 'Reopen Customer',
-                  content: 'I need help again',
-                  timestamp: reopenMessageIso,
-                  is_from_me: false,
-                  media_type: '',
-                },
-              ]
-            : [];
+        const data = mockMessages.get(jid) ?? [];
         res.end(
           JSON.stringify({
             code: 'SUCCESS',
@@ -405,9 +710,9 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
               data,
               pagination: {limit: 50, offset: 0, total: data.length},
               chat_info: {
-                jid: reopenJid,
-                name: 'Reopen Customer',
-                last_message_time: reopenMessageIso || '',
+                jid,
+                name: 'Customer',
+                last_message_time: mockChats.get(jid)?.last_message_time || '',
               },
             },
           }),
@@ -462,6 +767,38 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
       await new Promise((r) => setTimeout(r, 150));
     }
     assert.equal(healthy, true, `Server failed to start:\n${serverLogs}`);
+
+    const setupRes = await api('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({
+        display_name: 'Admin User',
+        username: 'admin',
+        password: 'Password123',
+        gowa_url: `http://127.0.0.1:${mockGowaPort}`,
+      }),
+    });
+    assert.equal(setupRes.status, 201);
+    adminToken = (setupRes.body?.results as {token: string}).token;
+
+    const rolesRes = await api('/api/roles', {token: adminToken});
+    const roles = (rolesRes.body?.results as Array<{id: number; slug: string}>) || [];
+    const agentRoleId = roles.find((r) => r.slug === 'agent')!.id;
+    await api('/api/users', {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({
+        display_name: 'Sara Alpha',
+        username: 'sara',
+        password: 'Password123',
+        role_id: agentRoleId,
+        allowed_device_ids: ['dev-alpha'],
+      }),
+    });
+    const saraLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({username: 'sara', password: 'Password123'}),
+    });
+    saraToken = (saraLogin.body?.results as {token: string}).token;
   });
 
   after(async () => {
@@ -484,38 +821,6 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
   });
 
   it('(c) opening a closed chat with a post-close customer message reopens it', async () => {
-    const setupRes = await api('/api/auth/setup', {
-      method: 'POST',
-      body: JSON.stringify({
-        display_name: 'Admin User',
-        username: 'admin',
-        password: 'Password123',
-        gowa_url: `http://127.0.0.1:${mockGowaPort}`,
-      }),
-    });
-    assert.equal(setupRes.status, 201);
-    const adminToken = (setupRes.body?.results as {token: string}).token;
-
-    const rolesRes = await api('/api/roles', {token: adminToken});
-    const roles = (rolesRes.body?.results as Array<{id: number; slug: string}>) || [];
-    const agentRoleId = roles.find((r) => r.slug === 'agent')!.id;
-    await api('/api/users', {
-      method: 'POST',
-      token: adminToken,
-      body: JSON.stringify({
-        display_name: 'Sara Alpha',
-        username: 'sara',
-        password: 'Password123',
-        role_id: agentRoleId,
-        allowed_device_ids: ['dev-alpha'],
-      }),
-    });
-    const saraLogin = await api('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({username: 'sara', password: 'Password123'}),
-    });
-    const saraToken = (saraLogin.body?.results as {token: string}).token;
-
     const claimRes = await api(
       `/api/unified/chats/dev-alpha/${encodeURIComponent(reopenJid)}/claim`,
       {method: 'POST', token: saraToken},
@@ -528,17 +833,13 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
     assert.equal(closeRes.status, 200);
 
     // The customer message arrives after the close (mock returns it on fetch).
-    reopenMessageIso = new Date(Date.now() + 60_000).toISOString();
+    const reopenIso = new Date(Date.now() + 60_000).toISOString();
+    setMockChat(reopenJid, reopenIso);
+    setMockMessages(reopenJid, [
+      mockCustomerMessage(reopenJid, 'm-reopen-1', 'I need help again', reopenIso),
+    ]);
 
-    const ticketRes = await api('/api/auth/ws-ticket', {method: 'POST', token: adminToken});
-    assert.equal(ticketRes.status, 200);
-    const ticket = (ticketRes.body?.results as {ticket: string}).ticket;
-    const ws = new WebSocket(`${wsBaseUrl}?ticket=${encodeURIComponent(ticket)}`);
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
-      ws.once('error', reject);
-    });
-    const collector = createCollector(ws);
+    const {ws, collector} = await openWs(adminToken);
     try {
       const fetchRes = await api(
         `/api/unified/chats/dev-alpha/${encodeURIComponent(reopenJid)}/messages?limit=50&offset=0`,
@@ -579,6 +880,219 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
         lifeData.events.some((e) => e.event_type === 'reopened_by_customer'),
         true,
       );
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('(gap1) agent inbox list load reopens a closed chat with a post-close cached customer message', async () => {
+    const closedJid = '966505555551@s.whatsapp.net';
+    const pendingJid = '966505555552@s.whatsapp.net';
+    const customerIso = new Date(Date.now() + 60_000).toISOString();
+    setMockChat(closedJid, customerIso);
+    setMockChat(pendingJid, new Date().toISOString());
+    setMockMessages(closedJid, [
+      mockCustomerMessage(closedJid, 'm-gap1-1', 'I need help again', customerIso),
+    ]);
+    setMockMessages(pendingJid, []);
+
+    await closeChatAs(closedJid);
+
+    // Cache the post-close message through a history fetch (offset=1 skips
+    // reopen evaluation) — the 29 Nov live scenario, minus the live event.
+    // The closed chat never appears in the agent's paged inbox list, so the
+    // reopen must come from the tab-independent scan, not the paged loop.
+    const seedRes = await api(
+      `/api/unified/chats/dev-alpha/${encodeURIComponent(closedJid)}/messages?limit=50&offset=1`,
+      {token: adminToken},
+    );
+    assert.equal(seedRes.status, 200);
+    assert.equal((await lifecycleStatus(closedJid)).status, 'closed');
+
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      const listRes = await api('/api/unified/chats', {token: saraToken});
+      assert.equal(listRes.status, 200);
+      const wsEvent = await collector.waitFor(
+        (m) =>
+          m.code === 'CHAT_LIFECYCLE_UPDATED' &&
+          (m.result as {chat_jid?: string})?.chat_jid === closedJid,
+      );
+      assert.equal(
+        (wsEvent.result as {assignment: {status: string}}).assignment.status,
+        'pending',
+      );
+      assert.equal(
+        (wsEvent.result as {event?: {event_type: string}}).event?.event_type,
+        'reopened_by_customer',
+      );
+      const life = await lifecycleStatus(closedJid);
+      assert.equal(life.status, 'pending');
+      assert.equal(
+        life.events.some((e) => e.event_type === 'reopened_by_customer'),
+        true,
+      );
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('(gap2-i) chat-open fetch records a close-rating reply and does not reopen', async () => {
+    const enableRes = await api('/api/devices/dev-alpha/close-ratings', {
+      method: 'PUT',
+      token: adminToken,
+      body: JSON.stringify({enabled: true}),
+    });
+    assert.equal(enableRes.status, 200);
+    const jid = '966505555553@s.whatsapp.net';
+    const closed = await closeChatAs(jid);
+    assert.equal(closed.ratingPrompt, 'sent');
+    const ratingIso = new Date(Date.now() + 60_000).toISOString();
+    setMockChat(jid, ratingIso);
+    setMockMessages(jid, [mockCustomerMessage(jid, 'm-rate-1', '5', ratingIso)]);
+
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      const fetchRes = await api(
+        `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/messages?limit=50&offset=0`,
+        {token: adminToken},
+      );
+      assert.equal(fetchRes.status, 200);
+      await assertNoReopenEvent(collector, jid);
+      const life = await lifecycleStatus(jid);
+      assert.equal(life.status, 'closed');
+      assert.equal(
+        life.events.some((e) => e.event_type === 'reopened_by_customer'),
+        false,
+      );
+      assert.equal(
+        life.events.some((e) => e.event_type === 'rating_submitted'),
+        true,
+      );
+      const ratingsRes = await api('/api/devices/dev-alpha/close-ratings', {token: adminToken});
+      assert.equal(ratingsRes.status, 200);
+      const report = ratingsRes.body?.results as {count: number; average: number};
+      assert.equal(report.count, 1);
+      assert.equal(report.average, 5);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('(gap2-ii) chat-open fetch records the rating AND reopens on a later ordinary message', async () => {
+    const jid = '966505555554@s.whatsapp.net';
+    const closed = await closeChatAs(jid);
+    assert.equal(closed.ratingPrompt, 'sent');
+    const baseMs = Date.now();
+    const ratingIso = new Date(baseMs + 60_000).toISOString();
+    const helpIso = new Date(baseMs + 120_000).toISOString();
+    setMockChat(jid, helpIso);
+    setMockMessages(jid, [
+      mockCustomerMessage(jid, 'm-rate-1', '5', ratingIso),
+      mockCustomerMessage(jid, 'm-help-1', 'I still need help', helpIso),
+    ]);
+
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      const fetchRes = await api(
+        `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/messages?limit=50&offset=0`,
+        {token: adminToken},
+      );
+      assert.equal(fetchRes.status, 200);
+      const wsEvent = await collector.waitFor(
+        (m) =>
+          m.code === 'CHAT_LIFECYCLE_UPDATED' &&
+          (m.result as {chat_jid?: string})?.chat_jid === jid,
+      );
+      assert.equal(
+        (wsEvent.result as {assignment: {status: string}}).assignment.status,
+        'pending',
+      );
+      assert.equal(
+        (wsEvent.result as {event?: {event_type: string}}).event?.event_type,
+        'reopened_by_customer',
+      );
+      const life = await lifecycleStatus(jid);
+      assert.equal(life.status, 'pending');
+      assert.equal(
+        life.events.some((e) => e.event_type === 'rating_submitted'),
+        true,
+      );
+      const ratingsRes = await api('/api/devices/dev-alpha/close-ratings', {token: adminToken});
+      assert.equal(ratingsRes.status, 200);
+      const report = ratingsRes.body?.results as {count: number; average: number};
+      assert.equal(report.count, 2);
+      assert.equal(report.average, 5);
+    } finally {
+      ws.close();
+    }
+    // Restore the pre-test state so later closes do not queue rating prompts.
+    const disableRes = await api('/api/devices/dev-alpha/close-ratings', {
+      method: 'PUT',
+      token: adminToken,
+      body: JSON.stringify({enabled: false}),
+    });
+    assert.equal(disableRes.status, 200);
+  });
+
+  it('(gap3) chat-open fetch does not evaluate reopen for a group JID', async () => {
+    const jid = '120363099988877@g.us';
+    const iso = new Date(Date.now() + 60_000).toISOString();
+    setMockChat(jid, iso);
+    setMockMessages(jid, [mockCustomerMessage(jid, 'm-group-1', 'Hello group', iso)]);
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      const res = await api(
+        `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/messages?limit=50&offset=0`,
+        {token: adminToken},
+      );
+      assert.equal(res.status, 200);
+      await assertNoReopenEvent(collector, jid);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('(gap3) chat-open fetch does not evaluate reopen for a status-broadcast JID', async () => {
+    const jid = 'status@broadcast';
+    const iso = new Date(Date.now() + 60_000).toISOString();
+    setMockChat(jid, iso);
+    setMockMessages(jid, [mockCustomerMessage(jid, 'm-status-1', 'Hello status', iso)]);
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      const res = await api(
+        `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/messages?limit=50&offset=0`,
+        {token: adminToken},
+      );
+      assert.equal(res.status, 200);
+      await assertNoReopenEvent(collector, jid);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('(gap3) chat-open fetch with offset/search/media-only does not evaluate reopen', async () => {
+    const cases: Array<{label: string; query: string}> = [
+      {label: 'offset=1', query: 'limit=50&offset=1'},
+      {label: 'search', query: 'limit=50&offset=0&search=help'},
+      {label: 'media_only', query: 'limit=50&offset=0&media_only=true'},
+    ];
+    const {ws, collector} = await openWs(adminToken);
+    try {
+      for (const [index, c] of cases.entries()) {
+        const jid = `96650555556${index}@s.whatsapp.net`;
+        const iso = new Date(Date.now() + 60_000).toISOString();
+        setMockChat(jid, iso);
+        setMockMessages(jid, [mockCustomerMessage(jid, 'm-x-1', 'I need help', iso)]);
+        await closeChatAs(jid);
+        const res = await api(
+          `/api/unified/chats/dev-alpha/${encodeURIComponent(jid)}/messages?${c.query}`,
+          {token: adminToken},
+        );
+        assert.equal(res.status, 200, c.label);
+        await assertNoReopenEvent(collector, jid);
+        assert.equal((await lifecycleStatus(jid)).status, 'closed', c.label);
+      }
     } finally {
       ws.close();
     }

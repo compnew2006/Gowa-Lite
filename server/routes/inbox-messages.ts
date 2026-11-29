@@ -32,9 +32,10 @@ import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {
   assertChatContentAccess,
   enforceInboxPolicyBeforeSend,
+  evaluateCustomerMessagesReopen,
   getChatContentAccessState,
-  handleIncomingCustomerMessageLifecycle,
 } from '../services/chat-lifecycle.ts';
+import {buildCloseRatingUpdatedEvent} from '../services/chat-close-rating.ts';
 import {
   inferForwardMimeType,
   isNewsletterJid,
@@ -190,21 +191,28 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
         if (offset === 0 && !search && !mediaOnly) {
           // A closed chat reopens the moment it is opened with a post-close
           // customer message in the fetched snapshot — the live event may
-          // never have arrived. The lifecycle guard ignores messages older
-          // than the close; history/search/media-only fetches skip this.
-          const newestCustomerMs = snapshot.reduce((max, message) => {
-            if (message.is_from_me) return max;
-            const ms = parseTimestampMs(message.timestamp);
-            return ms > max ? ms : max;
-          }, 0);
-          if (newestCustomerMs > 0) {
-            const reopened = handleIncomingCustomerMessageLifecycle(
-              deviceId,
-              chatJid,
-              newestCustomerMs,
-            );
-            if (reopened) wsBridge.broadcast(reopened);
-          }
+          // never have arrived. Close-rating replies are captured first and
+          // never reopen (mirrors the live-event path); history/search/
+          // media-only fetches skip this.
+          const reopened = evaluateCustomerMessagesReopen(
+            deviceId,
+            chatJid,
+            snapshot
+              .filter((message) => !message.is_from_me)
+              .map((message) => ({
+                id: message.id,
+                text: message.content,
+                mediaType: message.media_type,
+                timestampMs: parseTimestampMs(message.timestamp),
+                contextMetadata: message.context_metadata,
+                senderDisplayName: message.sender_display_name,
+              })),
+            {
+              onRatingRecorded: (ratedDeviceId) =>
+                wsBridge.broadcast(buildCloseRatingUpdatedEvent(ratedDeviceId)),
+            },
+          );
+          if (reopened) wsBridge.broadcast(reopened);
           setChatMessagePresence(
             deviceId,
             chatJid,
