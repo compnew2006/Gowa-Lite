@@ -24,6 +24,7 @@ import {
   type PresenceRegistry,
 } from '../shared/presence.ts';
 import {readGowaEventChatJid, readGowaIncomingMessageId} from './services/chat-sync.ts';
+import {maybeScheduleAwayReply} from './services/business-hours-service.ts';
 import {
   asReactionRecord,
   isGowaReactionEvent,
@@ -740,7 +741,53 @@ export class GowaWsBridge {
         if (oldest !== undefined) this.recentMessages.delete(oldest);
       }
     }
+    if (code === 'MESSAGE' || code === 'MESSAGE_RECEIVED') {
+      this.maybeScheduleBusinessHoursReply(deviceId, scoped, consumed);
+    }
     if (!consumed) this.broadcast(this.withDerivedIsFromMe(deviceId, scoped));
+  }
+
+  /**
+   * Track E1: business-hours auto-reply hook. Runs for every 1:1 inbound
+   * MESSAGE frame (WS and webhook alike — both flow through
+   * relayScopedEvent, after handleUpstreamGowaEvent persisted the
+   * message). Skipped when the frame was consumed upstream (a close-rating
+   * reply, not a new customer message). The service owns every remaining
+   * check and fails silent; this method only extracts the sender/flag and
+   * the library's own JIDs (internal numbers never get a reply).
+   */
+  private maybeScheduleBusinessHoursReply(
+    deviceId: string,
+    event: GowaUpstreamEvent,
+    consumed: boolean | void,
+  ): void {
+    if (consumed) return;
+    try {
+      const payload = unwrapGowaPayload(event.result) ?? asRecord(event.result);
+      if (!payload) return;
+      const chatJid = readGowaEventChatJid(event.result);
+      if (!chatJid) return;
+      const senderRaw = String(payload.sender_jid ?? payload.from ?? '');
+      const gatewayFlag = payload.is_from_me ?? payload.from_me;
+      const internalJids = new Set<string>();
+      for (const dev of this.upstreamDevices) {
+        const own = resolveDeviceOwnJid(dev);
+        if (own) internalJids.add(own);
+      }
+      void maybeScheduleAwayReply(
+        {
+          deviceId,
+          chatJid,
+          senderJid: senderRaw,
+          gatewayIsFromMe: typeof gatewayFlag === 'boolean' ? gatewayFlag : undefined,
+          deviceOwnJid: this.getDeviceOwnJid(deviceId),
+          internalJids,
+        },
+        {broadcast: (evt) => this.broadcast(evt)},
+      ).catch((err) => console.error('[business-hours] schedule failed', err));
+    } catch (err) {
+      console.error('[business-hours] hook failed', err);
+    }
   }
 
   async reconcileUpstreams(): Promise<void> {

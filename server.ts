@@ -9,6 +9,7 @@ import {cleanupExpiredRecords, closeDatabaseSafely} from './server/db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
 import {registerAccountRoutes} from './server/routes/account.ts';
 import {registerAuthRoutes} from './server/routes/auth.ts';
+import {registerBusinessHoursRoutes} from './server/routes/business-hours.ts';
 import {registerCannedResponseRoutes} from './server/routes/canned-responses.ts';
 import {registerChatLifecycleRoutes} from './server/routes/chat-lifecycle.ts';
 import {registerDeviceRoutes} from './server/routes/devices.ts';
@@ -20,6 +21,7 @@ import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
 import {resumeQueuedChatCloseRatings} from './server/services/chat-close-rating.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
+import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
 import {parseTrustProxySetting} from './server/security.ts';
 import {handleUpstreamGowaEvent} from './server/services/chat-sync.ts';
 import {GowaWsBridge} from './server/ws-bridge.ts';
@@ -71,6 +73,7 @@ async function startServer(): Promise<void> {
 
   app.use(registerAuthRoutes(wsBridge));
   app.use(registerRoleRoutes(wsBridge));
+  app.use(registerBusinessHoursRoutes());
   app.use(registerCannedResponseRoutes());
   app.use(registerDeviceRoutes(wsBridge));
   app.use(registerChatLifecycleRoutes(wsBridge));
@@ -197,6 +200,11 @@ async function startServer(): Promise<void> {
   maintenanceTimer.unref?.();
 
   const stopDailyResetProcessor = startDailyChatResetProcessor(wsBridge);
+  // Track E1: re-arm delayed away replies that survived a restart
+  // (overdue ones fire immediately).
+  const stopBusinessHoursProcessor = startBusinessHoursProcessor({
+    broadcast: (event) => wsBridge.broadcast(event),
+  });
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -204,6 +212,7 @@ async function startServer(): Promise<void> {
     shuttingDown = true;
     clearInterval(maintenanceTimer);
     stopDailyResetProcessor();
+    stopBusinessHoursProcessor();
     wsBridge.shutdown();
     server.close(() => {
       closeDatabaseSafely();
