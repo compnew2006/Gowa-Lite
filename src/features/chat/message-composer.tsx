@@ -15,6 +15,7 @@ import {
   Info,
   Loader2,
   Lock,
+  MessageSquareText,
   Music,
   Paperclip,
   RotateCcw,
@@ -23,9 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import {toast} from 'sonner';
-import type {MessageInfo} from '@/api/types';
+import type {CannedResponse, MessageInfo} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {senderDisplayName} from '@/features/chat/display-name';
+import {CannedResponsesPicker} from '@/features/chat/canned-responses-picker';
 import {EmojiPicker} from '@/features/chat/emoji-picker';
 import {isCallMessage} from '@/lib/chat-preview';
 import {formatBytes} from '@/lib/format';
@@ -86,6 +88,7 @@ export function MessageComposer({
   onReopenFromComposer,
   onUnblockFromComposer,
   draft,
+  cannedResponses = [],
   attachment,
   replyingTo,
   isSending,
@@ -108,6 +111,7 @@ export function MessageComposer({
   onReopenFromComposer?: () => void;
   onUnblockFromComposer?: () => void;
   draft: string;
+  cannedResponses?: CannedResponse[];
   attachment: File | null;
   replyingTo: MessageInfo | null;
   isSending: boolean;
@@ -121,6 +125,7 @@ export function MessageComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [cannedOpen, setCannedOpen] = useState(false);
   // Last known cursor/selection in the composer input. Clicking the emoji
   // toggle or an emoji blurs the input, so the selection is tracked on
   // select/click/key/change instead of being read only at insert time.
@@ -136,7 +141,7 @@ export function MessageComposer({
     }
   };
 
-  const insertEmoji = (emoji: string) => {
+  const insertText = (text: string) => {
     const input = inputRef.current;
     const selection =
       lastSelectionRef.current ??
@@ -146,7 +151,7 @@ export function MessageComposer({
             end: input.selectionEnd ?? draft.length,
           }
         : {start: draft.length, end: draft.length});
-    const {value, cursor} = insertAtCursor(draft, emoji, selection.start, selection.end);
+    const {value, cursor} = insertAtCursor(draft, text, selection.start, selection.end);
     lastSelectionRef.current = {start: cursor, end: cursor};
     onDraftChange(value);
     window.setTimeout(() => {
@@ -161,8 +166,20 @@ export function MessageComposer({
     }, 0);
   };
 
+  const insertEmoji = (emoji: string) => {
+    insertText(emoji);
+  };
+
+  // A2: one canned response per click — the picker closes after inserting
+  // the full body (unlike the emoji picker, which stays open for more).
+  const insertCannedResponse = (body: string) => {
+    insertText(body);
+    setCannedOpen(false);
+  };
+
   const handleSubmit = (event: FormEvent) => {
     setEmojiOpen(false);
+    setCannedOpen(false);
     onSubmit(event);
   };
 
@@ -366,6 +383,13 @@ export function MessageComposer({
         {canWrite && emojiOpen && (
           <EmojiPicker onSelect={insertEmoji} onClose={() => setEmojiOpen(false)} />
         )}
+        {canWrite && cannedOpen && (
+          <CannedResponsesPicker
+            responses={cannedResponses}
+            onSelect={insertCannedResponse}
+            onClose={() => setCannedOpen(false)}
+          />
+        )}
         <form
           onSubmit={handleSubmit}
           className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
@@ -396,7 +420,10 @@ export function MessageComposer({
               data-emoji-toggle
               disabled={!isDeviceReady || isSending}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setEmojiOpen((open) => !open)}
+              onClick={() => {
+                setCannedOpen(false);
+                setEmojiOpen((open) => !open);
+              }}
               title={t.chats.emojiPickerTitle}
               aria-label={t.chats.emojiPickerTitle}
               aria-expanded={emojiOpen}
@@ -404,6 +431,23 @@ export function MessageComposer({
               className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Smile className="size-4" />
+            </button>
+            <button
+              type="button"
+              data-canned-toggle
+              disabled={!isDeviceReady || isSending}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setEmojiOpen(false);
+                setCannedOpen((open) => !open);
+              }}
+              title={t.chats.cannedResponsesTitle}
+              aria-label={t.chats.cannedResponsesTitle}
+              aria-expanded={cannedOpen}
+              aria-haspopup="dialog"
+              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <MessageSquareText className="size-4" />
             </button>
 
             <input
@@ -431,6 +475,9 @@ export function MessageComposer({
                   if (emojiOpen) {
                     event.preventDefault();
                     setEmojiOpen(false);
+                  } else if (cannedOpen) {
+                    event.preventDefault();
+                    setCannedOpen(false);
                   } else if (attachment) {
                     event.preventDefault();
                     onAttachmentChange(null);

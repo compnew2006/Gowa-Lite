@@ -13,4 +13,5 @@ export * from '@/api/requests/groups';
 export * from '@/api/requests/profile';
 export * from '@/api/requests/misc';
 export * from '@/api/requests/calls';
+export * from '@/api/requests/canned-responses';
 export * from '@/api/requests/statuses';
