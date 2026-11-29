@@ -515,6 +515,8 @@ const en: AppTranslations = {
     qrDesc: (name: string) => `Open WhatsApp → Linked Devices → Link a Device (${name})`,
     qrAlt: 'WhatsApp QR Pairing Code',
     qrRefreshIn: (sec: number) => `Refreshes in ${sec}s — waiting for scan...`,
+    qrRetrying: 'Could not load the code — retrying automatically...',
+    qrRetryNow: 'Retry now',
     alreadyLoggedIn: 'This account is already logged in.',
     codeTitle: 'Link via Phone Code',
     codeDesc: 'WhatsApp → Linked Devices → Link a Device → Link with phone number instead',
