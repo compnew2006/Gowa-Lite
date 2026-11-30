@@ -113,6 +113,12 @@ export async function fetchChatMessages(params: {
     limit,
     search: search || undefined,
     mediaOnly,
+    // Phase 5: the clear route writes cleared_before_ms under the
+    // resolved connection — the merge must read the SAME scope, or a
+    // clear is silently ignored (chat-row-menu regression: 2 messages
+    // after clear). The connection was resolved once at the top of
+    // this function and is shared by the gateway fetch above.
+    connectionId,
   });
   const liveTotal = data?.pagination?.total;
   if (offset === 0 && !search && !mediaOnly) {
@@ -145,6 +151,7 @@ export async function fetchChatMessages(params: {
       chatJid,
       merged.messages.length > 0 || (liveTotal ?? 0) > 0,
       data?.chat_info?.last_message_time,
+      connectionId,
     );
   }
   return {

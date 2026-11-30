@@ -12,8 +12,9 @@ import {
   upsertCachedMessages,
   type PublicUser,
 } from '../db.ts';
+import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {listClosedChatsWithNewerCachedCustomerMessage} from '../db/lifecycle-repo.ts';
-import {gowaFetch, type GowaDevice, type GowaMessageInfo, type GowaPagination} from '../gowa-client.ts';
+import {gowaFetch, type GowaMessageInfo, type GowaPagination} from '../gowa-client.ts';
 import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {hasDeviceAccess} from '../rbac.ts';
 import {
@@ -29,23 +30,49 @@ import {
   syncAssignmentMetadataFromChats,
   type ChatAssignmentInfo,
 } from './chat-lifecycle.ts';
-import type {RemoteUnifiedChat} from './unified-chats-fetch.ts';
+import type {RemoteUnifiedChat, ScopedDevice} from './unified-chats-fetch.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
+import type {ScopedDeviceRef} from '../db/scoped-read.ts';
 
 export async function runInitialUnreadCatchup(params: {
   pagedChats: RemoteUnifiedChat[];
-  devices: GowaDevice[];
+  devices: ScopedDevice[];
   user: PublicUser;
   wsBridge: GowaWsBridge;
 }): Promise<void> {
   const {pagedChats, devices, user, wsBridge} = params;
-  const pendingCatchups = syncChatWatermarks(
-    pagedChats.map((c) => ({
-      device_id: c.device_id,
-      chat_jid: c.jid,
-      last_message_time: c.last_message_time,
-    })),
-  );
+  // Phase 5: watermarks are per-connection — group the page by connection
+  // so no chat's watermark is read or written under another connection's
+  // id (the single-connectionId option cannot express a mixed page).
+  const seenPending = new Set<string>();
+  const pendingCatchups: Array<{
+    connection_id: string;
+    device_id: string;
+    chat_jid: string;
+    prev_last_message_ms: number;
+    new_last_message_ms: number;
+  }> = [];
+  const chatsByConnection = new Map<string, RemoteUnifiedChat[]>();
+  for (const chat of pagedChats) {
+    const list = chatsByConnection.get(chat.connection_id);
+    if (list) list.push(chat);
+    else chatsByConnection.set(chat.connection_id, [chat]);
+  }
+  for (const [connectionId, chats] of chatsByConnection) {
+    for (const pending of syncChatWatermarks(
+      chats.map((c) => ({
+        device_id: c.device_id,
+        chat_jid: c.jid,
+        last_message_time: c.last_message_time,
+      })),
+      {connectionId},
+    )) {
+      const key = scopedChatKey(pending.connection_id, pending.device_id, pending.chat_jid);
+      if (seenPending.has(key)) continue;
+      seenPending.add(key);
+      pendingCatchups.push(pending);
+    }
+  }
   // Reopen must not depend on a cache-miss: a closed chat whose newest
   // cached customer message is newer than the close reopens even when its
   // watermark already advanced (needs_catchup = 0). The helper short-circuits
@@ -56,6 +83,7 @@ export async function runInitialUnreadCatchup(params: {
   for (const chat of pagedChats) {
     const reopened = evaluateCachedCustomerMessageReopen(chat.device_id, chat.jid, {
       onRatingRecorded,
+      connectionId: chat.connection_id,
     });
     if (reopened) wsBridge.broadcast(reopened);
   }
@@ -66,22 +94,28 @@ export async function runInitialUnreadCatchup(params: {
   // helper. This runs only where this catchup runs (offset 0, non-closed
   // tab); the closed tab deliberately does not trigger it (see plan).
   for (const candidate of listClosedChatsWithNewerCachedCustomerMessage(
-    devices.map((d) => d.id),
+    devices.map((d) => ({connectionId: d.connectionId, deviceId: d.device.id})),
   )) {
     const reopened = evaluateCachedCustomerMessageReopen(
       candidate.device_id,
       candidate.chat_jid,
-      {onRatingRecorded},
+      {onRatingRecorded, connectionId: candidate.connection_id},
     );
     if (reopened) wsBridge.broadcast(reopened);
   }
   if (pendingCatchups.length === 0) return;
 
   const onlineDeviceSet = new Set(
-    devices.filter((d) => d.state === 'logged_in' || d.state === 'connected').map((d) => d.id),
+    devices
+      .filter((d) => d.device.state === 'logged_in' || d.device.state === 'connected')
+      .map((d) => scopedDeviceKey(d.connectionId, d.device.id)),
   );
   const targetCatchups = pendingCatchups
-    .filter((item) => onlineDeviceSet.has(item.device_id) && hasDeviceAccess(user, item.device_id))
+    .filter(
+      (item) =>
+        onlineDeviceSet.has(scopedDeviceKey(item.connection_id, item.device_id)) &&
+        hasDeviceAccess(user, item.device_id),
+    )
     .slice(0, 10);
 
   await Promise.all(
@@ -91,7 +125,7 @@ export async function runInitialUnreadCatchup(params: {
           `/chat/${encodeURIComponent(changed.chat_jid)}/messages`,
           {
             deviceId: changed.device_id,
-            connectionId: resolveRoutingConnectionId(changed.device_id),
+            connectionId: resolveRoutingConnectionId(changed.device_id, changed.connection_id),
             query: {limit: 15, offset: 0},
             timeoutMs: 3_500,
           },
@@ -125,7 +159,7 @@ export async function runInitialUnreadCatchup(params: {
             if (ms > changed.prev_last_message_ms && ms > latestCustomerMs) {
               latestCustomerMs = ms;
               if (waitingForRating) {
-                const reopened = handleIncomingCustomerMessageLifecycle(deviceId, chatJid, ms);
+                const reopened = handleIncomingCustomerMessageLifecycle(deviceId, chatJid, ms, undefined, changed.connection_id);
                 if (reopened) {
                   waitingForRating = false;
                   wsBridge.broadcast(reopened);
@@ -136,10 +170,11 @@ export async function runInitialUnreadCatchup(params: {
           upsertCachedMessages(deviceId, chatJid, ordinary, {
             markUnreadCandidate: true,
             minUnreadTimestampMs: changed.prev_last_message_ms,
+            connectionId: changed.connection_id,
           });
-          if (ratings.length > 0) upsertCachedMessages(deviceId, chatJid, ratings);
+          if (ratings.length > 0) upsertCachedMessages(deviceId, chatJid, ratings, {connectionId: changed.connection_id});
           if (latestCustomerMs > 0) {
-            const reopenEvent = handleIncomingCustomerMessageLifecycle(deviceId, chatJid, latestCustomerMs);
+            const reopenEvent = handleIncomingCustomerMessageLifecycle(deviceId, chatJid, latestCustomerMs, undefined, changed.connection_id);
             if (reopenEvent) wsBridge.broadcast(reopenEvent);
           }
         } else {
@@ -150,9 +185,10 @@ export async function runInitialUnreadCatchup(params: {
             changed.new_last_message_ms
               ? new Date(changed.new_last_message_ms).toISOString()
               : undefined,
+            changed.connection_id,
           );
         }
-        clearChatCatchup(changed.device_id, changed.chat_jid);
+        clearChatCatchup(changed.device_id, changed.chat_jid, changed.connection_id);
       } catch {
         // Keep needs_catchup = 1 so the next poll automatically retries
       }
@@ -162,24 +198,33 @@ export async function runInitialUnreadCatchup(params: {
 
 export async function resolveMissingChatMessagePresence(params: {
   pagedChats: RemoteUnifiedChat[];
-  devices: GowaDevice[];
+  devices: ScopedDevice[];
   user: PublicUser;
 }): Promise<void> {
   const {pagedChats, devices, user} = params;
   if (pagedChats.length === 0) return;
 
   const onlineDeviceSet = new Set(
-    devices.filter((d) => d.state === 'logged_in' || d.state === 'connected').map((d) => d.id),
+    devices
+      .filter((d) => d.device.state === 'logged_in' || d.device.state === 'connected')
+      .map((d) => scopedDeviceKey(d.connectionId, d.device.id)),
   );
-  const chatKeys = pagedChats.map((c) => ({device_id: c.device_id, chat_jid: c.jid}));
+  const chatKeys = pagedChats.map((c) => ({
+    connection_id: c.connection_id,
+    device_id: c.device_id,
+    chat_jid: c.jid,
+  }));
   const presenceMap = getChatsMessagePresenceMap(chatKeys);
 
   const unknownChats = pagedChats.filter((chat) => {
-    const key = `${chat.device_id}::${chat.jid}`;
+    const key = scopedChatKey(chat.connection_id, chat.device_id, chat.jid);
     const known = presenceMap.get(key);
     if (typeof known === 'boolean') return false;
     if (parseTimestampMs(chat.last_message_time) <= 0) return false;
-    return onlineDeviceSet.has(chat.device_id) && hasDeviceAccess(user, chat.device_id);
+    return (
+      onlineDeviceSet.has(scopedDeviceKey(chat.connection_id, chat.device_id)) &&
+      hasDeviceAccess(user, chat.device_id)
+    );
   });
   if (unknownChats.length === 0) return;
 
@@ -197,14 +242,14 @@ export async function resolveMissingChatMessagePresence(params: {
             `/chat/${encodeURIComponent(chat.jid)}/messages`,
             {
               deviceId: chat.device_id,
-              connectionId: resolveRoutingConnectionId(chat.device_id),
+              connectionId: resolveRoutingConnectionId(chat.device_id, chat.connection_id),
               query: {limit: 1, offset: 0},
               timeoutMs: 2_500,
             },
           );
           const hasMessages =
             (probe?.data?.length ?? 0) > 0 || (probe?.pagination?.total ?? 0) > 0;
-          setChatMessagePresence(chat.device_id, chat.jid, hasMessages, chat.last_message_time);
+          setChatMessagePresence(chat.device_id, chat.jid, hasMessages, chat.last_message_time, chat.connection_id);
         } catch {
           // Leave unknown so next poll can retry without breaking chat listing
         }
@@ -219,24 +264,37 @@ export function enrichUnifiedChatsWithUnreadAndLifecycle(params: {
   assignmentsMap: Map<string, ChatAssignmentInfo>;
 }) {
   const {user, pagedChats, assignmentsMap} = params;
-  const chatKeys = pagedChats.map((c) => ({device_id: c.device_id, chat_jid: c.jid}));
-  const uniqueDeviceIds = Array.from(new Set(pagedChats.map((c) => c.device_id).filter(Boolean)));
+  const chatKeys = pagedChats.map((c) => ({
+    connection_id: c.connection_id,
+    device_id: c.device_id,
+    chat_jid: c.jid,
+  }));
+  const uniqueDevicePairs: ScopedDeviceRef[] = Array.from(
+    new Map(
+      pagedChats
+        .filter((c) => c.device_id)
+        .map((c) => [
+          scopedDeviceKey(c.connection_id, c.device_id),
+          {connectionId: c.connection_id, deviceId: c.device_id},
+        ]),
+    ).values(),
+  );
   const unreadByChat = getUnreadCountsForUser(user, chatKeys);
   const presenceByChat = getChatsMessagePresenceMap(chatKeys);
   const previewsByChat = getLastMessagePreviews(chatKeys);
-  const deviceStatesMap = getChatDeviceStatesMap(uniqueDeviceIds);
-  const userPrefsMap = getUserChatPreferencesMap(user.id, uniqueDeviceIds);
-  const listMembershipsMap = getUserChatListMemberships(user.id, uniqueDeviceIds);
+  const deviceStatesMap = getChatDeviceStatesMap(uniqueDevicePairs);
+  const userPrefsMap = getUserChatPreferencesMap(user.id, uniqueDevicePairs);
+  const listMembershipsMap = getUserChatListMemberships(user.id, uniqueDevicePairs);
 
   const missingLifecycleKeys = chatKeys.filter(
-    (k) => !assignmentsMap.has(`${k.device_id}::${k.chat_jid}`),
+    (k) => !assignmentsMap.has(scopedChatKey(k.connection_id ?? '', k.device_id, k.chat_jid)),
   );
   const lifecycleByChat: Map<string, ChatAssignmentInfo> =
     missingLifecycleKeys.length > 0 ? getChatLifecycleMap(missingLifecycleKeys) : new Map();
 
   let totalUnread = 0;
   const enrichedChats = pagedChats.map((chat) => {
-    const key = `${chat.device_id}::${chat.jid}`;
+    const key = scopedChatKey(chat.connection_id, chat.device_id, chat.jid);
     const unreadCount = unreadByChat.get(key) ?? 0;
     const knownPresence = presenceByChat.get(key);
     const hasMessages =
@@ -287,11 +345,12 @@ export function enrichUnifiedChatsWithUnreadAndLifecycle(params: {
 export function refreshAssignmentsAfterRemoteFetch(
   allChats: RemoteUnifiedChat[],
   assignmentsMap: Map<string, ChatAssignmentInfo>,
-  targetDeviceIds: string[],
+  targetDeviceIds: string[] | ScopedDeviceRef[],
 ): Map<string, ChatAssignmentInfo> {
   if (allChats.length === 0) return assignmentsMap;
   const changed = syncAssignmentMetadataFromChats(
     allChats.map((c) => ({
+      connection_id: c.connection_id,
       device_id: c.device_id,
       chat_jid: c.jid,
       name: c.name,

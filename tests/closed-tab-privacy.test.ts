@@ -31,7 +31,10 @@ describe('Closed tab privacy (P0-1)', () => {
   type RemoteChat = Parameters<typeof unifiedMod.computeUnifiedTabCounts>[0]['allChats'][number];
   let remoteChats: RemoteChat[];
   let remoteByKey: Map<string, RemoteChat>;
-  let deviceInfoMap: Map<string, {device: GowaDevice; displayName: string}>;
+  let deviceInfoMap: Map<
+    string,
+    {device: GowaDevice; displayName: string; connectionId: string; connectionName: string}
+  >;
 
   function makeRemoteChat(jid: string, name: string): RemoteChat {
     const now = new Date().toISOString();
@@ -46,6 +49,9 @@ describe('Closed tab privacy (P0-1)', () => {
       device_id: deviceId,
       device_display_name: 'Dev 1',
       device_state: 'logged_in',
+      // Phase 5: transitional '' connection — scoped keys are `::dev-1::jid`.
+      connection_id: '',
+      connection_name: '',
     };
   }
 
@@ -176,13 +182,15 @@ describe('Closed tab privacy (P0-1)', () => {
       makeRemoteChat(jidD, 'Delta Customer'),
       makeRemoteChat(jidF, 'Foxtrot Customer'),
     ];
-    remoteByKey = new Map(remoteChats.map((c) => [`${deviceId}::${c.jid}`, c]));
+    remoteByKey = new Map(remoteChats.map((c) => [`::${deviceId}::${c.jid}`, c]));
     deviceInfoMap = new Map([
       [
-        deviceId,
+        `::${deviceId}`,
         {
           device: {id: deviceId, state: 'logged_in', created_at: new Date().toISOString()},
           displayName: 'Dev 1',
+          connectionId: '',
+          connectionName: '',
         },
       ],
     ]);

@@ -1,7 +1,6 @@
 import type {Router} from 'express';
-import {deleteDeviceLocalRows, getAccountAliases, listKnownDeviceIds, setAccountAlias} from '../db.ts';
+import {deleteDeviceLocalRows, getAccountAlias, getAccountAliases, listKnownDeviceIds, setAccountAlias} from '../db.ts';
 import {
-  GowaError,
   gowaFetch,
   type GowaDevice,
   type GowaDeviceStatus,
@@ -20,7 +19,9 @@ import {
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {resolveAccountDisplayName} from '../services/chat-sync.ts';
+import {listDevicesForAllConnections} from '../services/connection-device-list.ts';
 import {
+  getConnectionDisplayName,
   resolveConnectionForDeviceDelete,
   resolveDefaultConnectionId,
   resolveRoutingConnectionId,
@@ -49,19 +50,24 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       const aliases = getAccountAliases();
       try {
-        // Phase 3: device-less list — the default connection only.
-        // Merging every enabled connection lands in phase 5.
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
-        })) ?? [];
-        const devices = filterAllowedDevices(req.user!, allDevices);
-        const summary = devices.map((device) => ({
-          id: device.id,
-          display_name: resolveAccountDisplayName(device, aliases),
-          phone_number: device.phone_number ?? null,
-          state: device.state,
-          jid: device.jid ?? null,
-        }));
+        // Phase 5: every enabled connection is listed live (Promise.allSettled
+        // in listDevicesForAllConnections); a down connection falls back to
+        // its cached devices, a disabled one contributes cached devices only.
+        // The same device id on two connections appears twice, tagged.
+        const {perConnection} = await listDevicesForAllConnections({includeDisabledCached: true});
+        const summary = perConnection.flatMap((entry) =>
+          filterAllowedDevices(req.user!, entry.devices).map((device) => ({
+            id: device.id,
+            display_name: resolveAccountDisplayName(device, aliases, entry.connectionId),
+            phone_number: device.phone_number ?? null,
+            state: device.state,
+            jid: device.jid ?? null,
+            connection_id: entry.connectionId,
+            connection_name: entry.connectionName,
+            source: entry.source,
+            connection_status: entry.connection_status,
+          })),
+        );
         res.json({code: 'SUCCESS', message: 'ok', results: summary});
       } catch (err) {
         handleRouteError(res, err);
@@ -76,22 +82,20 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       const aliases = getAccountAliases();
       const knownIds = listKnownDeviceIds();
-      let liveDevices: GowaDevice[] = [];
-      let gowaReachable = false;
-      let errorMessage: string | undefined;
 
-      try {
-        liveDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
-          timeoutMs: 5_000,
-        })) ?? [];
-        gowaReachable = true;
-      } catch (err) {
-        errorMessage =
-          err instanceof GowaError ? err.message : 'تعذر الاتصال بخادم gowa حاليًا';
-      }
+      // Phase 5: every enabled connection is listed live (isolated — one
+      // down connection never fails the list); a down connection falls
+      // back to its cached devices, a disabled one contributes cached
+      // devices only. The same device id on two connections appears twice,
+      // tagged per connection.
+      const {perConnection, connectionErrors} = await listDevicesForAllConnections({
+        timeoutMs: 5_000,
+        includeDisabledCached: true,
+      });
+      const gowaReachable = perConnection.some((entry) => entry.source === 'live');
+      const errorMessage = connectionErrors[0]?.message;
 
-      const byId = new Map<
+      const byKey = new Map<
         string,
         {
           id: string;
@@ -100,44 +104,68 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
           state: GowaDevice['state'];
           jid: string | null;
           source: 'live' | 'cached';
+          connection_id: string;
+          connection_name: string;
+          connection_status: 'connected' | 'unreachable' | 'disabled';
         }
       >();
 
-      for (const dev of liveDevices) {
-        byId.set(dev.id, {
-          id: dev.id,
-          display_name: resolveAccountDisplayName(dev, aliases),
-          phone_number: dev.phone_number ?? null,
-          state: dev.state,
-          jid: dev.jid ?? null,
-          source: 'live',
-        });
-      }
-
-      // Phase 1 (multi-gateway): known devices are (connection, device)
-      // pairs. The response still merges by bare device id — splitting the
-      // cached entries per connection lands in phase 5 with the unified
-      // inbox (connection_id on every device/chat object).
-      for (const {deviceId: id} of knownIds) {
-        if (!byId.has(id)) {
-          byId.set(id, {
-            id,
-            display_name: aliases[id] ?? id,
-            phone_number: null,
-            state: 'disconnected',
-            jid: null,
-            source: 'cached',
+      for (const entry of perConnection) {
+        for (const dev of entry.devices) {
+          byKey.set(`${entry.connectionId}::${dev.id}`, {
+            id: dev.id,
+            display_name: resolveAccountDisplayName(dev, aliases, entry.connectionId),
+            phone_number: dev.phone_number ?? null,
+            state: dev.state,
+            jid: dev.jid ?? null,
+            source: entry.source,
+            connection_id: entry.connectionId,
+            connection_name: entry.connectionName,
+            connection_status: entry.connection_status,
           });
         }
       }
 
-      const accounts = filterAllowedDevices(req.user!, Array.from(byId.values()));
+      // Cached known devices with no live or fallback entry yet (a device
+      // known locally but no longer listed by its gateway). Its connection
+      // keeps the listing's status when known, else 'unreachable'.
+      const statusByConnection = new Map(
+        perConnection.map((entry) => [entry.connectionId, entry.connection_status]),
+      );
+      for (const {connectionId, deviceId: id} of knownIds) {
+        const key = `${connectionId}::${id}`;
+        if (byKey.has(key)) continue;
+        // A '' (transitional) pair is connection-ambiguous: when the same
+        // bare device id is already listed under a real connection, the ''
+        // shadow row would duplicate it (dev-1 twice in the phase-9
+        // regression). Skip it — the device is represented already. When
+        // no real connection lists it, the '' row is still added below,
+        // preserving the no-connection fallback.
+        if (connectionId === '') {
+          const represented = Array.from(byKey.keys()).some((k) => k.endsWith(`::${id}`));
+          if (represented) continue;
+        }
+        byKey.set(key, {
+          id,
+          display_name: aliases[`${connectionId}::${id}`] ?? aliases[id] ?? id,
+          phone_number: null,
+          state: 'disconnected',
+          jid: null,
+          source: 'cached',
+          connection_id: connectionId,
+          connection_name: getConnectionDisplayName(connectionId),
+          connection_status: statusByConnection.get(connectionId) ?? 'unreachable',
+        });
+      }
+
+      const accounts = filterAllowedDevices(req.user!, Array.from(byKey.values()));
       res.json({
         code: 'SUCCESS',
         message: 'ok',
         results: {
           gowa_reachable: gowaReachable,
           error_message: errorMessage,
+          connection_errors: connectionErrors,
           accounts,
         },
       });
@@ -151,16 +179,26 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       try {
         const aliases = getAccountAliases();
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
-        })) ?? [];
-        const devices = filterAllowedDevices(req.user!, allDevices);
-        const enriched = devices.map((device) => ({
-          ...device,
-          alias: aliases[device.id] ?? '',
-          resolved_name: resolveAccountDisplayName(device, aliases),
-        }));
-        res.json({code: 'SUCCESS', message: 'ok', results: enriched});
+        // Phase 5: every enabled connection is listed live (isolated —
+        // one down connection never fails the list); a down connection
+        // falls back to its cached devices, a disabled one contributes
+        // cached devices only. The same device id on two connections
+        // appears twice, tagged.
+        const {perConnection, connectionErrors} = await listDevicesForAllConnections({
+          includeDisabledCached: true,
+        });
+        const enriched = perConnection.flatMap((entry) =>
+          filterAllowedDevices(req.user!, entry.devices).map((device) => ({
+            ...device,
+            alias: getAccountAlias(device.id, entry.connectionId),
+            resolved_name: resolveAccountDisplayName(device, aliases, entry.connectionId),
+            connection_id: entry.connectionId,
+            connection_name: entry.connectionName,
+            source: entry.source,
+            connection_status: entry.connection_status,
+          })),
+        );
+        res.json({code: 'SUCCESS', message: 'ok', results: enriched, connection_errors: connectionErrors});
       } catch (err) {
         handleRouteError(res, err);
       }

@@ -47,6 +47,10 @@ export interface MockGowaServer {
   upstreamSockets: MockUpstreamSocket[];
   /** Upstream WS sockets closed since start (relay- or mock-side). */
   closedUpstreamCount: number;
+  /** Fail GET /devices with 500 until cleared (phase 5 outage switch). */
+  setDevicesDown: (down: boolean) => void;
+  /** Current value of the /devices outage switch. */
+  isDevicesDown: () => boolean;
   /** Send a JSON frame to the upstream sockets for one device (all when omitted). */
   sendUpstream: (frame: unknown, deviceId?: string) => void;
   /** Terminate every upstream socket (simulates the gateway dropping). */
@@ -75,6 +79,10 @@ async function startOne(
     {id: 'd2-' + connectionId, jid: ownJid.replace('@', '-second@'), state: 'logged_in'},
   ];
   let messageSeq = 0;
+  // Phase 5: a test-controlled outage switch — when set, GET /devices
+  // fails with 500 so a test can prove the unified inbox isolates a down
+  // connection (connection_errors) instead of failing the whole list.
+  let devicesDown = false;
   // Phase 4: the relay opens one upstream WS socket per device
   // (GET /ws?device_id=...). Track them so a test can inject frames
   // "from gateway B" and can drop one gateway live without touching
@@ -131,7 +139,38 @@ async function startOne(
           sendJson(created);
           return;
         }
+        if (devicesDown) {
+          res.writeHead(500, {'Content-Type': 'application/json'});
+          res.end(JSON.stringify({code: 'GATEWAY_DOWN', message: `gateway ${name} down (test switch)`}));
+          return;
+        }
         sendJson(devices);
+        return;
+      }
+      // Phase 5: GET /chats — one chat shared by both gateways (same jid,
+      // gateway-tagged name) plus one gateway-private chat, so a test can
+      // prove the unified inbox keeps the two copies apart by connection.
+      if (url.pathname === '/chats' && req.method === 'GET') {
+        const now = new Date().toISOString();
+        const mkChat = (jid: string, chatName: string) => ({
+          jid,
+          name: chatName,
+          last_message_time: now,
+          ephemeral_expiration: 0,
+          created_at: now,
+          updated_at: now,
+          archived: false,
+        });
+        sendJson({
+          data: [
+            mkChat('201000000001@s.whatsapp.net', `Chat on ${name}`),
+            mkChat(
+              `2010000000${connectionId === 'conn-a' ? '11' : '22'}@s.whatsapp.net`,
+              `Only on ${name}`,
+            ),
+          ],
+          pagination: {total: 2, limit: 100, offset: 0},
+        });
         return;
       }
       const deviceDelete = /^\/devices\/([^/]+)$/.exec(url.pathname);
@@ -255,6 +294,10 @@ async function startOne(
     sendUpstream,
     closeUpstreamSockets,
     upstreamSocketCount,
+    setDevicesDown: (down: boolean) => {
+      devicesDown = down;
+    },
+    isDevicesDown: () => devicesDown,
     close: () =>
       new Promise<void>((resolve) => {
         for (const entry of [...upstreamSockets]) entry.socket.terminate();

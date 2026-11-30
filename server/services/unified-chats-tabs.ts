@@ -1,5 +1,7 @@
 import {getChatDeviceStatesMap, parseTimestampMs} from '../db.ts';
 import {listDbChatsByLifecycleStatus} from '../db/lifecycle-repo.ts';
+import type {ScopedDeviceRef} from '../db/scoped-read.ts';
+import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import type {GowaDevice} from '../gowa-client.ts';
 import {isExcludedFromUnifiedChats, matchesUnifiedChatSearch} from './chat-sync.ts';
 import {
@@ -11,7 +13,7 @@ import {sortChatsDesc, type RemoteUnifiedChat} from './unified-chats-fetch.ts';
 import type {ParsedUnifiedChatsQuery} from './unified-chats-query.ts';
 
 export function computeUnifiedTabCounts(params: {
-  targetDeviceIds: string[];
+  targetDeviceIds: string[] | ScopedDeviceRef[];
   allChats: RemoteUnifiedChat[];
   assignmentsMap: Map<string, ChatAssignmentInfo>;
   remoteByKey: Map<string, RemoteUnifiedChat>;
@@ -72,7 +74,9 @@ export function computeUnifiedTabCounts(params: {
   let remoteOpenInFetched = 0;
   let remoteClosedInFetched = 0;
   for (const chat of allChats) {
-    const st = assignmentsMap.get(`${chat.device_id}::${chat.jid}`)?.status ?? 'pending';
+    const st =
+      assignmentsMap.get(scopedChatKey(chat.connection_id, chat.device_id, chat.jid))?.status ??
+      'pending';
     if (st === 'closed') remoteClosedInFetched += 1;
     else if (st === 'open') remoteOpenInFetched += 1;
     else remotePendingInFetched += 1;
@@ -124,8 +128,11 @@ export function computeUnifiedTabCounts(params: {
 export function paginateUnifiedChats(params: {
   query: ParsedUnifiedChatsQuery;
   userId: number;
-  targetDeviceIds: string[];
-  deviceInfoMap: Map<string, {device: GowaDevice; displayName: string}>;
+  targetDeviceIds: string[] | ScopedDeviceRef[];
+  deviceInfoMap: Map<
+    string,
+    {device: GowaDevice; displayName: string; connectionId: string; connectionName: string}
+  >;
   allChats: RemoteUnifiedChat[];
   remoteByKey: Map<string, RemoteUnifiedChat>;
   assignmentsMap: Map<string, ChatAssignmentInfo>;
@@ -165,7 +172,7 @@ export function paginateUnifiedChats(params: {
     });
     const merged: RemoteUnifiedChat[] = [];
     for (const entry of entries) {
-      const key = `${entry.device_id}::${entry.jid}`;
+      const key = scopedChatKey(entry.connection_id, entry.device_id, entry.jid);
       const devState = deviceStatesMap.get(key);
       if (devState && devState.deleted_before_ms > 0) {
         const entryMs = parseTimestampMs(entry.last_message_time);
@@ -174,7 +181,9 @@ export function paginateUnifiedChats(params: {
       const remote = remoteByKey.get(key);
       if (query.hasMedia && !remote) continue;
 
-      const info = deviceInfoMap.get(entry.device_id);
+      const info = deviceInfoMap.get(
+        scopedDeviceKey(entry.connection_id, entry.device_id),
+      );
       const displayName = info?.displayName ?? entry.device_id;
       const baseArchived =
         devState?.archived_override !== null && devState?.archived_override !== undefined
@@ -203,6 +212,8 @@ export function paginateUnifiedChats(params: {
             device_id: entry.device_id,
             device_display_name: displayName,
             device_state: info?.device.state ?? 'disconnected',
+            connection_id: entry.connection_id,
+            connection_name: info?.connectionName ?? '',
             is_pinned: Boolean(devState?.is_pinned),
             pinned_at_ms: devState?.pinned_at_ms ?? 0,
             is_blocked: Boolean(devState?.is_blocked),
@@ -267,7 +278,9 @@ export function paginateUnifiedChats(params: {
   sortChatsDesc(allChats);
   if (query.requestedTab === 'pending') {
     const list = allChats.filter(
-      (chat) => (assignmentsMap.get(`${chat.device_id}::${chat.jid}`)?.status ?? 'pending') === 'pending',
+      (chat) =>
+        (assignmentsMap.get(scopedChatKey(chat.connection_id, chat.device_id, chat.jid))
+          ?.status ?? 'pending') === 'pending',
     );
     if (query.isSearchMode) {
       const paged = list.slice(query.offset, query.offset + query.limit);
@@ -283,7 +296,7 @@ export function paginateUnifiedChats(params: {
   const visibleList = query.isSupervisor
     ? allChats
     : allChats.filter((chat) => {
-        const a = assignmentsMap.get(`${chat.device_id}::${chat.jid}`);
+        const a = assignmentsMap.get(scopedChatKey(chat.connection_id, chat.device_id, chat.jid));
         if (!a || a.status === 'pending') return true;
         return a.status === 'open' && a.assigned_user_id === userId;
       });

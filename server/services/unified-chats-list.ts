@@ -4,11 +4,16 @@ import {
   listChatListsForUser,
   type PublicUser,
 } from '../db.ts';
-import {gowaFetch, type GowaDevice} from '../gowa-client.ts';
-import {resolveDefaultConnectionId} from './gateway-binding.ts';
+import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
+import type {GowaDevice} from '../gowa-client.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {listAssignmentsForDevices, type ChatAssignmentInfo} from './chat-lifecycle.ts';
 import {resolveAccountDisplayName} from './chat-sync.ts';
+import {
+  listDevicesForAllConnections,
+  type ConnectionErrorEntry,
+} from './connection-device-list.ts';
+import {listEnabledConnectionTargets} from './gateway-binding.ts';
 import {
   computeUnifiedTabCounts,
   enrichUnifiedChatsWithUnreadAndLifecycle,
@@ -19,13 +24,22 @@ import {
   resolveMissingChatMessagePresence,
   runInitialUnreadCatchup,
   type RemoteUnifiedChat,
+  type ScopedDevice,
 } from './unified-chats-service.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
 
 /**
- * Unified chat list orchestration (phase 3.4): the aggregation the
- * `GET /api/unified/chats` route used to build inline with local `Map`s
- * now lives here.
+ * Unified chat list orchestration (phase 3.4, multi-gateway in phase 5):
+ * the aggregation the `GET /api/unified/chats` route used to build inline
+ * with local `Map`s now lives here.
+ *
+ * Phase 5: `/devices` is fetched once per ENABLED connection with
+ * `Promise.allSettled` — a down connection yields a `connection_errors`
+ * entry and never fails the whole list, and a disabled connection's chats
+ * never appear at all. Every chat and device carries its
+ * (connection_id, connection_name); every aggregation map is keyed by the
+ * scoped `connection::device::chat` triple, so the same device/chat on two
+ * connections stays two separate chats.
  *
  * Bounds (explicit, no behaviour change):
  * - device list fetch: `UNIFIED_LIST_DEVICES_TIMEOUT_MS` (10s);
@@ -55,8 +69,24 @@ export interface UnifiedChatListResults {
   total_unread: number;
   muted_keys: string[];
   chat_lists: ReturnType<typeof listChatListsForUser>;
-  accounts: Array<{id: string; display_name: string; phone_number: string | null; state: GowaDevice['state']}>;
-  device_errors: Array<{device_id: string; display_name: string; message: string}>;
+  accounts: Array<{
+    id: string;
+    display_name: string;
+    phone_number: string | null;
+    state: GowaDevice['state'];
+    connection_id: string;
+    connection_name: string;
+  }>;
+  device_errors: Array<{
+    device_id: string;
+    display_name: string;
+    message: string;
+    connection_id: string;
+    connection_name: string;
+  }>;
+  connection_errors: ConnectionErrorEntry[];
+  /** True when no connection is enabled at all — the UI shows the instructional empty state. */
+  no_enabled_connections: boolean;
 }
 
 export async function listUnifiedChats(params: {
@@ -67,21 +97,71 @@ export async function listUnifiedChats(params: {
   const {user, queryParams, wsBridge} = params;
   const query = parseUnifiedChatsQuery(queryParams, user);
   const aliases = getAccountAliases();
-  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-    connectionId: resolveDefaultConnectionId(),
+
+  // Phase 5: one /devices fetch per enabled connection, isolated — a down
+  // connection is a connection_errors entry, never a failed list. With no
+  // enabled connection there is nothing to list (and nothing to fetch).
+  const targets = listEnabledConnectionTargets();
+  if (targets.length === 0) {
+    return {
+      data: [],
+      total: 0,
+      pagination: {limit: query.limit, offset: query.offset, total: 0, has_more: false, next_offset: query.offset + query.limit},
+      tab_counts: {all: 0, me: 0, open: 0, pending: 0, closed: 0},
+      total_unread: 0,
+      muted_keys: getUserMutedChatKeys(user.id),
+      chat_lists: listChatListsForUser(user.id),
+      accounts: [],
+      device_errors: [],
+      connection_errors: [],
+      no_enabled_connections: true,
+    };
+  }
+  const {perConnection, connectionErrors} = await listDevicesForAllConnections({
     timeoutMs: UNIFIED_LIST_DEVICES_TIMEOUT_MS,
-  })) ?? [];
-  const devices = filterAllowedDevices(user, allDevices);
-  const deviceInfoMap = new Map<string, {device: GowaDevice; displayName: string}>();
-  for (const dev of devices) {
-    deviceInfoMap.set(dev.id, {device: dev, displayName: resolveAccountDisplayName(dev, aliases)});
+  });
+  // Only live devices enter the inbox: a failed connection contributes
+  // its cached devices to the accounts surface, never to the chat list
+  // (its chats cannot be fetched while it is down).
+  const scopedDevices: ScopedDevice[] = perConnection
+    .filter((entry) => entry.source === 'live')
+    .flatMap((entry) =>
+      entry.devices.map((device) => ({
+        device,
+        connectionId: entry.connectionId,
+        connectionName: entry.connectionName,
+      })),
+    );
+  // filterAllowedDevices is generic over {id} and returns the same
+  // objects, so the scope survives the filter. A device id allowed on
+  // one connection is allowed on every connection carrying it (composite
+  // permissions land in phase 6).
+  const allowedScoped = filterAllowedDevices(
+    user,
+    scopedDevices.map((scoped) => ({id: scoped.device.id, ...scoped})),
+  );
+
+  const deviceInfoMap = new Map<
+    string,
+    {device: GowaDevice; displayName: string; connectionId: string; connectionName: string}
+  >();
+  for (const scoped of allowedScoped) {
+    deviceInfoMap.set(scopedDeviceKey(scoped.connectionId, scoped.device.id), {
+      device: scoped.device,
+      displayName: resolveAccountDisplayName(scoped.device, aliases, scoped.connectionId),
+      connectionId: scoped.connectionId,
+      connectionName: scoped.connectionName,
+    });
   }
 
   const targetDevices =
     query.selectedDeviceSet.size > 0
-      ? devices.filter((d) => query.selectedDeviceSet.has(d.id))
-      : devices;
-  const targetDeviceIds = targetDevices.map((d) => d.id);
+      ? allowedScoped.filter((scoped) => query.selectedDeviceSet.has(scoped.device.id))
+      : allowedScoped;
+  const targetDevicePairs = targetDevices.map((scoped) => ({
+    connectionId: scoped.connectionId,
+    deviceId: scoped.device.id,
+  }));
 
   const skipRemoteScan =
     query.offset > 0 &&
@@ -93,12 +173,12 @@ export async function listUnifiedChats(params: {
 
   let assignmentsMap: Map<string, ChatAssignmentInfo> = skipRemoteScan
     ? new Map()
-    : listAssignmentsForDevices(targetDeviceIds);
+    : listAssignmentsForDevices(targetDevicePairs);
 
   let allChats: RemoteUnifiedChat[] = [];
   let totalRemoteChats = 0;
   let anyDeviceHasMore = false;
-  let deviceErrors: Array<{device_id: string; display_name: string; message: string}> = [];
+  let deviceErrors: UnifiedChatListResults['device_errors'] = [];
 
   if (!skipRemoteScan) {
     const remote = await fetchRemoteChatsForDevices({targetDevices, aliases, query});
@@ -109,13 +189,13 @@ export async function listUnifiedChats(params: {
     assignmentsMap = refreshAssignmentsAfterRemoteFetch(
       allChats,
       assignmentsMap,
-      targetDeviceIds,
+      targetDevicePairs,
     );
   }
 
   const remoteByKey = new Map<string, RemoteUnifiedChat>();
   for (const chat of allChats) {
-    remoteByKey.set(`${chat.device_id}::${chat.jid}`, chat);
+    remoteByKey.set(scopedChatKey(chat.connection_id, chat.device_id, chat.jid), chat);
   }
 
   const effectiveMeOwnerId = query.isSupervisor
@@ -125,7 +205,7 @@ export async function listUnifiedChats(params: {
     : user.id;
 
   const tabCounts = computeUnifiedTabCounts({
-    targetDeviceIds,
+    targetDeviceIds: targetDevicePairs,
     allChats,
     assignmentsMap,
     remoteByKey,
@@ -140,7 +220,7 @@ export async function listUnifiedChats(params: {
   const {pagedChats, totalAvailable, hasMore} = paginateUnifiedChats({
     query,
     userId: user.id,
-    targetDeviceIds,
+    targetDeviceIds: targetDevicePairs,
     deviceInfoMap,
     allChats,
     remoteByKey,
@@ -152,10 +232,10 @@ export async function listUnifiedChats(params: {
   });
 
   if (query.offset === 0 && query.requestedTab !== 'closed' && pagedChats.length > 0) {
-    await runInitialUnreadCatchup({pagedChats, devices, user, wsBridge});
+    await runInitialUnreadCatchup({pagedChats, devices: targetDevices, user, wsBridge});
   }
   if (query.requestedTab !== 'closed' && pagedChats.length > 0) {
-    await resolveMissingChatMessagePresence({pagedChats, devices, user});
+    await resolveMissingChatMessagePresence({pagedChats, devices: targetDevices, user});
   }
 
   const {enrichedChats, totalUnread} = enrichUnifiedChatsWithUnreadAndLifecycle({
@@ -178,12 +258,16 @@ export async function listUnifiedChats(params: {
     total_unread: totalUnread,
     muted_keys: getUserMutedChatKeys(user.id),
     chat_lists: listChatListsForUser(user.id),
-    accounts: devices.map((d) => ({
-      id: d.id,
-      display_name: resolveAccountDisplayName(d, aliases),
-      phone_number: d.phone_number ?? null,
-      state: d.state,
+    accounts: allowedScoped.map((scoped) => ({
+      id: scoped.device.id,
+      display_name: resolveAccountDisplayName(scoped.device, aliases, scoped.connectionId),
+      phone_number: scoped.device.phone_number ?? null,
+      state: scoped.device.state,
+      connection_id: scoped.connectionId,
+      connection_name: scoped.connectionName,
     })),
     device_errors: deviceErrors,
+    connection_errors: connectionErrors,
+    no_enabled_connections: false,
   };
 }

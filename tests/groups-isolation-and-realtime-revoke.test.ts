@@ -107,12 +107,15 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       device_id: 'sales-1',
       device_display_name: 'Sales 1',
       device_state: 'logged_in',
+      // Phase 5: transitional '' connection — scoped keys are `::sales-1::jid`.
+      connection_id: '',
+      connection_name: '',
     };
     const counts = unifiedMod.computeUnifiedTabCounts({
       targetDeviceIds: ['sales-1'],
       allChats: [dmChat],
       assignmentsMap,
-      remoteByKey: new Map([[`sales-1::${dmJid}`, dmChat]]),
+      remoteByKey: new Map([[`::sales-1::${dmJid}`, dmChat]]),
       totalRemoteChats: 1,
       anyDeviceHasMore: false,
       skipRemoteScan: false,
@@ -223,7 +226,7 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
 
     const beforeRead = dbMod.getGroupUnreadSummaryForUser(manager, ['sales-1']);
     assert.equal(beforeRead.totalUnread, 2);
-    assert.equal(beforeRead.byKey.get(`sales-1::${groupJid}`), 2);
+    assert.equal(beforeRead.byKey.get(`::sales-1::${groupJid}`), 2);
 
     dbMod.markChatReadForUser(manager.id, 'sales-1', groupJid);
     const afterRead = dbMod.getGroupUnreadSummaryForUser(manager, ['sales-1']);

@@ -1,5 +1,10 @@
-import {listKnownDeviceIds} from '../db/config-repo.ts';
-import {getFirstEnabledConnectionId, getGowaConnection, listGowaConnections} from '../db/gateway-registry-repo.ts';
+import {getGowaConfig, listKnownDeviceIds} from '../db/config-repo.ts';
+import {
+  defaultConnectionNameForUrl,
+  getFirstEnabledConnectionId,
+  getGowaConnection,
+  listGowaConnections,
+} from '../db/gateway-registry-repo.ts';
 import {GowaError} from '../errors.ts';
 // The scoped-key shape is defined once in shared/gateway-identity.ts
 // (importable by the frontend too); this module re-exports it.
@@ -110,6 +115,41 @@ export function resolveDefaultConnectionId(): string {
 }
 
 /**
+ * Phase 5 (multi-gateway) — the display name of one connection for lists
+ * and error bars: the registry name, or the legacy default name for the
+ * transitional '' connection (hostname of the legacy URL, else '').
+ */
+export function getConnectionDisplayName(connectionId: string): string {
+  if (!connectionId) {
+    const url = getGowaConfig().url?.trim() ?? '';
+    return url ? defaultConnectionNameForUrl(url) : '';
+  }
+  return getGowaConnection(connectionId)?.name ?? connectionId;
+}
+
+/**
+ * Phase 5 (multi-gateway) — every ENABLED connection as a fetch target for
+ * the unified inbox / device lists, in registry order. Disabled
+ * connections are never targets (their chats are hidden, their devices
+ * come from the local cache only — see connection-device-list.ts).
+ *
+ * Legacy fallback: when the registry holds NO connection at all (a
+ * pre-migration database), the single legacy config is the one target
+ * (id ''), so the old single-gateway behaviour is preserved. When the
+ * registry exists but every connection is disabled, the list is empty —
+ * the caller reports "no enabled connections" instead of fetching.
+ */
+export function listEnabledConnectionTargets(): Array<{id: string; name: string}> {
+  const all = listGowaConnections();
+  const enabled = all.filter((c) => c.enabled);
+  if (enabled.length > 0) return enabled.map((c) => ({id: c.id, name: c.name}));
+  if (all.length > 0) return [];
+  const legacyUrl = getGowaConfig().url?.trim() ?? '';
+  if (!legacyUrl) return [];
+  return [{id: '', name: defaultConnectionNameForUrl(legacyUrl)}];
+}
+
+/**
  * Phase 3 (multi-gateway) — which connection a device-scoped gateway
  * call goes to. Every device-scoped `gowaFetch` call site resolves
  * through this helper (or the strict `resolveDeviceConnection` when it
@@ -142,6 +182,28 @@ export function resolveRoutingConnectionId(deviceId: string, connectionId?: stri
   if (known.length === 1) return known[0];
   if (known.length > 1) return resolveDeviceConnection(cleanDevice);
   return resolveDefaultConnectionId();
+}
+
+/**
+ * Phase 5 (multi-gateway) — the connection a device-scoped LOCAL DB
+ * write goes to. The chat-state routes (clear/delete/pin/archive/block/
+ * favourite/mute/read/unread) carry no connection in the URL, but their
+ * writers stamp rows under a connection id and the scoped readers only
+ * match that id (or the '' fallback): writing under '' while the live
+ * row sits under a real connection id silently misses it (clear left
+ * `has_messages=1` in the empty-conversation regression).
+ *
+ * Unlike `resolveRoutingConnectionId`, this NEVER throws: a write must
+ * not fail the request when the device is ambiguous (known on two
+ * connections) — it falls back to '' (the transitional scope), which
+ * the readers treat as the fallback for every connection.
+ */
+export function resolveWriteConnectionId(deviceId: string): string {
+  try {
+    return resolveRoutingConnectionId(deviceId);
+  } catch {
+    return '';
+  }
 }
 
 /**

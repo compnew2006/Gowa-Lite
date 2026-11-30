@@ -124,6 +124,10 @@ const en: AppTranslations = {
     mediaOnly: 'Media only',
     chatsCount: (count: number) => `${count} chats`,
     deviceFetchErrorPrefix: (count: number) => `Failed to fetch chats for ${count} account(s):`,
+    connectionErrorTitle: (name: string) =>
+      `Could not reach connection "${name}" — showing chats from the other connections only.`,
+    noEnabledConnectionsTitle: 'No enabled connections',
+    noEnabledConnectionsDesc: 'Enable at least one connection in Settings to start receiving chats.',
     loadingChats: 'Loading chats...',
     noMatchingChats: 'No chats match the current filter.',
     backToChatsAria: 'Back to chats',

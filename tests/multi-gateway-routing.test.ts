@@ -191,12 +191,21 @@ describe('multi-gateway-routing', () => {
     assert.equal((json.results as Record<string, unknown>).is_logged_in, true);
   });
 
-  it('GET /api/devices (device-less) goes to the default connection A only', async () => {
+  it('GET /api/devices (device-less) lists BOTH enabled connections, d1 twice, tagged', async () => {
+    // Phase 5: the device-less list merges every enabled connection instead
+    // of going to the default connection only.
     const beforeB = count(pair.b, '/devices', 'GET');
+    const beforeA = count(pair.a, '/devices', 'GET');
     const {status, json} = await api('/api/devices');
     assert.equal(status, 200, JSON.stringify(json));
-    assert.ok(count(pair.a, '/devices', 'GET') >= 1, 'A (default) must serve the list');
-    assert.equal(count(pair.b, '/devices', 'GET'), beforeB, 'B must see no list request');
+    assert.ok(count(pair.a, '/devices', 'GET') > beforeA, 'A must serve the list');
+    assert.ok(count(pair.b, '/devices', 'GET') > beforeB, 'B must serve the list too');
+    const results = json.results as Array<Record<string, unknown>>;
+    const d1Rows = results.filter((r) => r.id === 'd1');
+    assert.equal(d1Rows.length, 2, 'd1 must appear once per connection');
+    const names = d1Rows.map((r) => r.connection_name).sort();
+    assert.deepEqual(names, ['Gateway A', 'Gateway B']);
+    assert.ok(d1Rows.every((r) => r.source === 'live' && r.connection_status === 'connected'));
   });
 
   it('ambiguous device (d1 also on A) fails 400 with zero sends on either gateway', async () => {

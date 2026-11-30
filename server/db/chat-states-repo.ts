@@ -1,6 +1,11 @@
 import {GowaError} from '../errors.ts';
 import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {db, queryAll, queryOne, withImmediateTransaction} from './connection.ts';
+import {
+  normalizeScopedDeviceRefs,
+  scopedDevicePairParams,
+  type ScopedDeviceRef,
+} from './scoped-read.ts';
 
 // =========================================================================
 // Conversation Notes
@@ -272,33 +277,100 @@ export function getChatDeviceState(deviceId: string, chatJid: string, connection
   return row ? hydrateChatDeviceState(row) : null;
 }
 
-export function getChatDeviceStatesMap(deviceIds: string[]): Map<string, ChatDeviceState> {
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — SQL and keys
+ * unchanged) or scoped (connection, device) pairs. In scoped mode the
+ * query matches the exact pairs plus the transitional ('', device) pairs,
+ * and map keys are `connection::device::chat`: an exact-connection row
+ * wins, a '' row fills every requested connection of that device that
+ * has no exact row ('' writers are unscoped — see scoped-read.ts).
+ */
+export function getChatDeviceStatesMap(
+  deviceIds: string[] | ScopedDeviceRef[],
+): Map<string, ChatDeviceState> {
   const out = new Map<string, ChatDeviceState>();
-  const cleanIds = Array.from(new Set(deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return out;
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return out;
 
-  const placeholders = cleanIds.map(() => '?').join(', ');
-  const rows = queryAll<ChatDeviceStateRow>(
-    `SELECT device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
+  if (!scoped) {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    const rows = queryAll<ChatDeviceStateRow & {connection_id: string}>(
+      `SELECT connection_id, device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
+              is_blocked, blocked_at_ms, cleared_before_ms, deleted_before_ms, updated_at
+       FROM chat_device_states
+       WHERE device_id IN (${placeholders})`,
+      ...cleanIds,
+    );
+    // Bare device ids: rows are keyed by their OWN scoped triple (see
+    // lifecycle-repo.getChatLifecycleMap) — never by the bare pair.
+    for (const row of rows) {
+      out.set(
+        scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid),
+        hydrateChatDeviceState(row),
+      );
+    }
+    return out;
+  }
+
+  const triple = scopedDevicePairParams(pairs);
+  if (!triple) return out;
+  const rows = queryAll<ChatDeviceStateRow & {connection_id: string}>(
+    `SELECT connection_id, device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
             is_blocked, blocked_at_ms, cleared_before_ms, deleted_before_ms, updated_at
      FROM chat_device_states
-     WHERE device_id IN (${placeholders})`,
-    ...cleanIds,
+     WHERE (connection_id, device_id) IN (${triple.placeholders})`,
+    ...triple.params,
   );
+  const exactRows: Array<ChatDeviceStateRow & {connection_id: string}> = [];
+  const transitionalRows: Array<ChatDeviceStateRow & {connection_id: string}> = [];
   for (const row of rows) {
-    out.set(`${row.device_id}::${row.chat_jid}`, hydrateChatDeviceState(row));
+    (row.connection_id ? exactRows : transitionalRows).push(row);
+  }
+  for (const row of exactRows) {
+    out.set(
+      scopedChatKey(row.connection_id, row.device_id, row.chat_jid),
+      hydrateChatDeviceState(row),
+    );
+  }
+  for (const row of transitionalRows) {
+    for (const pair of pairs) {
+      if (pair.deviceId !== row.device_id) continue;
+      const key = scopedChatKey(pair.connectionId, row.device_id, row.chat_jid);
+      if (!out.has(key)) out.set(key, hydrateChatDeviceState(row));
+    }
   }
   return out;
 }
 
 export function isChatBlocked(deviceId: string, chatJid: string, connectionId = ''): boolean {
-  const row = queryOne<{is_blocked: number}>(
-    'SELECT is_blocked FROM chat_device_states WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
-    connectionId,
-    deviceId,
-    chatJid,
-  );
-  return row?.is_blocked === 1;
+  // Phase 5: the block route writes under the route-resolved connection
+  // (a real id when the device is known on one connection) while legacy
+  // rows and most event paths still stamp ''. Blocked-ness is a property
+  // of the (device, chat), so a block under ANY scope blocks:
+  // - a real connection id checks that id plus the '' fallback
+  //   (exact wins, '' fallback — like the scoped map readers);
+  // - '' means "connection unknown" (every current caller: send guard,
+  //   business hours, call auto-reject, close ratings), so it checks
+  //   every scope — a ''-only check would miss a block written under a
+  //   real id (chat-row-menu regression: block via route, send 200).
+  // The cross-connection bleed this implies (blocking on A also blocks
+  // the same chat on B) is a known transitional limitation; phase 6
+  // makes blocking per-connection exact.
+  const rows = connectionId
+    ? queryAll<{is_blocked: number}>(
+        'SELECT is_blocked FROM chat_device_states WHERE connection_id IN (?, ?) AND device_id = ? AND chat_jid = ?',
+        connectionId,
+        '',
+        deviceId,
+        chatJid,
+      )
+    : queryAll<{is_blocked: number}>(
+        'SELECT is_blocked FROM chat_device_states WHERE device_id = ? AND chat_jid = ?',
+        deviceId,
+        chatJid,
+      );
+  return rows.some((row) => row.is_blocked === 1);
 }
 
 export function setChatPinState(
@@ -478,33 +550,81 @@ export function normalizeActiveMutedUntil(rawMutedUntilMs: number, nowMs = Date.
   return 0;
 }
 
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — SQL and keys
+ * unchanged) or scoped (connection, device) pairs (scoped keys, exact
+ * row wins, '' row fills requested connections without an exact row —
+ * see getChatDeviceStatesMap above).
+ */
 export function getUserChatPreferencesMap(
   userId: number,
-  deviceIds: string[],
+  deviceIds: string[] | ScopedDeviceRef[],
   nowMs = Date.now(),
 ): Map<string, UserChatPreference> {
   const out = new Map<string, UserChatPreference>();
-  const cleanIds = Array.from(new Set(deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return out;
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return out;
 
-  const placeholders = cleanIds.map(() => '?').join(', ');
+  if (!scoped) {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    const rows = queryAll<{
+      connection_id: string;
+      device_id: string;
+      chat_jid: string;
+      is_favourite: number;
+      muted_until_ms: number;
+    }>(
+      `SELECT connection_id, device_id, chat_jid, is_favourite, muted_until_ms
+       FROM user_chat_preferences
+       WHERE user_id = ? AND device_id IN (${placeholders})`,
+      userId,
+      ...cleanIds,
+    );
+    // Bare device ids: rows are keyed by their OWN scoped triple (see
+    // lifecycle-repo.getChatLifecycleMap) — never by the bare pair.
+    for (const row of rows) {
+      out.set(scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid), {
+        is_favourite: row.is_favourite === 1,
+        muted_until_ms: normalizeActiveMutedUntil(Number(row.muted_until_ms) || 0, nowMs),
+      });
+    }
+    return out;
+  }
+
+  const triple = scopedDevicePairParams(pairs);
+  if (!triple) return out;
   const rows = queryAll<{
+    connection_id: string;
     device_id: string;
     chat_jid: string;
     is_favourite: number;
     muted_until_ms: number;
   }>(
-    `SELECT device_id, chat_jid, is_favourite, muted_until_ms
+    `SELECT connection_id, device_id, chat_jid, is_favourite, muted_until_ms
      FROM user_chat_preferences
-     WHERE user_id = ? AND device_id IN (${placeholders})`,
+     WHERE user_id = ? AND (connection_id, device_id) IN (${triple.placeholders})`,
     userId,
-    ...cleanIds,
+    ...triple.params,
   );
+  const hydrate = (row: {
+    is_favourite: number;
+    muted_until_ms: number;
+  }): UserChatPreference => ({
+    is_favourite: row.is_favourite === 1,
+    muted_until_ms: normalizeActiveMutedUntil(Number(row.muted_until_ms) || 0, nowMs),
+  });
   for (const row of rows) {
-    out.set(`${row.device_id}::${row.chat_jid}`, {
-      is_favourite: row.is_favourite === 1,
-      muted_until_ms: normalizeActiveMutedUntil(Number(row.muted_until_ms) || 0, nowMs),
-    });
+    if (!row.connection_id) continue;
+    out.set(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), hydrate(row));
+  }
+  for (const row of rows) {
+    if (row.connection_id) continue;
+    for (const pair of pairs) {
+      if (pair.deviceId !== row.device_id) continue;
+      const key = scopedChatKey(pair.connectionId, row.device_id, row.chat_jid);
+      if (!out.has(key)) out.set(key, hydrate(row));
+    }
   }
   return out;
 }
@@ -631,29 +751,72 @@ export function deleteChatListForUser(userId: number, listId: number): boolean {
   return info.changes > 0;
 }
 
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — SQL and keys
+ * unchanged) or scoped (connection, device) pairs (scoped keys, exact
+ * row wins, '' row fills requested connections without an exact row —
+ * see getChatDeviceStatesMap above).
+ */
 export function getUserChatListMemberships(
   userId: number,
-  deviceIds: string[],
+  deviceIds: string[] | ScopedDeviceRef[],
 ): Map<string, number[]> {
   const out = new Map<string, number[]>();
-  const cleanIds = Array.from(new Set(deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return out;
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return out;
 
-  const placeholders = cleanIds.map(() => '?').join(', ');
-  const rows = queryAll<{list_id: number; device_id: string; chat_jid: string}>(
-    `SELECT i.list_id, i.device_id, i.chat_jid
+  if (!scoped) {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    const rows = queryAll<{connection_id: string; list_id: number; device_id: string; chat_jid: string}>(
+      `SELECT i.connection_id, i.list_id, i.device_id, i.chat_jid
+       FROM chat_list_items i
+       INNER JOIN chat_lists l ON l.id = i.list_id
+       WHERE l.user_id = ? AND i.device_id IN (${placeholders})
+       ORDER BY i.list_id ASC`,
+      userId,
+      ...cleanIds,
+    );
+    // Bare device ids: rows are keyed by their OWN scoped triple (see
+    // lifecycle-repo.getChatLifecycleMap) — never by the bare pair.
+    for (const row of rows) {
+      const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
+      const existing = out.get(key);
+      if (existing) existing.push(row.list_id);
+      else out.set(key, [row.list_id]);
+    }
+    return out;
+  }
+
+  const triple = scopedDevicePairParams(pairs);
+  if (!triple) return out;
+  const rows = queryAll<{connection_id: string; list_id: number; device_id: string; chat_jid: string}>(
+    `SELECT i.connection_id, i.list_id, i.device_id, i.chat_jid
      FROM chat_list_items i
      INNER JOIN chat_lists l ON l.id = i.list_id
-     WHERE l.user_id = ? AND i.device_id IN (${placeholders})
+     WHERE l.user_id = ? AND (i.connection_id, i.device_id) IN (${triple.placeholders})
      ORDER BY i.list_id ASC`,
     userId,
-    ...cleanIds,
+    ...triple.params,
   );
-  for (const row of rows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+  const add = (key: string, listId: number): void => {
     const existing = out.get(key);
-    if (existing) existing.push(row.list_id);
-    else out.set(key, [row.list_id]);
+    if (existing) {
+      if (!existing.includes(listId)) existing.push(listId);
+    } else {
+      out.set(key, [listId]);
+    }
+  };
+  for (const row of rows) {
+    if (!row.connection_id) continue;
+    add(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), row.list_id);
+  }
+  for (const row of rows) {
+    if (row.connection_id) continue;
+    for (const pair of pairs) {
+      if (pair.deviceId !== row.device_id) continue;
+      add(scopedChatKey(pair.connectionId, row.device_id, row.chat_jid), row.list_id);
+    }
   }
   return out;
 }

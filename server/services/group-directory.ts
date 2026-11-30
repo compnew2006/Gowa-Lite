@@ -502,9 +502,18 @@ export async function listUnifiedDirectory(params: {
   for (const item of rawItems) {
     if (item.kind === 'group') {
       const canonicalJid = normalizeDirectoryJid(item.jid);
+      // byKey is keyed by the row's OWN scoped triple: try the item's
+      // routing connection first, then the transitional '' scope where
+      // every legacy writer still stamps its rows.
       item.unread_count =
-        unreadSummary.byKey.get(`${item.device_id}::${canonicalJid}`) ??
-        unreadSummary.byKey.get(`${item.device_id}::${item.jid}`) ??
+        unreadSummary.byKey.get(
+          scopedChatKey(item.connection_id ?? '', item.device_id, canonicalJid),
+        ) ??
+        unreadSummary.byKey.get(scopedChatKey('', item.device_id, canonicalJid)) ??
+        unreadSummary.byKey.get(
+          scopedChatKey(item.connection_id ?? '', item.device_id, item.jid),
+        ) ??
+        unreadSummary.byKey.get(scopedChatKey('', item.device_id, item.jid)) ??
         0;
     }
   }

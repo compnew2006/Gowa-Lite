@@ -5,6 +5,7 @@ import {
   readChatAssignmentRow,
   updateChatAssignmentActivityAndTitle,
   upsertChatAssignmentRow,
+  type ChatAssignmentInfo,
 } from '../db/lifecycle-repo.ts';
 import {
   isGroupJid,
@@ -16,11 +17,31 @@ import {captureChatCloseRating, expireChatCloseRatings} from './chat-close-ratin
 import {buildLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 import type {ChatLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 
+/**
+ * Phase 5 (multi-gateway): read an assignment row by its exact connection
+ * first, falling back to the transitional '' row (see scoped-read.ts —
+ * every writer still stamps ''). Writes always use the FOUND row's
+ * connection, never the requested one, so the reopen path never forks a
+ * second row for the same chat.
+ */
+function readAssignmentWithFallback(
+  deviceId: string,
+  chatJid: string,
+  connectionId: string,
+): ChatAssignmentInfo | null {
+  if (connectionId) {
+    const exact = readChatAssignmentRow(deviceId, chatJid, connectionId);
+    if (exact) return exact;
+  }
+  return readChatAssignmentRow(deviceId, chatJid, '');
+}
+
 export function handleIncomingCustomerMessageLifecycle(
   deviceIdRaw: string,
   chatJidRaw: string,
   messageTimestampMs?: number,
   cachedTitle?: string,
+  connectionId = '',
 ): ChatLifecycleWsPayload | null {
   const deviceId = deviceIdRaw.trim();
   const trimmedJid = chatJidRaw.trim();
@@ -36,7 +57,8 @@ export function handleIncomingCustomerMessageLifecycle(
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readAssignmentWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? '';
     const activityMs = Math.max(
       existing?.last_activity_ms ?? 0,
       Number.isFinite(messageTimestampMs) && (messageTimestampMs ?? 0) > 0
@@ -51,7 +73,7 @@ export function handleIncomingCustomerMessageLifecycle(
 
     if (existing.status !== 'closed') {
       if (activityMs > existing.last_activity_ms || (cachedTitle && cachedTitle.trim() && !existing.cached_title)) {
-        updateChatAssignmentActivityAndTitle(deviceId, chatJid, activityMs, cachedTitle ?? '');
+        updateChatAssignmentActivityAndTitle(deviceId, chatJid, activityMs, cachedTitle ?? '', writeConnectionId);
       }
       return null;
     }
@@ -60,12 +82,13 @@ export function handleIncomingCustomerMessageLifecycle(
     const closedAt = parseTimestampMs(existing.closed_at || '');
     if (messageTimestampMs && messageTimestampMs < Math.floor(closedAt / 1000) * 1000) return null;
 
-    expireChatCloseRatings(deviceId, chatJid);
+    expireChatCloseRatings(deviceId, chatJid, writeConnectionId);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: 'pending',
       assignedUserId: null,
       assignedAt: null,
@@ -81,6 +104,7 @@ export function handleIncomingCustomerMessageLifecycle(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType: 'reopened_by_customer',
       actorUserId: null,
       actorName: '',
@@ -118,7 +142,7 @@ export function evaluateCustomerMessagesReopen(
   deviceId: string,
   chatJid: string,
   messages: ReopenCandidateMessage[],
-  options?: {onRatingRecorded?: (deviceId: string) => void},
+  options?: {onRatingRecorded?: (deviceId: string) => void; connectionId?: string},
 ): ChatLifecycleWsPayload | null {
   const ordered = [...messages].sort(
     (a, b) => a.timestampMs - b.timestampMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
@@ -143,7 +167,7 @@ export function evaluateCustomerMessagesReopen(
     if (msg.timestampMs > newestMs) newestMs = msg.timestampMs;
   }
   if (newestMs <= 0) return null;
-  return handleIncomingCustomerMessageLifecycle(deviceId, chatJid, newestMs);
+  return handleIncomingCustomerMessageLifecycle(deviceId, chatJid, newestMs, undefined, options?.connectionId ?? '');
 }
 
 /**
@@ -158,7 +182,7 @@ export function evaluateCustomerMessagesReopen(
 export function evaluateCachedCustomerMessageReopen(
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {onRatingRecorded?: (deviceId: string) => void},
+  options?: {onRatingRecorded?: (deviceId: string) => void; connectionId?: string},
 ): ChatLifecycleWsPayload | null {
   const deviceId = deviceIdRaw.trim();
   const trimmedJid = chatJidRaw.trim();
@@ -172,12 +196,28 @@ export function evaluateCachedCustomerMessageReopen(
   ) {
     return null;
   }
-  const existing = readChatAssignmentRow(deviceId, chatJid);
+  // Phase 5: the assignment row is read exact-then-'' (see
+  // readAssignmentWithFallback); the cached messages are read from the
+  // found row's scope plus the transitional '' scope, deduped by id —
+  // '' messages are unscoped and may belong to this chat on any
+  // connection carrying it.
+  const existing = readAssignmentWithFallback(deviceId, chatJid, options?.connectionId ?? '');
   if (!existing || existing.status !== 'closed') return null;
   // GOWA may round timestamps to seconds; use the same second floor the
   // lifecycle guard applies so no candidate is lost to rounding.
   const closedAtFloorMs = Math.floor(parseTimestampMs(existing.closed_at || '') / 1000) * 1000;
-  const rows = listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs);
+  const writeConnectionId = existing.connection_id ?? '';
+  const seen = new Set<string>();
+  const rows = [
+    ...listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs, 50, writeConnectionId),
+    ...(writeConnectionId
+      ? listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs, 50, '')
+      : []),
+  ].filter((row) => {
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
   return evaluateCustomerMessagesReopen(
     deviceId,
     chatJid,
@@ -189,6 +229,6 @@ export function evaluateCachedCustomerMessageReopen(
       contextMetadata: row.context_metadata || undefined,
       senderDisplayName: row.sender_display_name || undefined,
     })),
-    options,
+    {...options, connectionId: writeConnectionId},
   );
 }

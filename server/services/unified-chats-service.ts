@@ -15,7 +15,9 @@ export {parseUnifiedChatsQuery, type ParsedUnifiedChatsQuery} from './unified-ch
 export {
   fetchRemoteChatsForDevices,
   sortChatsDesc,
+  type FetchTargetDevice,
   type RemoteUnifiedChat,
+  type ScopedDevice,
 } from './unified-chats-fetch.ts';
 
 export {computeUnifiedTabCounts, paginateUnifiedChats} from './unified-chats-tabs.ts';

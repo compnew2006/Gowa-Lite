@@ -51,7 +51,7 @@ export function InboxChatListPanel({
   const {
     search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey,
-    paginated, query, chats, accounts, deviceErrors, apiErr,
+    paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, apiErr,
     handleBulkLifecycle,
   } = controller;
 
@@ -65,6 +65,8 @@ export function InboxChatListPanel({
         accounts={accounts}
         jidAccountsMap={jidAccountsMap}
         deviceErrors={deviceErrors}
+        connectionErrors={connectionErrors}
+        noEnabledConnections={noEnabledConnections}
         selectedKey={selectedKey}
         selectedDeviceIds={deviceIds}
         search={search}

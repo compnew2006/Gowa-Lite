@@ -208,18 +208,18 @@ describe('Chat Row Context Menu (Unit)', () => {
     dbMod.markChatUnreadForUser(userA.id, devId, jid);
     const countsA = dbMod.getUnreadCountsForUser(userA, [{device_id: devId, chat_jid: jid}]);
     const countsB = dbMod.getUnreadCountsForUser(userB, [{device_id: devId, chat_jid: jid}]);
-    assert.equal(countsA.get(`${devId}::${jid}`), 1);
-    assert.equal(countsB.get(`${devId}::${jid}`) ?? 0, 0);
+    assert.equal(countsA.get(`::${devId}::${jid}`), 1);
+    assert.equal(countsB.get(`::${devId}::${jid}`) ?? 0, 0);
     dbMod.markChatReadForUser(userA.id, devId, jid);
     const countsAAfterRead = dbMod.getUnreadCountsForUser(userA, [
       {device_id: devId, chat_jid: jid},
     ]);
-    assert.equal(countsAAfterRead.get(`${devId}::${jid}`) ?? 0, 0);
+    assert.equal(countsAAfterRead.get(`::${devId}::${jid}`) ?? 0, 0);
 
     // Favourite & custom lists
     dbMod.setUserChatFavourite(userA.id, devId, jid, true);
     const prefsA = dbMod.getUserChatPreferencesMap(userA.id, [devId]);
-    assert.equal(prefsA.get(`${devId}::${jid}`)?.is_favourite, true);
+    assert.equal(prefsA.get(`::${devId}::${jid}`)?.is_favourite, true);
 
     const vipList = dbMod.createChatListForUser(userA.id, 'VIP');
     assert.throws(() => dbMod.createChatListForUser(userA.id, 'vip'));

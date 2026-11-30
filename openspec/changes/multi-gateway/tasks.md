@@ -66,9 +66,9 @@
 
 | # | المهمة | التحقق |
 |---|---|---|
-| 5.1 | `listUnifiedChats` و`fetchRemoteChatsForDevices`: جلب `/devices` لكل اتصال مفعّل بـ `Promise.allSettled` + دمج + `connection_errors[]` + `connection_id`/`connection_name` على كل محادثة وجهاز (`RemoteUnifiedChat`) | اختبار: B واقع → قائمة A كاملة + `connection_errors=[B]` + لا استثناء كلي |
-| 5.2 | `/api/devices` و`/api/unified/accounts` و`/api/users/assignable-accounts` تدمج كل الاتصالات مع `source: live|cached` و`connection_status` لكل جهاز | اختبار: جهاز `d1` على A/B يظهر مرتين موسومتين؛ اتصال معطّل → أجهزته `disconnected` من الكاش فقط |
-| 5.3 | إخفاء محادثات الاتصال المعطّل من الصندوق + شريط خطأ لكل اتصال واقع + حالة فراغ «لا اتصالات مفعّلة» | اختبار واجهة: تعطيل B → محادثات B تختفي فوراً؛ إعادة تمكين → تعود |
+| 5.1 ✅ | `listUnifiedChats` و`fetchRemoteChatsForDevices`: جلب `/devices` لكل اتصال مفعّل بـ `Promise.allSettled` + دمج + `connection_errors[]` + `connection_id`/`connection_name` على كل محادثة وجهاز (`RemoteUnifiedChat`) | اختبار: B واقع → قائمة A كاملة + `connection_errors=[B]` + لا استثناء كلي |
+| 5.2 ✅ | `/api/devices` و`/api/unified/accounts` و`/api/users/assignable-accounts` تدمج كل الاتصالات مع `source: live|cached` و`connection_status` لكل جهاز | اختبار: جهاز `d1` على A/B يظهر مرتين موسومتين؛ اتصال معطّل → أجهزته `disconnected` من الكاش فقط |
+| 5.3 ✅ | إخفاء محادثات الاتصال المعطّل من الصندوق + شريط خطأ لكل اتصال واقع + حالة فراغ «لا اتصالات مفعّلة» | اختبار واجهة: تعطيل B → محادثات B تختفي فوراً؛ إعادة تمكين → تعود |
 
 **بوابة المرحلة 5:** صندوق باتصالين (وهميين) يعرض الكل معاً مع شارات وأخطاء صحيحة؛ lint + build + suite أخضر.
 

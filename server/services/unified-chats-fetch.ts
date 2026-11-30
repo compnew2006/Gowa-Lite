@@ -6,7 +6,8 @@ import {
   type GowaDevice,
   type GowaPagination,
 } from '../gowa-client.ts';
-import {resolveRoutingConnectionId} from './gateway-binding.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
+import {getConnectionDisplayName, resolveRoutingConnectionId} from './gateway-binding.ts';
 import {
   isExcludedFromUnifiedChats,
   matchesUnifiedChatSearch,
@@ -18,10 +19,33 @@ export type RemoteUnifiedChat = GowaChatInfo & {
   device_id: string;
   device_display_name: string;
   device_state: GowaDevice['state'];
+  /** Phase 5: the connection this chat came from ('' = legacy single-gateway). */
+  connection_id: string;
+  connection_name: string;
   is_pinned?: boolean;
   pinned_at_ms?: number;
   is_blocked?: boolean;
 };
+
+/** A device bound to the connection it was listed from — the inbox's fetch unit. */
+export interface ScopedDevice {
+  device: GowaDevice;
+  connectionId: string;
+  connectionName: string;
+}
+
+/** A fetch target: scoped (the inbox path) or a bare device (legacy callers resolve it). */
+export type FetchTargetDevice = GowaDevice | ScopedDevice;
+
+function isScopedDevice(target: FetchTargetDevice): target is ScopedDevice {
+  return 'device' in target && 'connectionId' in target;
+}
+
+function normalizeTarget(target: FetchTargetDevice): ScopedDevice {
+  if (isScopedDevice(target)) return target;
+  const connectionId = resolveRoutingConnectionId(target.id);
+  return {device: target, connectionId, connectionName: getConnectionDisplayName(connectionId)};
+}
 
 function applyChatDeviceStateToRemote(
   chat: GowaChatInfo,
@@ -29,6 +53,8 @@ function applyChatDeviceStateToRemote(
   displayName: string,
   deviceState: GowaDevice['state'],
   state: ChatDeviceState | undefined,
+  connectionId: string,
+  connectionName: string,
 ): RemoteUnifiedChat | null {
   if (state && state.deleted_before_ms > 0) {
     const lastMs = parseTimestampMs(chat.last_message_time);
@@ -46,6 +72,8 @@ function applyChatDeviceStateToRemote(
     device_id: deviceId,
     device_display_name: displayName,
     device_state: deviceState,
+    connection_id: connectionId,
+    connection_name: connectionName,
     is_pinned: Boolean(state?.is_pinned),
     pinned_at_ms: state?.pinned_at_ms ?? 0,
     is_blocked: Boolean(state?.is_blocked),
@@ -58,10 +86,13 @@ async function fetchSingleDeviceChats(params: {
   query: ParsedUnifiedChatsQuery;
   remoteFetchOffset: number;
   deviceStatesMap: Map<string, ChatDeviceState>;
+  connectionId: string;
+  connectionName: string;
 }): Promise<{chats: RemoteUnifiedChat[]; totalRemote: number; hasMore: boolean}> {
-  const {dev, displayName, query, remoteFetchOffset, deviceStatesMap} = params;
-  // Phase 3: every fetch for this device goes to its own connection.
-  const connectionId = resolveRoutingConnectionId(dev.id);
+  const {dev, displayName, query, remoteFetchOffset, deviceStatesMap, connectionId, connectionName} = params;
+  // Phase 5: the connection is fixed by the caller (the inbox lists each
+  // device per connection) — never re-resolved here, or a device known on
+  // two connections would throw DEVICE_CONNECTION_AMBIGUOUS.
   const chats: RemoteUnifiedChat[] = [];
 
   if (!query.isSearchMode) {
@@ -82,7 +113,9 @@ async function fetchSingleDeviceChats(params: {
         dev.id,
         displayName,
         dev.state,
-        deviceStatesMap.get(`${dev.id}::${chat.jid}`),
+        deviceStatesMap.get(scopedChatKey(connectionId, dev.id, chat.jid)),
+        connectionId,
+        connectionName,
       );
       if (!mapped) {
         excludedSkipped += 1;
@@ -128,7 +161,9 @@ async function fetchSingleDeviceChats(params: {
           dev.id,
           displayName,
           dev.state,
-          deviceStatesMap.get(`${dev.id}::${chat.jid}`),
+          deviceStatesMap.get(scopedChatKey(connectionId, dev.id, chat.jid)),
+          connectionId,
+          connectionName,
         );
 
   if (isPhoneSearch) {
@@ -177,7 +212,7 @@ async function fetchSingleDeviceChats(params: {
 }
 
 export async function fetchRemoteChatsForDevices(params: {
-  targetDevices: GowaDevice[];
+  targetDevices: FetchTargetDevice[];
   aliases: Record<string, string>;
   query: ParsedUnifiedChatsQuery;
   deviceStatesMap?: Map<string, ChatDeviceState>;
@@ -185,13 +220,29 @@ export async function fetchRemoteChatsForDevices(params: {
   allChats: RemoteUnifiedChat[];
   totalRemoteChats: number;
   anyDeviceHasMore: boolean;
-  deviceErrors: Array<{device_id: string; display_name: string; message: string}>;
+  deviceErrors: Array<{
+    device_id: string;
+    display_name: string;
+    message: string;
+    connection_id: string;
+    connection_name: string;
+  }>;
 }> {
   const {targetDevices, aliases, query} = params;
+  const scopedTargets = targetDevices.map(normalizeTarget);
   const deviceStatesMap =
-    params.deviceStatesMap ?? getChatDeviceStatesMap(targetDevices.map((d) => d.id));
+    params.deviceStatesMap ??
+    getChatDeviceStatesMap(
+      scopedTargets.map((t) => ({connectionId: t.connectionId, deviceId: t.device.id})),
+    );
   const allChats: RemoteUnifiedChat[] = [];
-  const deviceErrors: Array<{device_id: string; display_name: string; message: string}> = [];
+  const deviceErrors: Array<{
+    device_id: string;
+    display_name: string;
+    message: string;
+    connection_id: string;
+    connection_name: string;
+  }> = [];
   let totalRemoteChats = 0;
   let anyDeviceHasMore = false;
   const remoteFetchOffset =
@@ -202,8 +253,8 @@ export async function fetchRemoteChatsForDevices(params: {
       : query.offset;
 
   await Promise.all(
-    targetDevices.map(async (dev) => {
-      const displayName = resolveAccountDisplayName(dev, aliases);
+    scopedTargets.map(async ({device: dev, connectionId, connectionName}) => {
+      const displayName = resolveAccountDisplayName(dev, aliases, connectionId);
       if (dev.state !== 'logged_in' && dev.state !== 'connected') return;
       try {
         const res = await fetchSingleDeviceChats({
@@ -212,6 +263,8 @@ export async function fetchRemoteChatsForDevices(params: {
           query,
           remoteFetchOffset,
           deviceStatesMap,
+          connectionId,
+          connectionName,
         });
         allChats.push(...res.chats);
         totalRemoteChats += res.totalRemote;
@@ -219,7 +272,13 @@ export async function fetchRemoteChatsForDevices(params: {
       } catch (err) {
         if (query.requestedTab !== 'closed') {
           const msg = err instanceof GowaError ? err.message : 'تعذر جلب المحادثات';
-          deviceErrors.push({device_id: dev.id, display_name: displayName, message: msg});
+          deviceErrors.push({
+            device_id: dev.id,
+            display_name: displayName,
+            message: msg,
+            connection_id: connectionId,
+            connection_name: connectionName,
+          });
         }
       }
     }),

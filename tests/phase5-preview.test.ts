@@ -48,6 +48,9 @@ describe('Chat list last-message preview (P2-2)', () => {
       device_id: deviceId,
       device_display_name: 'Dev 1',
       device_state: 'logged_in' as GowaDevice['state'],
+      // Phase 5: transitional '' connection — scoped keys are `::dev-1::jid`.
+      connection_id: '',
+      connection_name: '',
     };
   }
 
@@ -124,12 +127,12 @@ describe('Chat list last-message preview (P2-2)', () => {
       {device_id: deviceId, chat_jid: jidRevoked},
       {device_id: deviceId, chat_jid: jidEmpty},
     ]);
-    assert.equal(previews.get(`${deviceId}::${jidText}`)?.text, 'أهلاً، وصل الطلب؟');
-    assert.equal(previews.get(`${deviceId}::${jidText}`)?.media_type, '');
-    assert.equal(previews.get(`${deviceId}::${jidMedia}`)?.text, '');
-    assert.equal(previews.get(`${deviceId}::${jidMedia}`)?.media_type, 'image');
+    assert.equal(previews.get(`::${deviceId}::${jidText}`)?.text, 'أهلاً، وصل الطلب؟');
+    assert.equal(previews.get(`::${deviceId}::${jidText}`)?.media_type, '');
+    assert.equal(previews.get(`::${deviceId}::${jidMedia}`)?.text, '');
+    assert.equal(previews.get(`::${deviceId}::${jidMedia}`)?.media_type, 'image');
     // Revoked latest is skipped: the previous visible message is the preview.
-    assert.equal(previews.get(`${deviceId}::${jidRevoked}`)?.text, 'نص قبل السحب');
+    assert.equal(previews.get(`::${deviceId}::${jidRevoked}`)?.text, 'نص قبل السحب');
     assert.equal(previews.has(`${deviceId}::${jidEmpty}`), false);
   });
 

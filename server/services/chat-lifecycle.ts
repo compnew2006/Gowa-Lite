@@ -14,6 +14,7 @@
  * - shared: `chat-lifecycle-shared.ts` (supervisor view, target
  *   normalization, WS payload builder)
  */
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {parseTimestampMs} from '../db.ts';
 import {
   batchUpdateAssignmentMetadata,
@@ -90,15 +91,34 @@ export interface UnifiedTabCounts {
 }
 
 export function syncAssignmentMetadataFromChats(
-  chats: Array<{device_id: string; chat_jid: string; name?: string; last_message_time?: string}>,
+  chats: Array<{
+    connection_id?: string;
+    device_id: string;
+    chat_jid: string;
+    name?: string;
+    last_message_time?: string;
+  }>,
   existingMap?: Map<string, ChatAssignmentInfo>,
 ): boolean {
   if (chats.length === 0) return false;
   const map = existingMap ?? getChatLifecycleMap(chats);
-  const toUpdate: Array<{device_id: string; chat_jid: string; title: string; activityMs: number}> = [];
+  const toUpdate: Array<{
+    device_id: string;
+    chat_jid: string;
+    title: string;
+    activityMs: number;
+    connectionId?: string;
+  }> = [];
 
   for (const item of chats) {
-    const existing = map.get(`${item.device_id}::${item.chat_jid}`);
+    // Phase 5: scoped lookup when the chat carries its connection, so the
+    // same (device, chat) on two connections refreshes each row
+    // independently instead of the first match winning for both.
+    const key =
+      item.connection_id !== undefined
+        ? scopedChatKey(item.connection_id, item.device_id, item.chat_jid)
+        : scopedChatKey('', item.device_id, item.chat_jid);
+    const existing = map.get(key);
     if (!existing) continue;
     const incomingTitle = (item.name ?? '').trim();
     const incomingMs = item.last_message_time ? parseTimestampMs(item.last_message_time) : 0;
@@ -110,6 +130,7 @@ export function syncAssignmentMetadataFromChats(
         chat_jid: item.chat_jid,
         title: incomingTitle,
         activityMs: incomingMs,
+        connectionId: item.connection_id,
       });
     }
   }

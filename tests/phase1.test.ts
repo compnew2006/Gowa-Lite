@@ -186,15 +186,15 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
     );
 
     const target = [{device_id: deviceId, chat_jid: chatJid}];
-    assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`${deviceId}::${chatJid}`), 2);
-    assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`${deviceId}::${chatJid}`), 2);
+    assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`::${deviceId}::${chatJid}`), 2);
+    assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`::${deviceId}::${chatJid}`), 2);
 
     dbMod.markChatReadForUser(userA.id, deviceId, chatJid);
-    assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`${deviceId}::${chatJid}`) ?? 0, 0);
-    assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`${deviceId}::${chatJid}`), 2);
+    assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`::${deviceId}::${chatJid}`) ?? 0, 0);
+    assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`::${deviceId}::${chatJid}`), 2);
 
     const futureUser = {id: 999999, created_at: new Date(Date.now() + 60_000).toISOString()};
-    assert.equal(dbMod.getUnreadCountsForUser(futureUser, target).get(`${deviceId}::${chatJid}`) ?? 0, 0);
+    assert.equal(dbMod.getUnreadCountsForUser(futureUser, target).get(`::${deviceId}::${chatJid}`) ?? 0, 0);
   });
 
   it('queues >10 updated chats with persistent needs_catchup until individually cleared (F-04)', () => {

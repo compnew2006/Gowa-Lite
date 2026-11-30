@@ -126,6 +126,10 @@ const ar = {
     mediaOnly: 'بوسائط فقط',
     chatsCount: (count: number) => `${count} محادثة`,
     deviceFetchErrorPrefix: (count: number) => `تعذر جلب محادثات ${count} حساب:`,
+    connectionErrorTitle: (name: string) =>
+      `تعذر الوصول إلى الاتصال «${name}» — تُعرض محادثات الاتصالات الأخرى فقط.`,
+    noEnabledConnectionsTitle: 'لا توجد اتصالات مفعّلة',
+    noEnabledConnectionsDesc: 'فعّل اتصالًا واحدًا على الأقل من الإعدادات لبدء استقبال المحادثات.',
     loadingChats: 'جاري تحميل المحادثات...',
     noMatchingChats: 'لا توجد محادثات مطابقة للبحث الحالي.',
     backToChatsAria: 'العودة للمحادثات',

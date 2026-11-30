@@ -7,7 +7,8 @@ import {
   type ReactNode,
 } from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
-import {Archive, ArrowLeft, ArrowRight, Loader2, Trash2} from 'lucide-react';
+import {AlertCircle, Archive, ArrowLeft, ArrowRight, Loader2, RefreshCw, Trash2} from 'lucide-react';
+import {Link} from 'react-router-dom';
 import type {
   AccountSummary,
   ChatListSummary,
@@ -49,6 +50,8 @@ export function ChatList({
   chatLists = [],
   accounts,
   jidAccountsMap,
+  connectionErrors = [],
+  noEnabledConnections = false,
   selectedKey,
   selectedDeviceIds,
   search,
@@ -86,6 +89,10 @@ export function ChatList({
   accounts: AccountSummary[];
   jidAccountsMap?: Map<string, OtherAccountRef[]>;
   deviceErrors?: Array<{device_id: string; display_name: string; message: string}>;
+  // Phase 5: one entry per enabled connection whose fetch failed (the list
+  // still shows the surviving connections' chats).
+  connectionErrors?: Array<{connection_id: string; connection_name: string; message: string}>;
+  noEnabledConnections?: boolean;
   selectedKey: string | null;
   selectedDeviceIds: string[];
   search: string;
@@ -303,6 +310,27 @@ export function ChatList({
 
       {/* Chat Rows (virtualized: only the visible window is in the DOM) */}
       <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {/* Phase 5: one amber bar per enabled connection whose fetch failed.
+            Same pattern as the offline notice in device-selector-bar; the
+            retry re-runs the whole list query via onRefresh. */}
+        {connectionErrors.map((err) => (
+          <div
+            key={err.connection_id}
+            className="mb-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+          >
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{t.chats.connectionErrorTitle(err.connection_name)}</span>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <RefreshCw className="size-3" />
+              <span>{t.retry}</span>
+            </button>
+          </div>
+        ))}
+
         {filter.archivedOnly && (
           <button
             type="button"
@@ -350,9 +378,26 @@ export function ChatList({
         ) : errorMessage ? (
           <div className="p-6 text-center text-sm text-destructive">{errorMessage}</div>
         ) : filter.visibleChats.length === 0 ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">
-            {filter.archivedOnly ? t.chats.archivedEmpty : t.chats.noMatchingChats}
-          </div>
+          noEnabledConnections ? (
+            <div className="m-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-6 text-center">
+              <p className="text-sm font-semibold text-foreground">
+                {t.chats.noEnabledConnectionsTitle}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t.chats.noEnabledConnectionsDesc}
+              </p>
+              <Link
+                to="/settings"
+                className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 whitespace-nowrap"
+              >
+                {t.chats.goToSettings}
+              </Link>
+            </div>
+          ) : (
+            <div className="p-6 text-center text-sm text-muted-foreground">
+              {filter.archivedOnly ? t.chats.archivedEmpty : t.chats.noMatchingChats}
+            </div>
+          )
         ) : (
           <ul
             style={{height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative'}}

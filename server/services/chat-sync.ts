@@ -199,8 +199,19 @@ export function inferForwardMimeType(
   return 'application/octet-stream';
 }
 
-export function resolveAccountDisplayName(device: GowaDevice, aliases: Record<string, string>): string {
+/**
+ * Phase 5 (multi-gateway): with a connectionId the alias is looked up
+ * scoped to that connection first (`connection::device`), then bare
+ * (legacy). Without it the lookup stays bare, exactly as before.
+ */
+export function resolveAccountDisplayName(
+  device: GowaDevice,
+  aliases: Record<string, string>,
+  connectionId = '',
+): string {
+  const scoped = connectionId ? aliases[`${connectionId}::${device.id}`] : undefined;
   return (
+    scoped ||
     aliases[device.id] ||
     device.display_name?.trim() ||
     device.phone_number?.trim() ||

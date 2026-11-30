@@ -1,6 +1,15 @@
 import type {SQLInputValue} from 'node:sqlite';
 import type {PublicUser} from './auth-repo.ts';
 import {db, parseTimestampMs, queryAll, queryOne} from './connection.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
+import {
+  isScopedChatRefList,
+  normalizeScopedDeviceRefs,
+  scopedChatTripleParams,
+  scopedDevicePairParams,
+  type ScopedChatRef,
+  type ScopedDeviceRef,
+} from './scoped-read.ts';
 
 /**
  * Read states & watermarks half of `messages-repo.ts` (arch-simplify
@@ -12,6 +21,7 @@ import {db, parseTimestampMs, queryAll, queryOne} from './connection.ts';
  */
 
 export interface PendingCatchupChat {
+  connection_id: string;
   device_id: string;
   chat_jid: string;
   prev_last_message_ms: number;
@@ -126,7 +136,8 @@ export function syncChatWatermarks(
 export function listPendingCatchupChats(limit = 10): PendingCatchupChat[] {
   const safeLimit = Math.max(1, Math.min(limit, 50));
   return queryAll<PendingCatchupChat>(
-    `SELECT device_id,
+    `SELECT connection_id,
+            device_id,
             chat_jid,
             catchup_prev_ms AS prev_last_message_ms,
             last_message_ms AS new_last_message_ms
@@ -211,11 +222,80 @@ export function setChatMessagePresence(
   `).run(connectionId, deviceId, chatJid, nextTime, nextMs, hasMessages ? 1 : 0, nowMs);
 }
 
+/**
+ * Phase 5 (multi-gateway): chat keys may carry `connection_id`. Without it
+ * the legacy bare behaviour is unchanged. With it the queries match the
+ * exact (connection, device, chat) triples plus the transitional ('',
+ * device, chat) triples (see scoped-read.ts), and map keys are
+ * `connection::device::chat`. Presence unions the scopes: a '' row counts
+ * for every requested connection of that (device, chat), an exact row
+ * wins over a '' row for the same requested key.
+ */
 export function getChatsMessagePresenceMap(
-  chats: Array<{device_id: string; chat_jid: string}>,
+  chats: ScopedChatRef[],
 ): Map<string, boolean | null> {
   const result = new Map<string, boolean | null>();
   if (chats.length === 0) return result;
+
+  const scoped = isScopedChatRefList(chats);
+  const requestedKeys = new Set(
+    chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+  );
+
+  if (scoped) {
+    const triple = scopedChatTripleParams(chats);
+    if (!triple) return result;
+    // Requested scoped keys per bare (device, chat): a transitional ('')
+    // row applies to every requested connection of that (device, chat).
+    const keysByBare = new Map<string, string[]>();
+    for (const key of requestedKeys) {
+      const bare = bareChatKeyOfScoped(key);
+      const list = keysByBare.get(bare);
+      if (list) list.push(key);
+      else keysByBare.set(bare, [key]);
+    }
+    const cachedRows = queryAll<{connection_id: string; device_id: string; chat_jid: string}>(
+      `SELECT DISTINCT connection_id, device_id, chat_jid
+       FROM cached_messages
+       WHERE (connection_id, device_id, chat_jid) IN (${triple.placeholders})`,
+      ...triple.params,
+    );
+    for (const row of cachedRows) {
+      if (row.connection_id) {
+        result.set(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), true);
+        continue;
+      }
+      for (const key of keysByBare.get(`${row.device_id}::${row.chat_jid}`) ?? []) {
+        if (!result.has(key)) result.set(key, true);
+      }
+    }
+
+    const syncRows = queryAll<{
+      connection_id: string;
+      device_id: string;
+      chat_jid: string;
+      has_messages: number | null;
+    }>(
+      `SELECT connection_id, device_id, chat_jid, has_messages
+       FROM chat_sync_state
+       WHERE (connection_id, device_id, chat_jid) IN (${triple.placeholders})`,
+      ...triple.params,
+    );
+    for (const row of syncRows) {
+      const value = row.has_messages === 1 ? true : row.has_messages === 0 ? false : null;
+      if (row.connection_id) {
+        const key = scopedChatKey(row.connection_id, row.device_id, row.chat_jid);
+        if (result.get(key) === true) continue;
+        result.set(key, value);
+        continue;
+      }
+      for (const key of keysByBare.get(`${row.device_id}::${row.chat_jid}`) ?? []) {
+        if (result.get(key) === true) continue;
+        if (!result.has(key)) result.set(key, value);
+      }
+    }
+    return result;
+  }
 
   const uniqueDeviceIds = Array.from(new Set(chats.map((c) => c.device_id).filter(Boolean)));
   const uniqueChatJids = Array.from(new Set(chats.map((c) => c.chat_jid).filter(Boolean)));
@@ -231,24 +311,24 @@ export function getChatsMessagePresenceMap(
     ...(useJidFilter ? uniqueChatJids : []),
   ];
 
-  const cachedRows = queryAll<{device_id: string; chat_jid: string}>(
-    `SELECT DISTINCT device_id, chat_jid
+  const cachedRows = queryAll<{connection_id: string; device_id: string; chat_jid: string}>(
+    `SELECT DISTINCT connection_id, device_id, chat_jid
      FROM cached_messages
      WHERE device_id IN (${devicePlaceholders}) ${jidClause}`,
     ...params,
   );
   for (const row of cachedRows) {
-    result.set(`${row.device_id}::${row.chat_jid}`, true);
+    result.set(scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid), true);
   }
 
-  const syncRows = queryAll<{device_id: string; chat_jid: string; has_messages: number | null}>(
-    `SELECT device_id, chat_jid, has_messages
+  const syncRows = queryAll<{connection_id: string; device_id: string; chat_jid: string; has_messages: number | null}>(
+    `SELECT connection_id, device_id, chat_jid, has_messages
      FROM chat_sync_state
      WHERE device_id IN (${devicePlaceholders}) ${jidClause}`,
     ...params,
   );
   for (const row of syncRows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+    const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
     if (result.get(key) === true) continue;
     if (row.has_messages === 1) result.set(key, true);
     else if (row.has_messages === 0) result.set(key, false);
@@ -256,6 +336,12 @@ export function getChatsMessagePresenceMap(
   }
 
   return result;
+}
+
+/** Bare `device::chat` key of a scoped `connection::device::chat` key. */
+function bareChatKeyOfScoped(scopedKey: string): string {
+  const first = scopedKey.indexOf('::');
+  return first === -1 ? scopedKey : scopedKey.slice(first + 2);
 }
 
 export interface LastMessagePreview {
@@ -272,10 +358,68 @@ export interface LastMessagePreview {
  * media are skipped so the preview never lands on a blank row.
  */
 export function getLastMessagePreviews(
-  chats: Array<{device_id: string; chat_jid: string}>,
+  chats: ScopedChatRef[],
 ): Map<string, LastMessagePreview> {
   const result = new Map<string, LastMessagePreview>();
   if (chats.length === 0) return result;
+
+  // Phase 5 (multi-gateway): scoped keys match the exact triples plus the
+  // transitional ('', device, chat) triples (see scoped-read.ts). The two
+  // scopes are disjoint row sets, so the preview is the latest row across
+  // both scopes (timestamp_ms, then seq) for each requested scoped key.
+  if (isScopedChatRefList(chats)) {
+    const triple = scopedChatTripleParams(chats);
+    if (!triple) return result;
+    const rows = queryAll<{
+      connection_id: string;
+      device_id: string;
+      chat_jid: string;
+      content: string;
+      media_type: string;
+      timestamp_ms: number;
+    }>(
+      `SELECT connection_id, device_id, chat_jid, content, media_type, timestamp_ms
+       FROM (
+         SELECT connection_id, device_id, chat_jid, content, media_type, timestamp_ms,
+                ROW_NUMBER() OVER (
+                  PARTITION BY connection_id, device_id, chat_jid
+                  ORDER BY timestamp_ms DESC, seq DESC
+                ) AS rn
+         FROM cached_messages
+         WHERE is_revoked = 0
+           AND (content <> '' OR media_type <> '')
+           AND (connection_id, device_id, chat_jid) IN (${triple.placeholders})
+       )
+       WHERE rn = 1 -- last-message-preview`,
+      ...triple.params,
+    );
+    const best = new Map<string, {text: string; media_type: string; timestamp_ms: number}>();
+    const consider = (
+      key: string,
+      row: {content: string; media_type: string; timestamp_ms: number},
+    ): void => {
+      const prev = best.get(key);
+      const ts = Number(row.timestamp_ms) || 0;
+      if (!prev || ts > prev.timestamp_ms) {
+        best.set(key, {text: (row.content ?? '').trim(), media_type: row.media_type ?? '', timestamp_ms: ts});
+      }
+    };
+    for (const row of rows) {
+      if (row.connection_id) {
+        consider(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), row);
+        continue;
+      }
+      for (const chat of chats) {
+        if (chat.device_id === row.device_id && chat.chat_jid === row.chat_jid) {
+          consider(scopedChatKey(chat.connection_id ?? '', chat.device_id, chat.chat_jid), row);
+        }
+      }
+    }
+    for (const [key, value] of best) {
+      result.set(key, {text: value.text, media_type: value.media_type});
+    }
+    return result;
+  }
 
   const uniqueDeviceIds = Array.from(new Set(chats.map((c) => c.device_id).filter(Boolean)));
   const uniqueChatJids = Array.from(new Set(chats.map((c) => c.chat_jid).filter(Boolean)));
@@ -292,16 +436,17 @@ export function getLastMessagePreviews(
   ];
 
   const rows = queryAll<{
+    connection_id: string;
     device_id: string;
     chat_jid: string;
     content: string;
     media_type: string;
   }>(
-    `SELECT device_id, chat_jid, content, media_type
+    `SELECT connection_id, device_id, chat_jid, content, media_type
      FROM (
-       SELECT device_id, chat_jid, content, media_type,
+       SELECT connection_id, device_id, chat_jid, content, media_type,
               ROW_NUMBER() OVER (
-                PARTITION BY device_id, chat_jid
+                PARTITION BY connection_id, device_id, chat_jid
                 ORDER BY timestamp_ms DESC, seq DESC
               ) AS rn
        FROM cached_messages
@@ -312,9 +457,15 @@ export function getLastMessagePreviews(
      WHERE rn = 1 -- last-message-preview`,
     ...params,
   );
-  const requestedKeys = new Set(chats.map((c) => `${c.device_id}::${c.chat_jid}`));
+  // Bare callers pass no connection: rows are still keyed by their OWN
+  // scoped triple (see lifecycle-repo.getChatLifecycleMap) — never by the
+  // bare pair — so one preview per connection survives instead of the
+  // latest across connections overwriting the rest.
+  const requestedKeys = new Set(
+    chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+  );
   for (const row of rows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+    const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
     if (!requestedKeys.has(key)) continue;
     result.set(key, {text: (row.content ?? '').trim(), media_type: row.media_type ?? ''});
   }
@@ -323,10 +474,105 @@ export function getLastMessagePreviews(
 
 export function getUnreadCountsForUser(
   user: Pick<PublicUser, 'id' | 'created_at'>,
-  chats: Array<{device_id: string; chat_jid: string}>,
+  chats: ScopedChatRef[],
 ): Map<string, number> {
   const result = new Map<string, number>();
   if (chats.length === 0) return result;
+
+  // Phase 5 (multi-gateway): scoped keys match the exact triples plus the
+  // transitional ('', device, chat) triples (see scoped-read.ts). The two
+  // scopes are disjoint row sets, so a requested key's count is the SUM
+  // of its exact-scope rows and the transitional rows of the same
+  // (device, chat) — '' messages are unscoped and belong to every
+  // connection carrying that chat.
+  if (isScopedChatRefList(chats)) {
+    const triple = scopedChatTripleParams(chats);
+    if (!triple) return result;
+    const userCreatedAtMs = parseTimestampMs(user.created_at);
+    const queryParams: SQLInputValue[] = [
+      user.id,
+      ...triple.params,
+      userCreatedAtMs,
+      userCreatedAtMs,
+    ];
+    const rows = queryAll<{
+      connection_id: string;
+      device_id: string;
+      chat_jid: string;
+      unread_count: number;
+    }>(
+      `SELECT m.connection_id,
+              m.device_id,
+              m.chat_jid,
+              COUNT(*) AS unread_count
+       FROM cached_messages m
+       LEFT JOIN user_chat_read_states r
+         ON r.user_id = ?
+        AND r.connection_id = m.connection_id
+        AND r.device_id = m.device_id
+        AND r.chat_jid = m.chat_jid
+       WHERE m.is_from_me = 0
+         AND m.is_revoked = 0
+         AND m.is_unread_candidate = 1
+         AND (m.connection_id, m.device_id, m.chat_jid) IN (${triple.placeholders})
+         AND m.seq > COALESCE(r.last_read_seq, 0)
+         AND (
+           r.last_read_seq IS NOT NULL
+           OR ? <= 0
+           OR m.cached_at >= ?
+         )
+       GROUP BY m.connection_id, m.device_id, m.chat_jid`,
+      ...queryParams,
+    );
+    const requestedKeys = new Set(
+      chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+    );
+    const addCount = (key: string, count: number): void => {
+      if (count > 0 && requestedKeys.has(key)) {
+        result.set(key, (result.get(key) ?? 0) + Number(count));
+      }
+    };
+    for (const row of rows) {
+      if (row.connection_id) {
+        addCount(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), row.unread_count);
+        continue;
+      }
+      for (const chat of chats) {
+        if (chat.device_id === row.device_id && chat.chat_jid === row.chat_jid) {
+          addCount(scopedChatKey(chat.connection_id ?? '', chat.device_id, chat.chat_jid), row.unread_count);
+        }
+      }
+    }
+
+    const manualPairs = scopedDevicePairParamsForChats(chats);
+    const manualUnreadRows = queryAll<{
+      connection_id: string;
+      device_id: string;
+      chat_jid: string;
+    }>(
+      `SELECT connection_id, device_id, chat_jid
+       FROM user_chat_read_states
+       WHERE user_id = ?
+         AND manual_unread = 1
+         AND (connection_id, device_id) IN (${manualPairs.placeholders})`,
+      user.id,
+      ...manualPairs.params,
+    );
+    for (const row of manualUnreadRows) {
+      if (row.connection_id) {
+        const key = scopedChatKey(row.connection_id, row.device_id, row.chat_jid);
+        if (requestedKeys.has(key)) result.set(key, Math.max(1, result.get(key) ?? 0));
+        continue;
+      }
+      for (const chat of chats) {
+        if (chat.device_id === row.device_id && chat.chat_jid === row.chat_jid) {
+          const key = scopedChatKey(chat.connection_id ?? '', chat.device_id, chat.chat_jid);
+          if (requestedKeys.has(key)) result.set(key, Math.max(1, result.get(key) ?? 0));
+        }
+      }
+    }
+    return result;
+  }
 
   const uniqueDeviceIds = Array.from(new Set(chats.map((c) => c.device_id).filter(Boolean)));
   const uniqueChatJids = Array.from(new Set(chats.map((c) => c.chat_jid).filter(Boolean)));
@@ -347,16 +593,19 @@ export function getUnreadCountsForUser(
   ];
 
   const rows = queryAll<{
+    connection_id: string;
     device_id: string;
     chat_jid: string;
     unread_count: number;
   }>(
-    `SELECT m.device_id,
+    `SELECT m.connection_id,
+            m.device_id,
             m.chat_jid,
             COUNT(*) AS unread_count
      FROM cached_messages m
      LEFT JOIN user_chat_read_states r
        ON r.user_id = ?
+      AND r.connection_id = m.connection_id
       AND r.device_id = m.device_id
       AND r.chat_jid = m.chat_jid
      WHERE m.is_from_me = 0
@@ -370,20 +619,26 @@ export function getUnreadCountsForUser(
          OR ? <= 0
          OR m.cached_at >= ?
        )
-     GROUP BY m.device_id, m.chat_jid`,
+     GROUP BY m.connection_id, m.device_id, m.chat_jid`,
     ...queryParams,
   );
 
-  const requestedKeys = new Set(chats.map((c) => `${c.device_id}::${c.chat_jid}`));
+  // Bare callers pass no connection: rows are still keyed by their OWN
+  // scoped triple (see lifecycle-repo.getChatLifecycleMap) — never by the
+  // bare pair — and the read-state join is connection-scoped, so a
+  // read on one connection never suppresses another's unread count.
+  const requestedKeys = new Set(
+    chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+  );
   for (const row of rows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+    const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
     if (requestedKeys.has(key) && row.unread_count > 0) {
       result.set(key, Number(row.unread_count));
     }
   }
 
-  const manualUnreadRows = queryAll<{device_id: string; chat_jid: string}>(
-    `SELECT device_id, chat_jid
+  const manualUnreadRows = queryAll<{connection_id: string; device_id: string; chat_jid: string}>(
+    `SELECT connection_id, device_id, chat_jid
      FROM user_chat_read_states
      WHERE user_id = ?
        AND manual_unread = 1
@@ -392,7 +647,7 @@ export function getUnreadCountsForUser(
     ...uniqueDeviceIds,
   );
   for (const row of manualUnreadRows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+    const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
     if (requestedKeys.has(key)) {
       result.set(key, Math.max(1, result.get(key) ?? 0));
     }
@@ -401,36 +656,73 @@ export function getUnreadCountsForUser(
   return result;
 }
 
+/** `(connection_id, device_id)` pairs (exact + '' fallback) for a scoped chat list. */
+function scopedDevicePairParamsForChats(chats: ScopedChatRef[]): {placeholders: string; params: string[]} {
+  const pairs = chats.map((c) => ({connectionId: c.connection_id ?? '', deviceId: c.device_id}));
+  return scopedDevicePairParams(pairs) ?? {placeholders: '(?, ?)', params: ['', '']};
+}
+
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — SQL, keys
+ * and totals unchanged) or scoped (connection, device) pairs. In scoped
+ * mode the message rows match the exact pairs plus the transitional ('',
+ * device) pairs, the read-state join is connection-scoped, and `byKey`
+ * is keyed `connection::device::chat` (transitional rows union into every
+ * requested connection of that device, as in getUnreadCountsForUser).
+ * `totalUnread` still counts each message row once.
+ */
 export function getGroupUnreadSummaryForUser(
   user: Pick<PublicUser, 'id' | 'created_at'>,
-  deviceIds?: string[],
+  deviceIds?: string[] | ScopedDeviceRef[],
 ): {totalUnread: number; byKey: Map<string, number>} {
   const byKey = new Map<string, number>();
-  const cleanDeviceIds = deviceIds
-    ? Array.from(new Set(deviceIds.map((id) => id.trim()).filter(Boolean)))
-    : null;
-  if (cleanDeviceIds !== null && cleanDeviceIds.length === 0) {
+  const {scoped, pairs} = deviceIds
+    ? normalizeScopedDeviceRefs(deviceIds)
+    : {scoped: false, pairs: [] as ScopedDeviceRef[]};
+  if (deviceIds && pairs.length === 0) {
     return {totalUnread: 0, byKey};
   }
 
   const userCreatedAtMs = parseTimestampMs(user.created_at);
-  const deviceClause =
-    cleanDeviceIds !== null
-      ? `AND m.device_id IN (${cleanDeviceIds.map(() => '?').join(', ')})`
-      : '';
+  const deviceParams: SQLInputValue[] = [];
+  let deviceClause = '';
+  let joinConnection = '';
+  let groupBy = 'm.device_id, m.chat_jid';
+  if (deviceIds && scoped) {
+    const triple = scopedDevicePairParams(pairs);
+    if (!triple) return {totalUnread: 0, byKey};
+    deviceClause = `AND (m.connection_id, m.device_id) IN (${triple.placeholders})`;
+    deviceParams.push(...triple.params);
+    joinConnection = 'AND r.connection_id = m.connection_id';
+    groupBy = 'm.connection_id, m.device_id, m.chat_jid';
+  } else if (deviceIds) {
+    const cleanDeviceIds = pairs.map((p) => p.deviceId);
+    deviceClause = `AND m.device_id IN (${cleanDeviceIds.map(() => '?').join(', ')})`;
+    deviceParams.push(...cleanDeviceIds);
+  }
   const queryParams: SQLInputValue[] = [
     user.id,
-    ...(cleanDeviceIds ?? []),
+    ...deviceParams,
     userCreatedAtMs,
     userCreatedAtMs,
   ];
+  // The read-state join and the grouping are connection-scoped in BOTH
+  // modes: a read on one connection never suppresses another's unread
+  // count, and byKey is keyed by the row's OWN scoped triple (see
+  // lifecycle-repo.getChatLifecycleMap) — never by the bare pair.
+  if (!deviceIds || !scoped) {
+    joinConnection = 'AND r.connection_id = m.connection_id';
+    groupBy = 'm.connection_id, m.device_id, m.chat_jid';
+  }
 
   const rows = queryAll<{
+    connection_id?: string;
     device_id: string;
     chat_jid: string;
     unread_count: number;
   }>(
-    `SELECT m.device_id,
+    `SELECT m.connection_id,
+            m.device_id,
             m.chat_jid,
             COUNT(*) AS unread_count
      FROM cached_messages m
@@ -438,6 +730,7 @@ export function getGroupUnreadSummaryForUser(
        ON r.user_id = ?
       AND r.device_id = m.device_id
       AND r.chat_jid = m.chat_jid
+      ${joinConnection}
      WHERE m.is_from_me = 0
        AND m.is_revoked = 0
        AND m.is_unread_candidate = 1
@@ -449,15 +742,40 @@ export function getGroupUnreadSummaryForUser(
          OR ? <= 0
          OR m.cached_at >= ?
        )
-     GROUP BY m.device_id, m.chat_jid`,
+     GROUP BY ${groupBy}`,
     ...queryParams,
   );
 
   let totalUnread = 0;
+  if (deviceIds && scoped) {
+    const transitionalCounted = new Set<string>();
+    for (const row of rows) {
+      const count = Number(row.unread_count) || 0;
+      if (count <= 0) continue;
+      if (row.connection_id) {
+        const key = scopedChatKey(row.connection_id, row.device_id, row.chat_jid);
+        byKey.set(key, (byKey.get(key) ?? 0) + count);
+        totalUnread += count;
+        continue;
+      }
+      const bare = `${row.device_id}::${row.chat_jid}`;
+      for (const pair of pairs) {
+        if (pair.deviceId !== row.device_id) continue;
+        const key = scopedChatKey(pair.connectionId, row.device_id, row.chat_jid);
+        byKey.set(key, (byKey.get(key) ?? 0) + count);
+      }
+      if (!transitionalCounted.has(bare)) {
+        transitionalCounted.add(bare);
+        totalUnread += count;
+      }
+    }
+    return {totalUnread, byKey};
+  }
+
   for (const row of rows) {
     const count = Number(row.unread_count) || 0;
     if (count > 0) {
-      byKey.set(`${row.device_id}::${row.chat_jid}`, count);
+      byKey.set(scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid), count);
       totalUnread += count;
     }
   }

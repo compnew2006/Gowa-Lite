@@ -2,8 +2,10 @@ import type {AccountSummary, UnifiedChat} from '../../api/types.ts';
 import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {formatJidPhone} from './display-name.ts';
 
-export function chatUniqueKey(chat: Pick<UnifiedChat, 'device_id' | 'jid'>): string {
-  return scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid);
+export function chatUniqueKey(
+  chat: Pick<UnifiedChat, 'device_id' | 'jid'> & {connection_id?: string},
+): string {
+  return scopedChatKey(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid);
 }
 
 export function buildFallbackUnifiedChat(

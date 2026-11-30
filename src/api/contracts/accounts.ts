@@ -9,6 +9,11 @@ export interface RegistryDevice {
   state: DeviceState;
   jid?: string;
   created_at: string;
+  // Phase 5: the connection this row came from (see AccountSummary).
+  connection_id?: string;
+  connection_name?: string;
+  source?: 'live' | 'cached';
+  connection_status?: 'connected' | 'unreachable' | 'disabled';
 }
 
 export interface AccountSummary {
@@ -16,6 +21,12 @@ export interface AccountSummary {
   display_name: string;
   phone_number: string | null;
   state: DeviceState;
+  // Phase 5: the connection this row came from; the same device id on two
+  // connections appears twice, once per connection.
+  connection_id?: string;
+  connection_name?: string;
+  source?: 'live' | 'cached';
+  connection_status?: 'connected' | 'unreachable' | 'disabled';
 }
 
 export interface AssignableAccountSummary extends AccountSummary {
@@ -26,6 +37,11 @@ export interface AssignableAccountSummary extends AccountSummary {
 export interface AssignableAccountsCatalog {
   gowa_reachable: boolean;
   error_message?: string;
+  connection_errors?: Array<{
+    connection_id: string;
+    connection_name: string;
+    message: string;
+  }>;
   accounts: AssignableAccountSummary[];
 }
 
