@@ -122,6 +122,7 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
     const deduped = groupsMod.deduplicateUnifiedDirectoryItems([
       {
         kind: 'group',
+        connection_id: '',
         device_id: 'dev-b',
         device_display_name: 'حساب ب',
         device_state: 'logged_in',
@@ -133,6 +134,7 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
       },
       {
         kind: 'group',
+        connection_id: '',
         device_id: 'dev-a',
         device_display_name: 'حساب أ',
         device_state: 'logged_in',
@@ -144,6 +146,7 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
       },
       {
         kind: 'newsletter',
+        connection_id: '',
         device_id: 'dev-a',
         device_display_name: 'حساب أ',
         device_state: 'logged_in',
@@ -155,6 +158,7 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
       },
       {
         kind: 'newsletter',
+        connection_id: '',
         device_id: 'dev-b',
         device_display_name: 'حساب ب',
         device_state: 'logged_in',

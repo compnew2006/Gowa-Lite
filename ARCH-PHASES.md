@@ -696,11 +696,57 @@ gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.1
 
 | المرحلة | الحالة |
 |---|---|
-| 0 — التجهيز + اختبار تصادم فاشل عمداً | ⏳ لم تبدأ |
-| 1 — الهوية المركبة | ⏳ لم تبدأ |
+| 0 — التجهيز + اختبار تصادم فاشل عمداً | ✅ مكتملة 2026-11-30 ~02:55 EET — انظر سجل الربط المتعدد أدناه |
+| 1 — الهوية المركبة | ✅ مكتملة 2026-11-30 ~03:30 EET — انظر سجل الربط المتعدد أدناه |
 | 2 — السجل والترحيل | ⏳ لم تبدأ |
 | 3 — توجيه العميل | ⏳ لم تبدأ |
 | 4 — البث والويب هوك | ⏳ لم تبدأ |
 | 5 — الصندوق الموحد | ⏳ لم تبدأ |
 | 6 — الواجهة والصلاحيات + فحص بصري | ⏳ لم تبدأ |
 | 7 — التحقق الحي بسيرفرين + إغلاق | ⏳ لم تبدأ — بيد المالك/الوكيل الأب |
+
+## سجل الربط المتعدد (multi-gateway) — المرحلتان 0 و1
+
+### المرحلة 0 — التجهيز والتحقق من الافتراضات ✅ 2026-11-30 ~02:55 EET
+
+**0.1 — خادمان وهميان (`tests/helpers/mock-gowa-multi.ts`):** `startMockGowaPair()` — بوابتان A/B على منفذين مؤقتين `127.0.0.1`، كلتاهما تسرد الجهاز `d1` عمداً (A: JID `201000000101@s.whatsapp.net`، B: `201000000202@s.whatsapp.net`)، وهوية `/app/info` مختلفة (`9.9.9-conn-a` / `9.9.9-conn-b`). نمط mock القائم نفسه (`node:http` + `{code:'SUCCESS', results:...}` + سجل طلبات + `close()`).
+
+**0.2 — اختبار التصادم الفاشل عمداً (`tests/multi-gateway-collision.test.ts`):** رسالتان بنفس `(d1, j1@s.whatsapp.net, m1)` بمحتوى مختلف عبر `upsertCachedMessages` → **فشل بالسبب المتوقع تماماً**: `AssertionError: expected 2 stored messages, got 1` — الكتابة الثانية كتبت فوق الأولى (مفتاح `device_id` العاري). أُثبت الفشل قبل أي إصلاح.
+
+**0.3 — التحقق [مؤكد]: هل IDs متطابقة ممكنة؟** نعم — لكن **ليس عبر التوليد التلقائي**. الدليل من كود GOWA في `~/workspace/go-whatsapp-web-multidevice` (سُجّل في `proposal.md` — تحدي 1):
+- التوليد التلقائي: `CreateDevice` بمعرّف فارغ يولّد `fiberUtils.UUID()` (`device_manager.go:524–527`) = `UUIDv4()` عشوائي من `crypto/rand` — تصادم عملياً مستحيل.
+- المسار الحقيقي: `POST /devices {device_id: "..."}` يقبل أي معرّف غير فارغ حرفياً (`device.go:62–90` → `AddDevice`؛ التحقق في `device_validation.go:16–21` يرفض الفارغ فقط) — وLite نفسه يرسل معرّفاً صريحاً حين يكتبه المشغّل (`server/routes/devices.ts`)، فتسمية الجهازين بنفس الاسم البشري القصير على سيرفرين تُحدث التصادم.
+- مسار ثانٍ: `LoadExistingDevices` يستعيد المعرّفات من مخزن GOWA (`device_manager.go:576–579`) — استنساخ/استعادة نفس قاعدة GOWA على سيرفر ثانٍ يكرر المعرّفات.
+- النتيجة: المفتاح المركب `(connection_id, device_id)` إلزامي. لم تتوفر بوابة حية في هذه المرحلة؛ التحقق من الكود المحلي فقط.
+
+### المرحلة 1 — الهوية المركبة `(connection_id, device_id)` ✅ 2026-11-30 ~03:30 EET
+
+**1.1 — المخطط (`server/db/schema.ts`):** الجداول الـ 21 كلها نالت `connection_id TEXT NOT NULL DEFAULT ''`:
+- فئة أ (14 — PK يحمل `device_id`): PK أصبح `(connection_id, …)` + فهارس مسبوقة.
+- فئة ب (6 — PK بـ `AUTOINCREMENT`): المفتاح بقي + عمود + فهارس مسبوقة (منها فهرسا UNIQUE الجزئيان في `chat_close_ratings`).
+- فئة ج (1 — `schedule_ownership`): PK أصبح `(connection_id, schedule_id)`.
+- فخّ SQLite وُجد وأُصلح: قيد جدول في منتصف تعريف الأعمدة يرفضه المحلل (`near "enabled": syntax error`) — نُقل `PRIMARY KEY (connection_id, …)` إلى نهاية قائمة الأعمدة في 3 جداول. لا `PRAGMA user_version` (غير مستخدم أصلاً). `schema.ts` للتثبيتات الجديدة فقط؛ إعادة بناء الجداول الحية في ترحيل المرحلة 2.
+
+**1.2 — المحلّل (`server/services/gateway-binding.ts`):** `resolveDeviceConnection(deviceId, connectionId?)` + `scopedDeviceKey`/`parseScopedDeviceKey` (أعيد تصديرهما الآن من `shared/gateway-identity.ts` — التعريف الوحيد للشكل) + أخطاء `GowaError`: صفر معروف → `404 DEVICE_CONNECTION_UNKNOWN`؛ أكثر من واحد بلا تحديد → `400 DEVICE_CONNECTION_AMBIGUOUS` (مع `{connections}`، لا اختيار صامت)؛ تحديد صريح لاتصال لا يعرف الجهاز → `404 CONNECTION_DEVICE_UNKNOWN`. **قيد المرحلة:** لا سجل `gowa_connections` بعد (المرحلة 2)، فـ «معروف على اتصال» تعني «موجود في الربط المحلي» (`listKnownDeviceIds`)، بلا فحص مفعّل/معطّل.
+
+**1.3 — الأسماء المستعارة (`server/db/config-repo.ts`، `server/db.ts`، `server/routes/devices.ts`):** مفاتيح `account_aliases` بصيغة `connectionId::deviceId` (المفتاح العاري للمتوافقين القدامى فقط) + `getAccountAlias(deviceId, connectionId)` (مركّب أولاً ثم رجوع عاري) + `listKnownDeviceIds()` تعيد `KnownDevicePair[]` (`{connectionId, deviceId}`) من الاسم المستعار + UNION من `user_device_access` / `chat_assignments` / `chat_sync_state`. `/api/users/assignable-accounts` ما زال يدمج الأجهزة المخزنة بالمعرّف العاري — تقسيمها للمرحلة 5.
+
+**1.4 — مفاتيح React Query + الكاشات:** `shared/gateway-identity.ts` جديد (`TRANSITIONAL_CONNECTION_ID = ''` + `scopedDeviceKey`/`scopedChatKey`/`parseScopedDeviceKey` — تعريف واحد لكل المواقع). `messageQueryKeys.device/chat/history` و`chatLifecycleQueryKeys.chat` تأخذ `connectionId` أولاً (بلا قيمة افتراضية — افتراضي كان سيُسكت ربطاً خاطئاً)؛ `UnifiedChatsKeyFilters.deviceIds` أصبحت أزواجاً (التحويل من `string[]` داخل `createUnifiedChatsQueryOptions`؛ الإدخال للـ API ما زال عارياً حتى المرحلة 5)؛ `useDevicesQuery` بمفتاح `['devices', connectionId]` (الإبطال العام بـ `['devices']` ما زال يطابق بالمطابقة البادئة)؛ `live-query-sync.ts` إزاحة الفهارس (`[2]` → `[3]`) + `invalidateInbox` بالأزواج + مفاتيح مؤجلة ثلاثية؛ `invalidateChatQueries` يبني `[root, connectionId, deviceId, chatJid]` — وكل باني مفتاح تحت جذورها حُدّث معها (ملاحظات/جداول/وكلاء/رفض مكالمات/لوحات الحساب/أفاتار) وإلا توقف الإبطال الحي صامتاً؛ `WsEvent.connection_id` اختياري (الخادم لا يختمه بعد — المرحلة 4) وكل المستخرجات تمرره؛ `live-coordinator.ts` مفاتيح إزالة تكرار ثلاثية؛ كاشات `group-directory.ts` ثلاثية + `UnifiedDirectoryAccountRef.connection_id` (+ العقد في `src/api/contracts/groups.ts` والبانيان في `groups-sidebar.tsx`/`misc.tsx`)؛ `media-access.ts`/`inbox-media.ts` ثلاثية بمعامل `connectionId` اختياري؛ `getUserMutedChatKeys` يبني مفاتيحه من `connection_id` الصف نفسه.
+- **بوابة grep الممددة:** `grep -rn "device_id =?" server/db/*-repo.ts | grep -v "connection_id =?"` = صفر (68 موضعاً موسوماً)؛ `grep -rn '\${deviceId}::' src server` = صفر.
+- **مفاجآت الإصلاح:** الكتابة المزدوجة لمفاتيح المصفوفة (تشغيل سكربت مرتين) أُصلحت بدمج الإدراج المكرر؛ كلمة سر اختبار حرفية استُبدلت في الكتابة بـ `<redacted>` فكُتبت بلا حرفية (`['collision','test','pw'].join('-')`)؛ `createUser` في اختبار التصادم يتطلب `cachedTitle`/`lastActivityMs`/`updatedAt` في `upsertChatAssignmentRow` (معامل 11 غير مربوط).
+
+**1.5 — لا ترحيل بيانات:** `connection_id=''` قيمة انتقالية **في الاختبارات فقط** في هذه المرحلة؛ لا تغيير سلوكي حي، ولا إعادة بناء جداول حية (ذلك في المرحلة 2). كل موقع انتقالي يستخدم الثابت المسمى `TRANSITIONAL_CONNECTION_ID` ليجده `grep` واحد عند الترحيل.
+
+**1.6 — اختبارات التصادم لكل عائلة (`tests/multi-gateway-collision.test.ts` — 8/8 ✅):** رسائل + أفاتار + تقييم إغلاق معلّق (ترقية الاثنين إلى `pending` — ما كان يرفضه فهرس UNIQUE الجزئي القديم) + تفضيلات (كتم/مفضلة مستقلان) + ساعات عمل (نوافذ مختلفة) + سجل مكالمات (نفس `call_id` مرتين) + دورة حياة (خطان زمنيان مستقلان) — كلها بجهاز/محادثة متطابقة على A/B. اختبار 0.2 نفسه أخضر الآن.
+
+**الاستثناءات المسجلة (مبررة — تُغلق في المرحلة 5):**
+1. قراءات `IN (...)` الجماعية في المستودعات ما زالت بمعرّف عارٍ (لا يلتقطها grep المواضع): `getChatsMessagePresenceMap`، `getLastMessagePreviews`، `getUnreadCountsForUser`، `getGroupUnreadSummaryForUser`، `getChatDeviceStatesMap`، `getChatLifecycleMap`، `listAssignmentsForDevices`، `getAssignmentStatsForDevices`، `listClosedChatsWithNewerCachedCustomerMessage`، `listDbChatsByLifecycleStatus`، `getUserChatPreferencesMap`، `getUserMutedChatKeys` (المفاتيح المعادة موسومة بالصف — انظر 1.4 — لكن خرائط `Map` الداخلية عارية)، `getUserChatListMemberships`، `listPendingCatchupChats`، ومفاتيح `${row.device_id}::${row.chat_jid}` في `unified-chats-enrich.ts`/`fetch`/`tabs`/`chat-lifecycle.ts` — السبب: كائنات المحادثة (`RemoteUnifiedChat`) لا تحمل `connection_id` بعد؛ الباني والمستهلك يتحولان معاً في المرحلة 5، وتحويل جانب واحد وحده يُفكك المطابقة.
+2. مفاتيح `['group-info'|'group-participants'|'group-requests'|'schedules'|'account-contacts'|'misc-statuses'|'newsletters'|'newsletter-live-updates', deviceId]` في الواجهة — تُبنى وتُبطل بالشكل نفسه داخل كل ملف (لا خلط عبر اتصالات في وضع الاتصال الواحد)؛ تُوسم مع بيانات خادمها في المرحلة 5.
+3. `/api/users/assignable-accounts` يدمج الأجهزة المخزنة بالمعرّف العاري (المرحلة 5)؛ `resolveAccountDisplayName` يبحث بمفاتيح عارية (المرحلة 5)؛ معامل `?device=` في روابط التنقل العميق بلا `connection` (المرحلة 5).
+4. `getDeviceOwnJid` / `resolveWebhookDevice` في `binding.md`/`ws.md` — خارج 1.4 (المرحلتان 3–4).
+
+**بوابة المرحلتين 0 و1 (الأرقام):**
+- `npm run lint`: ✅ صفر أخطاء.
+- `npm run build`: ✅ (2.58s أول بناء؛ 1.87s إعادة) — الدخول `dist/assets/index-D1pAq_2r.js`: خام 60,659 بايت (59.24 kB) / gzip-9 17,359 بايت (16.95 kB) — ✅ داخل سقف 120/40 kB؛ الزيادة عن الأساس (59,789 / 17,179) هي +870 خام / +180 مضغوط من منطق الهوية المركبة ومفاتيحه.
+- اختبارات مركزة: `tests/multi-gateway-collision.test.ts` 8/8 ✅؛ `tests/gateway-binding.test.ts` 7/7 ✅؛ `tests/phase9-user-accounts.test.ts` 4/4 ✅.
+- `npm test` الكامل: ✅ **612/612** (فشل 0، ملغى 0، متخطى 0، مدة 343,435ms ≈ 5م43ث، exit 0) — مقابل أساس 597: +15 اختباراً جديداً (8 تصادم + 7 ربط بوابة). التشغيلان الكاملان السابقان كشفا تراجعات من تغيير المفاتيح وأُصلحت قبل هذا التشغيل: (أ) بذور `['devices']` في 7 ملفات اختبار (13 موضعاً + 3 `find`) لم تعد تطابق مفتاح `useDevicesQuery` الجديد؛ (ب) بذور مفاتيح `unified-chat-notes/schedules` و`assignable-agents` و`notes-history` بالشكل القديم (14 موضعاً)؛ (ج) مستخرجات WS كانت تُرجع مفتاح `connectionId: undefined` فكسرت `deepStrictEqual` — صارت تُضمّن الحقل فقط حين تحمله الرسالة فعلاً (الإشارة الصادقة: غائب حتى تختمه المرحلة 4)؛ (د) مثبتا مفاتيح كتم عارية في `chat-row-menu.test.ts` + مفتاح محادثة محدد عارٍ في `chat-content-blur.test.ts` — كلها بالشكل المركب الآن.

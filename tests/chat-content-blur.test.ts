@@ -225,7 +225,7 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
       },
     };
 
-    const key = 'dev-alpha::966555000111@s.whatsapp.net';
+    const key = '::dev-alpha::966555000111@s.whatsapp.net';
     const otherAccountChat = {...pendingChat, device_id: 'dev-beta', device_display_name: 'Support Line'};
     const initial = resolveSelectedUnifiedChat({
       selectedKey: key,

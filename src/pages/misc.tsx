@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   CircleDashed,
@@ -221,6 +222,7 @@ export default function MiscPage() {
     const title = selectedChannel.thread_metadata?.name?.text?.trim() || selectedChannel.id;
     return {
       kind: 'newsletter',
+      connection_id: TRANSITIONAL_CONNECTION_ID,
       device_id: deviceId,
       device_display_name:
         activeDevice?.resolved_name || activeDevice?.alias || activeDevice?.display_name || deviceId,

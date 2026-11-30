@@ -9,6 +9,7 @@ import {
   Mic,
   Video,
 } from 'lucide-react';
+import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import {Link} from 'react-router-dom';
 import type {UnifiedStatusItem} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
@@ -293,7 +294,7 @@ export function StatusDetailPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto max-w-2xl space-y-3">
           {group.items.map((item) => (
-            <StatusItemCard key={`${item.device_id}::${item.id}`} item={item} />
+            <StatusItemCard key={`${scopedDeviceKey(TRANSITIONAL_CONNECTION_ID, item.device_id)}::${item.id}`} item={item} />
           ))}
         </div>
       </div>

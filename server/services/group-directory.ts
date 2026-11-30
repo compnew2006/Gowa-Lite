@@ -1,4 +1,9 @@
 import {extractGowaArray} from '../../shared/gowa-payload.ts';
+import {
+  TRANSITIONAL_CONNECTION_ID,
+  scopedChatKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
 import {getAccountAliases, getGroupUnreadSummaryForUser, type PublicUser} from '../db.ts';
 import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
 import {assertInboxDeviceAccess} from '../middleware/inbox-guard.ts';
@@ -58,12 +63,12 @@ const GROUP_META_TTL_MS = 60_000;
 const groupMetaCache = new Map<string, CachedGroupMeta>();
 const backgroundEnrichInflight = new Set<string>();
 
-export function invalidateGroupMetaCache(deviceId: string, groupId?: string): void {
+export function invalidateGroupMetaCache(deviceId: string, groupId?: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): void {
   if (groupId) {
-    groupMetaCache.delete(`${deviceId}::${groupId}`);
+    groupMetaCache.delete(scopedChatKey(connectionId, deviceId, groupId));
     return;
   }
-  const prefix = `${deviceId}::`;
+  const prefix = `${scopedDeviceKey(connectionId, deviceId)}::`;
   for (const key of groupMetaCache.keys()) {
     if (key.startsWith(prefix)) groupMetaCache.delete(key);
   }
@@ -88,6 +93,7 @@ async function runWithConcurrency<T>(
 export function hydrateGroupsFromCache(
   deviceId: string,
   rawGroups: RawGowaGroup[],
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): {groups: RawGowaGroup[]; missing: RawGowaGroup[]} {
   const now = Date.now();
   const missing: RawGowaGroup[] = [];
@@ -96,7 +102,7 @@ export function hydrateGroupsFromCache(
     if (directCount > 0) {
       return {...g, ParticipantCount: directCount};
     }
-    const cached = groupMetaCache.get(`${deviceId}::${g.JID}`);
+    const cached = groupMetaCache.get(scopedChatKey(connectionId, deviceId, g.JID));
     if (cached && cached.expiresAt > now) {
       return {
         ...g,
@@ -110,12 +116,13 @@ export function hydrateGroupsFromCache(
   return {groups, missing};
 }
 
-export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: RawGowaGroup[]): void {
-  if (missing.length === 0 || backgroundEnrichInflight.has(deviceId)) return;
-  backgroundEnrichInflight.add(deviceId);
+export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: RawGowaGroup[], connectionId: string = TRANSITIONAL_CONNECTION_ID): void {
+  const inflightKey = scopedDeviceKey(connectionId, deviceId);
+  if (missing.length === 0 || backgroundEnrichInflight.has(inflightKey)) return;
+  backgroundEnrichInflight.add(inflightKey);
   const batch = missing.slice(0, 30);
   void runWithConcurrency(batch, 3, async (g) => {
-    const cacheKey = `${deviceId}::${g.JID}`;
+    const cacheKey = scopedChatKey(connectionId, deviceId, g.JID);
     try {
       const info = await gowaFetch<RawGowaGroup | null>('/group/info', {
         deviceId,
@@ -150,11 +157,13 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
       });
     }
   }).finally(() => {
-    backgroundEnrichInflight.delete(deviceId);
+    backgroundEnrichInflight.delete(inflightKey);
   });
 }
 
 export interface UnifiedDirectoryAccountRef {
+  // Phase 1 (multi-gateway): the account is (connection_id, device_id).
+  connection_id: string;
   device_id: string;
   device_display_name: string;
   device_state: GowaDevice['state'];
@@ -163,6 +172,7 @@ export interface UnifiedDirectoryAccountRef {
 export type UnifiedDirectoryEntry =
   | {
       kind: 'group';
+      connection_id: string;
       device_id: string;
       device_display_name: string;
       device_state: GowaDevice['state'];
@@ -175,6 +185,7 @@ export type UnifiedDirectoryEntry =
     }
   | {
       kind: 'newsletter';
+      connection_id: string;
       device_id: string;
       device_display_name: string;
       device_state: GowaDevice['state'];
@@ -211,6 +222,7 @@ export function deduplicateUnifiedDirectoryItems(
         ? rawItem.accounts
         : [
             {
+              connection_id: rawItem.connection_id,
               device_id: rawItem.device_id,
               device_display_name: rawItem.device_display_name,
               device_state: rawItem.device_state,
@@ -220,9 +232,10 @@ export function deduplicateUnifiedDirectoryItems(
     const existing = byKey.get(dedupKey);
     if (!existing) {
       const uniqueAccounts = Array.from(
-        new Map(incomingAccounts.map((acc) => [acc.device_id, acc])).values(),
+        new Map(incomingAccounts.map((acc) => [scopedDeviceKey(acc.connection_id, acc.device_id), acc])).values(),
       ).sort((a, b) => a.device_display_name.localeCompare(b.device_display_name, 'ar'));
       const primary = uniqueAccounts[0] ?? {
+        connection_id: rawItem.connection_id,
         device_id: rawItem.device_id,
         device_display_name: rawItem.device_display_name,
         device_state: rawItem.device_state,
@@ -240,17 +253,18 @@ export function deduplicateUnifiedDirectoryItems(
 
     const accountMap = new Map<string, UnifiedDirectoryAccountRef>();
     for (const acc of existing.accounts ?? []) {
-      accountMap.set(acc.device_id, acc);
+      accountMap.set(scopedDeviceKey(acc.connection_id, acc.device_id), acc);
     }
     for (const acc of incomingAccounts) {
-      if (!accountMap.has(acc.device_id)) {
-        accountMap.set(acc.device_id, acc);
+      if (!accountMap.has(scopedDeviceKey(acc.connection_id, acc.device_id))) {
+        accountMap.set(scopedDeviceKey(acc.connection_id, acc.device_id), acc);
       }
     }
     const mergedAccounts = Array.from(accountMap.values()).sort((a, b) =>
       a.device_display_name.localeCompare(b.device_display_name, 'ar'),
     );
     const primary = mergedAccounts[0] ?? {
+      connection_id: existing.connection_id,
       device_id: existing.device_id,
       device_display_name: existing.device_display_name,
       device_state: existing.device_state,
@@ -391,6 +405,7 @@ export async function listUnifiedDirectory(params: {
           const memberCount = resolveGroupMemberCount(g);
           rawItems.push({
             kind: 'group',
+            connection_id: TRANSITIONAL_CONNECTION_ID,
             device_id: dev.id,
             device_display_name: displayName,
             device_state: dev.state,
@@ -421,6 +436,7 @@ export async function listUnifiedDirectory(params: {
           const subs = nl.thread_metadata?.subscribers_count ?? 0;
           rawItems.push({
             kind: 'newsletter',
+            connection_id: TRANSITIONAL_CONNECTION_ID,
             device_id: dev.id,
             device_display_name: displayName,
             device_state: dev.state,

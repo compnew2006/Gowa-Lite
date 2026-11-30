@@ -1,4 +1,5 @@
 import {useCallback, useMemo, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -163,7 +164,7 @@ export function useChatRowActions({
           navigate,
         });
         void queryClient.invalidateQueries({
-          queryKey: messageQueryKeys.chat(chat.device_id, chat.jid),
+          queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
         });
         invalidateChats();
         onChatCleared?.(chat);
@@ -175,7 +176,7 @@ export function useChatRowActions({
           navigate,
         });
         void queryClient.removeQueries({
-          queryKey: messageQueryKeys.chat(chat.device_id, chat.jid),
+          queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
         });
         invalidateChats();
         onChatDeleted?.(chat);

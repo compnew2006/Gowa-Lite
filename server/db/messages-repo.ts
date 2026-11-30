@@ -33,20 +33,21 @@ export function storeMessageReaction(
   chatJid: string,
   messageId: string,
   reaction: CachedReactionLike,
+  connectionId = '',
 ): boolean {
   const actor = reactionActor(reaction);
   const timestampMs = parseTimestampMs(reaction.timestamp);
-  const cachedReactions = getCachedMessage(deviceId, chatJid, messageId)?.reactions;
+  const cachedReactions = getCachedMessage(deviceId, chatJid, messageId, connectionId)?.reactions;
   if (cachedReactions?.some((cached) =>
     reactionActor(cached) === actor && parseTimestampMs(cached.timestamp) > timestampMs,
   )) return false;
 
   const update = db.prepare(
     `INSERT INTO message_reaction_changes
-       (device_id, chat_jid, message_id, actor, emoji, sender_jid,
+       (connection_id, device_id, chat_jid, message_id, actor, emoji, sender_jid,
         sender_display_name, is_from_me, timestamp_ms, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (device_id, chat_jid, message_id, actor) DO UPDATE SET
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (connection_id, device_id, chat_jid, message_id, actor) DO UPDATE SET
        emoji = excluded.emoji, sender_jid = excluded.sender_jid,
        sender_display_name = excluded.sender_display_name, is_from_me = excluded.is_from_me,
        timestamp_ms = excluded.timestamp_ms, received_at = excluded.received_at
@@ -54,7 +55,7 @@ export function storeMessageReaction(
         OR (excluded.timestamp_ms = message_reaction_changes.timestamp_ms
             AND excluded.emoji <> message_reaction_changes.emoji)`,
   ).run(
-    deviceId, chatJid, messageId, actor, reaction.emoji, reaction.sender_jid,
+    connectionId, deviceId, chatJid, messageId, actor, reaction.emoji, reaction.sender_jid,
     reaction.sender_display_name ?? null, Number(reaction.is_from_me),
     timestampMs, Date.now(),
   );
@@ -187,10 +188,12 @@ export function getCachedMessage(
   deviceId: string,
   chatJid: string,
   messageId: string,
+  connectionId = '',
 ): CachedMessagePayload | null {
   if (!deviceId || !chatJid || !messageId) return null;
   const row = queryOne<CachedMessageRow>(
-    `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages WHERE device_id = ? AND chat_jid = ? AND id = ?`,
+    `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ?`,
+    connectionId,
     deviceId,
     chatJid,
     messageId,
@@ -205,27 +208,29 @@ export function upsertCachedMessages(
   options?: {
     markUnreadCandidate?: boolean;
     minUnreadTimestampMs?: number;
+    connectionId?: string;
   },
 ): void {
   if (!deviceId || !chatJid || messages.length === 0) return;
+  const connectionId = options?.connectionId ?? '';
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   let seqCursor = nextMessageSeq();
 
   const selectStmt = db.prepare(
-    `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages WHERE device_id = ? AND chat_jid = ? AND id = ?`,
+    `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ?`,
   );
   const upsertStmt = db.prepare(`
     INSERT INTO cached_messages (
-      device_id, chat_jid, id, seq,
+      connection_id, device_id, chat_jid, id, seq,
       sender_jid, sender_display_name, content, timestamp, timestamp_ms,
       is_from_me, media_type, reactions_json, context_metadata,
       filename, url, file_length,
       is_revoked, revoked_at, revoked_by,
       is_edited, edited_at,
       is_unread_candidate, cached_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid, id) DO UPDATE SET
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid, id) DO UPDATE SET
       sender_jid = excluded.sender_jid,
       sender_display_name = excluded.sender_display_name,
       content = excluded.content,
@@ -253,7 +258,7 @@ export function upsertCachedMessages(
     for (const msg of messages) {
       if (!msg.id) continue;
       persistedAny = true;
-      const existing = selectStmt.get(deviceId, chatJid, msg.id) as CachedMessageRow | undefined;
+      const existing = selectStmt.get(connectionId, deviceId, chatJid, msg.id) as CachedMessageRow | undefined;
 
       const ts = msg.timestamp || existing?.timestamp || nowIso;
       const tsMs = parseTimestampMs(ts) || existing?.timestamp_ms || nowMs;
@@ -327,6 +332,7 @@ export function upsertCachedMessages(
       const cachedAt = existing?.cached_at ?? nowMs;
 
       upsertStmt.run(
+        connectionId,
         deviceId,
         chatJid,
         msg.id,
@@ -356,13 +362,13 @@ export function upsertCachedMessages(
     if (persistedAny) {
       db.prepare(`
         INSERT INTO chat_sync_state (
-          device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
+          connection_id, device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
         )
-        VALUES (?, ?, '', 0, 0, 0, 1, ?)
-        ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+        VALUES (?, ?, ?, '', 0, 0, 0, 1, ?)
+        ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
           has_messages = 1,
           updated_at = excluded.updated_at
-      `).run(deviceId, chatJid, nowMs);
+      `).run(connectionId, deviceId, chatJid, nowMs);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -374,14 +380,14 @@ export function upsertCachedMessages(
 export function markCachedMessageRevoked(
   deviceId: string,
   messageId: string,
-  {chatJid, revokedBy, revokedAt = new Date().toISOString()}: {chatJid: string; revokedBy?: string; revokedAt?: string},
+  {chatJid, revokedBy, revokedAt = new Date().toISOString(), connectionId = ''}: {chatJid: string; revokedBy?: string; revokedAt?: string; connectionId?: string},
 ): void {
   if (!deviceId || !chatJid || !messageId) return;
   const updated = db.prepare(
     `UPDATE cached_messages SET is_revoked = 1,
        revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?), updated_at = ?
-     WHERE device_id = ? AND chat_jid = ? AND id = ?`,
-  ).run(revokedAt, revokedBy || null, Date.now(), deviceId, chatJid, messageId);
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ?`,
+  ).run(revokedAt, revokedBy || null, Date.now(), connectionId, deviceId, chatJid, messageId);
   if (updated.changes) return;
 
   upsertCachedMessages(deviceId, chatJid, [{
@@ -398,23 +404,24 @@ export function markCachedMessageRevoked(
     is_revoked: true,
     revoked_at: revokedAt,
     revoked_by: revokedBy,
-  }]);
+  }], {connectionId});
 }
 
 export function syncAndMergeChatMessages(
   deviceId: string,
   chatJid: string,
   liveMessages: CachedMessagePayload[],
-  opts: {offset: number; limit?: number; search?: string; mediaOnly?: boolean},
+  opts: {offset: number; limit?: number; search?: string; mediaOnly?: boolean; connectionId?: string},
 ): {messages: CachedMessagePayload[]; injectedCount: number; rawCount: number} {
-  const deviceState = getChatDeviceState(deviceId, chatJid);
+  const connectionId = opts.connectionId ?? '';
+  const deviceState = getChatDeviceState(deviceId, chatJid, connectionId);
   const clearedBeforeMs = deviceState?.cleared_before_ms ?? 0;
   const effectiveLiveMessages =
     clearedBeforeMs > 0
       ? liveMessages.filter((m) => parseTimestampMs(m.timestamp) > clearedBeforeMs)
       : liveMessages;
 
-  upsertCachedMessages(deviceId, chatJid, effectiveLiveMessages);
+  upsertCachedMessages(deviceId, chatJid, effectiveLiveMessages, {connectionId});
 
   const pageLimit = opts.limit ?? 40;
   const hasMoreOlderLivePages = liveMessages.length >= pageLimit;
@@ -438,7 +445,8 @@ export function syncAndMergeChatMessages(
       hasMoreOlderLivePages && minLiveTs > 0
         ? queryAll<{id: string; is_revoked: number}>(
             `SELECT id, is_revoked FROM cached_messages
-             WHERE device_id = ? AND chat_jid = ? AND timestamp_ms >= ? AND timestamp_ms > ?`,
+             WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND timestamp_ms >= ? AND timestamp_ms > ?`,
+            connectionId,
             deviceId,
             chatJid,
             minLiveTs,
@@ -446,7 +454,8 @@ export function syncAndMergeChatMessages(
           )
         : queryAll<{id: string; is_revoked: number}>(
             `SELECT id, is_revoked FROM cached_messages
-             WHERE device_id = ? AND chat_jid = ? AND timestamp_ms > ?`,
+             WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND timestamp_ms > ?`,
+            connectionId,
             deviceId,
             chatJid,
             clearedBeforeMs,
@@ -459,11 +468,11 @@ export function syncAndMergeChatMessages(
        SET is_revoked = 1,
            revoked_at = COALESCE(revoked_at, ?),
            updated_at = ?
-       WHERE device_id = ? AND chat_jid = ? AND id = ? AND is_revoked = 0`,
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ? AND is_revoked = 0`,
     );
     for (const row of recentCached) {
       if (!liveIds.has(row.id) && row.is_revoked === 0) {
-        markMissingStmt.run(nowIso, nowMs, deviceId, chatJid, row.id);
+        markMissingStmt.run(nowIso, nowMs, connectionId, deviceId, chatJid, row.id);
       }
     }
   }
@@ -475,8 +484,9 @@ export function syncAndMergeChatMessages(
     const ids = JSON.stringify([...liveIds]);
     const cachedPage = queryAll<CachedMessageRow>(
       `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages
-       WHERE device_id = ? AND chat_jid = ? AND timestamp_ms > ?
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND timestamp_ms > ?
          AND id IN (SELECT value FROM json_each(?))`,
+      connectionId,
       deviceId,
       chatJid,
       clearedBeforeMs,
@@ -486,10 +496,10 @@ export function syncAndMergeChatMessages(
     const changes = queryAll<StoredReactionChange>(
       `SELECT message_id, emoji, sender_jid, sender_display_name, is_from_me, timestamp_ms
        FROM message_reaction_changes
-       WHERE device_id = ? AND chat_jid = ?
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
          AND message_id IN (SELECT value FROM json_each(?))
          AND (is_from_me = 1 OR received_at >= ?)`,
-      deviceId, chatJid, ids, Date.now() - REMOTE_REACTION_GRACE_MS,
+      connectionId, deviceId, chatJid, ids, Date.now() - REMOTE_REACTION_GRACE_MS,
     );
     for (const change of changes) {
       const existing = reactionChangesById.get(change.message_id);
@@ -533,7 +543,8 @@ export function syncAndMergeChatMessages(
       hasMoreOlderLivePages && minLiveTs > 0
         ? queryAll<CachedMessageRow>(
             `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages
-             WHERE device_id = ? AND chat_jid = ? AND is_revoked = 1 AND timestamp_ms >= ? AND timestamp_ms > ?`,
+             WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND is_revoked = 1 AND timestamp_ms >= ? AND timestamp_ms > ?`,
+            connectionId,
             deviceId,
             chatJid,
             minLiveTs,
@@ -541,8 +552,9 @@ export function syncAndMergeChatMessages(
           )
         : queryAll<CachedMessageRow>(
             `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages
-             WHERE device_id = ? AND chat_jid = ? AND is_revoked = 1 AND timestamp_ms > ?
+             WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND is_revoked = 1 AND timestamp_ms > ?
              ORDER BY timestamp_ms DESC LIMIT 50`,
+            connectionId,
             deviceId,
             chatJid,
             clearedBeforeMs,
@@ -550,8 +562,9 @@ export function syncAndMergeChatMessages(
   } else if (minLiveTs > 0 && maxLiveTs > 0) {
     missingRevokedRows = queryAll<CachedMessageRow>(
       `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages
-       WHERE device_id = ? AND chat_jid = ? AND is_revoked = 1
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND is_revoked = 1
          AND timestamp_ms >= ? AND timestamp_ms <= ? AND timestamp_ms > ?`,
+      connectionId,
       deviceId,
       chatJid,
       minLiveTs,

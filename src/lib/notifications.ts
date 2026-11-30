@@ -1,4 +1,5 @@
 import {create} from 'zustand';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../shared/gateway-identity.ts';
 import type {ChatAssignmentSummary, User} from '@/api/types';
 import {extractWsEventTarget, type WsEvent} from '@/lib/events';
 import {unwrapGowaPayload} from '../../shared/gowa-payload.ts';
@@ -53,6 +54,7 @@ export function formatUnreadTabTitle(totalUnread: number, baseTitle: string): st
 
 export interface IncomingAlertPayload {
   messageId: string;
+  connectionId?: string;
   deviceId: string;
   chatJid: string;
   senderName: string;
@@ -124,6 +126,7 @@ export function extractIncomingAlertData(event: WsEvent): IncomingAlertPayload |
 
   return {
     messageId,
+    ...(target.connectionId ? {connectionId: target.connectionId} : {}),
     deviceId,
     chatJid,
     senderName: rawSender,
@@ -182,12 +185,13 @@ export function getBrowserNotificationPermission(): NotificationPermission | 'un
 
 export function shouldAlertIncomingChat(params: {
   user: Pick<User, 'id' | 'role' | 'role_slug' | 'permissions' | 'allowed_device_ids' | 'is_active'> | null | undefined;
+  connectionId?: string;
   deviceId: string;
   chatJid: string;
   lifecycle?: Pick<ChatAssignmentSummary, 'status' | 'assigned_user_id'> | null;
   mutedKeys?: ReadonlySet<string> | readonly string[] | null;
 }): boolean {
-  const {user, deviceId, chatJid, lifecycle, mutedKeys} = params;
+  const {user, connectionId, deviceId, chatJid, lifecycle, mutedKeys} = params;
   if (!user || !user.is_active) return false;
 
   const cleanDevice = deviceId.trim();
@@ -198,8 +202,8 @@ export function shouldAlertIncomingChat(params: {
   }
 
   if (mutedKeys) {
-    const exactKey = `${cleanDevice}::${chatJid.trim()}`;
-    const lowerKey = `${cleanDevice}::${cleanJid}`;
+    const exactKey = scopedChatKey(connectionId ?? TRANSITIONAL_CONNECTION_ID, cleanDevice, chatJid.trim());
+    const lowerKey = scopedChatKey(connectionId ?? TRANSITIONAL_CONNECTION_ID, cleanDevice, cleanJid);
     if (mutedKeys instanceof Set) {
       if (mutedKeys.has(exactKey) || mutedKeys.has(lowerKey)) return false;
     } else if (Array.isArray(mutedKeys)) {

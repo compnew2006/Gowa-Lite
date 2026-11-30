@@ -1,4 +1,5 @@
 import {useMemo, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -31,7 +32,7 @@ export function useChatScheduleActions(chat: UnifiedChat) {
 
   const invalidateSchedules = () => {
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-schedules', chat.device_id, chat.jid],
+      queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
     // Rows may belong to other devices (P1-1), so invalidate the whole
     // scheduled-page list prefix, not just this chat's device.

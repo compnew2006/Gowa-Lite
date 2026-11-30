@@ -2,6 +2,7 @@ import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {Request, Response} from 'express';
 import {GowaError, gowaFetchBinary} from './gowa-client.ts';
 import {buildSafeMediaHeaders} from './security.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../shared/gateway-identity.ts';
 
 type GowaBinaryAsset = Awaited<ReturnType<typeof gowaFetchBinary>>;
 
@@ -58,8 +59,8 @@ function setCachedAsset(key: string, asset: GowaBinaryAsset): void {
   assetCacheTotalBytes += size;
 }
 
-export async function fetchGowaAssetCached(deviceId: string, path: string): Promise<GowaBinaryAsset> {
-  const cacheKey = `${deviceId}::${path}`;
+export async function fetchGowaAssetCached(deviceId: string, path: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): Promise<GowaBinaryAsset> {
+  const cacheKey = `${scopedDeviceKey(connectionId, deviceId)}::${path}`;
   const cached = getCachedAsset(cacheKey);
   if (cached) return cached;
 

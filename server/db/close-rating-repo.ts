@@ -1,12 +1,12 @@
 import {db} from './connection.ts';
 
-type RatingTarget = {device_id: string; chat_jid: string};
+type RatingTarget = {connection_id: string; device_id: string; chat_jid: string};
 
-export function getAccountRatingRows(deviceId: string) {
+export function getAccountRatingRows(deviceId: string, connectionId = '') {
   const summary = db.prepare(
     `SELECT COUNT(score) AS count, AVG(score) AS average
-     FROM chat_close_ratings WHERE device_id = ? AND status = 'rated'`,
-  ).get(deviceId) as {count: number; average: number | null};
+     FROM chat_close_ratings WHERE connection_id = ? AND device_id = ? AND status = 'rated'`,
+  ).get(connectionId, deviceId) as {count: number; average: number | null};
 
   const recent = db.prepare(
     `SELECT r.closed_event_id AS id,
@@ -17,9 +17,9 @@ export function getAccountRatingRows(deviceId: string) {
             COALESCE(u.display_name, NULLIF(r.rated_user_name, ''), '') AS user_name
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.device_id = ? AND r.status = 'rated'
+     WHERE r.connection_id = ? AND r.device_id = ? AND r.status = 'rated'
      ORDER BY r.rated_at DESC, r.closed_event_id DESC LIMIT 10`,
-  ).all(deviceId) as {
+  ).all(connectionId, deviceId) as {
     id: number;
     score: number;
     rated_at: string;
@@ -35,10 +35,10 @@ export function getAccountRatingRows(deviceId: string) {
             AVG(r.score) AS average
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.device_id = ? AND r.status = 'rated'
+     WHERE r.connection_id = ? AND r.device_id = ? AND r.status = 'rated'
      GROUP BY r.rated_user_id, user_name
      ORDER BY count DESC, average DESC`,
-  ).all(deviceId) as {
+  ).all(connectionId, deviceId) as {
     user_id: number | null;
     user_name: string;
     count: number;
@@ -94,11 +94,11 @@ export function getUserRatingRows(userId: number) {
   return {summary, recentRows, byAccountRows};
 }
 
-export function expireChatCloseRatings(deviceId: string, chatJid: string): void {
+export function expireChatCloseRatings(deviceId: string, chatJid: string, connectionId = ''): void {
   db.prepare(
     `UPDATE chat_close_ratings SET status = 'expired'
-     WHERE device_id = ? AND chat_jid = ? AND status IN ('queued', 'sending', 'pending')`,
-  ).run(deviceId, chatJid);
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND status IN ('queued', 'sending', 'pending')`,
+  ).run(connectionId, deviceId, chatJid);
 }
 
 export function insertQueuedRating(
@@ -111,16 +111,18 @@ export function insertQueuedRating(
     ratedUserName?: string;
     closedByUserId?: number | null;
   },
+  connectionId = '',
 ): void {
   db.prepare(
     `INSERT INTO chat_close_ratings (
-       closed_event_id, device_id, chat_jid,
+       closed_event_id, connection_id, device_id, chat_jid,
        rated_user_id, rated_user_name, closed_by_user_id,
        status, expires_at
      )
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)`,
   ).run(
     closedEventId,
+    connectionId,
     deviceId,
     chatJid,
     attribution?.ratedUserId ?? null,
@@ -135,10 +137,11 @@ export function claimQueuedRating(closedEventId: number, nowMs: number): RatingT
     `UPDATE chat_close_ratings SET status = 'sending'
      WHERE closed_event_id = ? AND status = 'queued' AND expires_at > ?
        AND EXISTS (
-         SELECT 1 FROM chat_assignments a WHERE a.device_id = chat_close_ratings.device_id
+         SELECT 1 FROM chat_assignments a WHERE a.connection_id = chat_close_ratings.connection_id
+           AND a.device_id = chat_close_ratings.device_id
            AND a.chat_jid = chat_close_ratings.chat_jid AND a.status = 'closed'
        )
-     RETURNING device_id, chat_jid`,
+     RETURNING connection_id, device_id, chat_jid`,
   ).get(closedEventId, nowMs) as RatingTarget | undefined;
 }
 
@@ -164,19 +167,19 @@ export function listQueuedRatingEvents(nowMs: number): {closed_event_id: number}
   ).all(nowMs) as {closed_event_id: number}[];
 }
 
-export function hasPendingChatCloseRating(chatJid: string, deviceId?: string): boolean {
+export function hasPendingChatCloseRating(chatJid: string, deviceId?: string, connectionId?: string): boolean {
   return Boolean(db.prepare(
     `SELECT 1 FROM chat_close_ratings r
-     JOIN chat_assignments a ON a.device_id = r.device_id AND a.chat_jid = r.chat_jid
+     JOIN chat_assignments a ON a.connection_id = r.connection_id AND a.device_id = r.device_id AND a.chat_jid = r.chat_jid
      WHERE r.chat_jid = ? AND r.status = 'pending' AND r.expires_at > ?
-       AND a.status = 'closed' AND (? IS NULL OR r.device_id = ?) LIMIT 1`,
-  ).get(chatJid, Date.now(), deviceId ?? null, deviceId ?? null));
+       AND a.status = 'closed' AND (? IS NULL OR r.device_id = ?) AND (? IS NULL OR r.connection_id = ?) LIMIT 1`,
+  ).get(chatJid, Date.now(), deviceId ?? null, deviceId ?? null, connectionId ?? null, connectionId ?? null));
 }
 
-export function hasRecordedRatingReply(deviceId: string, chatJid: string, messageId: string): boolean {
+export function hasRecordedRatingReply(deviceId: string, chatJid: string, messageId: string, connectionId = ''): boolean {
   return Boolean(db.prepare(
-    `SELECT 1 FROM chat_close_ratings WHERE device_id = ? AND chat_jid = ? AND reply_message_id = ?`,
-  ).get(deviceId, chatJid, messageId));
+    `SELECT 1 FROM chat_close_ratings WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND reply_message_id = ?`,
+  ).get(connectionId, deviceId, chatJid, messageId));
 }
 
 export function recordPendingRating(options: {
@@ -187,22 +190,25 @@ export function recordPendingRating(options: {
   now: number;
   timestampMs: number;
   quote: string | null;
+  connectionId?: string;
 }): boolean {
   const {score, messageId, deviceId, chatJid, now, timestampMs, quote} = options;
+  const connectionId = options.connectionId ?? '';
   const update = db.prepare(
     `UPDATE chat_close_ratings
      SET status = 'rated', score = ?, reply_message_id = ?, rated_at = ?
-     WHERE device_id = ? AND chat_jid = ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
        AND status = 'pending' AND expires_at > ?
        AND sent_at - (sent_at % 1000) <= ? AND ? <= expires_at
        AND EXISTS (
-         SELECT 1 FROM chat_assignments a WHERE a.device_id = chat_close_ratings.device_id
+         SELECT 1 FROM chat_assignments a WHERE a.connection_id = chat_close_ratings.connection_id
+           AND a.device_id = chat_close_ratings.device_id
            AND a.chat_jid = chat_close_ratings.chat_jid AND a.status = 'closed'
        )
        AND (? IS NULL OR prompt_message_id = ?)`,
   ).run(
     score, messageId, new Date(now).toISOString(),
-    deviceId, chatJid, now, timestampMs, timestampMs,
+    connectionId, deviceId, chatJid, now, timestampMs, timestampMs,
     quote, quote,
   );
   return Number(update.changes) > 0;

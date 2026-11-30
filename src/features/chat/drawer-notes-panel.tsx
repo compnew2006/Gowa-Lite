@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Check, History, Loader2, Lock, Pencil, Pin, PinOff, Search, Send, StickyNote, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -77,7 +78,7 @@ function NoteRow({
 
   // P2-7: per-note edit history, fetched only when the section is opened.
   const historyQuery = useQuery({
-    queryKey: ['unified-chat-notes-history', deviceId, chatJid, note.id],
+    queryKey: ['unified-chat-notes-history', TRANSITIONAL_CONNECTION_ID, deviceId, chatJid, note.id],
     queryFn: () => listNoteEditHistory(deviceId, chatJid, note.id),
     enabled: showHistory,
   });
@@ -375,14 +376,14 @@ export function NotesPanelBody({
   const [pinOnCreate, setPinOnCreate] = useState(false);
 
   const notesQuery = useQuery({
-    queryKey: ['unified-chat-notes', chat.device_id, chat.jid],
+    queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatNotes(chat.device_id, chat.jid),
     enabled: !isContentRedacted,
   });
 
   const invalidateNotes = () => {
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-notes', chat.device_id, chat.jid],
+      queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
   };
 

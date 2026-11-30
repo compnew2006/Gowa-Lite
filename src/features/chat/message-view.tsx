@@ -8,6 +8,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {Loader2, Paperclip} from 'lucide-react';
 import {useQuery} from '@tanstack/react-query';
 import {
@@ -133,7 +134,7 @@ export function MessageView({
     lowerJid !== 'status@broadcast';
 
   const lifecycleQuery = useQuery({
-    queryKey: chatLifecycleQueryKeys.chat(chat.device_id, chat.jid),
+    queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
     queryFn: () => getChatLifecycle(chat.device_id, chat.jid),
     enabled: isLifecycleSupported,
   });
@@ -181,13 +182,13 @@ export function MessageView({
   }, [isContentRedacted]);
 
   const notesQuery = useQuery({
-    queryKey: ['unified-chat-notes', chat.device_id, chat.jid],
+    queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatNotes(chat.device_id, chat.jid),
     enabled: canReadNotes && !isContentRedacted && (Boolean(firstPage) || drawerTab === 'notes'),
   });
 
   const schedulesQuery = useQuery({
-    queryKey: ['unified-chat-schedules', chat.device_id, chat.jid],
+    queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatSchedules(chat.device_id, chat.jid),
     enabled: canReadSchedules && !isContentRedacted && (Boolean(firstPage) || drawerTab === 'scheduled'),
   });

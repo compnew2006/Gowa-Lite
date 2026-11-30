@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -189,7 +190,7 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   function selectChat(chat: UnifiedChat) {
     const redacted = isChatRedactedForUser(chat, userId, canViewAll);
     if (!redacted) {
-      void queryClient.prefetchInfiniteQuery(messageHistoryOptions(chat.device_id, chat.jid));
+      void queryClient.prefetchInfiniteQuery(messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid));
       paginated.markExtraChatRead(chat.device_id, chat.jid);
       markPrivateChatReadInInboxCache(queryClient, chat.device_id, chat.jid);
     }
@@ -201,7 +202,7 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
 
   const openChat = useCallback((deviceId: string, jid: string) => {
     if (allowedDeviceIds?.length && !allowedDeviceIds.includes(deviceId)) return false;
-    void queryClient.prefetchInfiniteQuery(messageHistoryOptions(deviceId, jid));
+    void queryClient.prefetchInfiniteQuery(messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, deviceId, jid));
     setAdHocChat({deviceId, jid});
     setSelectedKey(chatUniqueKey({device_id: deviceId, jid}));
     setChatOpenNonce((n) => n + 1);

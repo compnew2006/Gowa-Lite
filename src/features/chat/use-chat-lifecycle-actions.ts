@@ -1,4 +1,5 @@
 import {useCallback} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -38,19 +39,19 @@ export function useChatLifecycleActions({
   const navigate = useNavigate();
   const invalidateLifecycleScope = useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: chatLifecycleQueryKeys.chat(chat.device_id, chat.jid),
+      queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
     });
     void queryClient.invalidateQueries({
-      queryKey: messageQueryKeys.chat(chat.device_id, chat.jid),
+      queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
     });
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-notes', chat.device_id, chat.jid],
+      queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-schedules', chat.device_id, chat.jid],
+      queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
     void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
-    void queryClient.invalidateQueries({queryKey: ['assignable-agents', chat.device_id]});
+    void queryClient.invalidateQueries({queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, chat.device_id]});
   }, [chat.device_id, chat.jid, queryClient]);
 
   const applyLifecycleMutationResult = useCallback(
@@ -59,7 +60,7 @@ export function useChatLifecycleActions({
         resetScroll();
       }
       queryClient.setQueryData<ChatLifecycleResponse>(
-        chatLifecycleQueryKeys.chat(chat.device_id, chat.jid),
+        chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
         (prev) => {
           const prevEvents = prev?.events ?? [];
           const nextEvents =

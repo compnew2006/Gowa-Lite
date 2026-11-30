@@ -14,16 +14,16 @@ export interface CallAutoRejectLogEntry {
   created_at: string;
 }
 
-export function listRecentCallRejections(deviceId: string): CallAutoRejectLogEntry[] {
+export function listRecentCallRejections(deviceId: string, connectionId = ''): CallAutoRejectLogEntry[] {
   const rows = db
     .prepare(
       `SELECT device_id, call_id, caller_jid, caller_name, reject_status, reply_status, reply_message, created_at
        FROM call_auto_reject_logs
-       WHERE device_id = ?
+       WHERE connection_id = ? AND device_id = ?
        ORDER BY created_at_ms DESC
        LIMIT 15`,
     )
-    .all(deviceId);
+    .all(connectionId, deviceId);
 
   return rows.map((row) => ({
     device_id: String(row.device_id ?? ''),
@@ -43,25 +43,26 @@ export function beginCallRejection(
   details: {callId: string; callerJid: string; callerName: string},
   createdAt: string,
   nowMs: number,
+  connectionId = '',
 ): boolean {
   const insertResult = db
     .prepare(
       `INSERT OR IGNORE INTO call_auto_reject_logs (
-         device_id, call_id, caller_jid, caller_name,
+         connection_id, device_id, call_id, caller_jid, caller_name,
          reject_status, reply_status, reply_message,
          created_at, created_at_ms
        )
-       VALUES (?, ?, ?, ?, 'pending', 'pending', '', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'pending', 'pending', '', ?, ?)`,
     )
-    .run(deviceId, details.callId, details.callerJid, details.callerName, createdAt, nowMs);
+    .run(connectionId, deviceId, details.callId, details.callerJid, details.callerName, createdAt, nowMs);
 
   return insertResult.changes > 0;
 }
 
-export function completeCallRejection(entry: CallAutoRejectLogEntry): void {
+export function completeCallRejection(entry: CallAutoRejectLogEntry, connectionId = ''): void {
   db.prepare(
     `UPDATE call_auto_reject_logs
      SET reject_status = ?, reply_status = ?, reply_message = ?
-     WHERE device_id = ? AND call_id = ?`,
-  ).run(entry.reject_status, entry.reply_status, entry.reply_message, entry.device_id, entry.call_id);
+     WHERE connection_id = ? AND device_id = ? AND call_id = ?`,
+  ).run(entry.reject_status, entry.reply_status, entry.reply_message, connectionId, entry.device_id, entry.call_id);
 }

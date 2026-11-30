@@ -103,7 +103,7 @@ function makeQueryClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 0}},
   });
-  client.setQueryData(['devices'], [deviceTayba]);
+  client.setQueryData(['devices', ''], [deviceTayba]);
   return client;
 }
 
@@ -579,8 +579,8 @@ describe('WS replacement: a fired schedule leaves the chat schedules cache', () 
 
   it('invalidates the chat schedules when the sent message arrives from this device', () => {
     const client = new QueryClient();
-    const schedulesKey = ['unified-chat-schedules', 'dev-tayba', jid] as const;
-    const otherSchedulesKey = ['unified-chat-schedules', 'dev-tayba', otherJid] as const;
+    const schedulesKey = ['unified-chat-schedules', '', 'dev-tayba', jid] as const;
+    const otherSchedulesKey = ['unified-chat-schedules', '', 'dev-tayba', otherJid] as const;
     client.setQueryData(schedulesKey, {stored: true});
     client.setQueryData(otherSchedulesKey, {stored: true});
 
@@ -592,7 +592,7 @@ describe('WS replacement: a fired schedule leaves the chat schedules cache', () 
 
   it('does not invalidate schedules for messages from other people', () => {
     const client = new QueryClient();
-    const schedulesKey = ['unified-chat-schedules', 'dev-tayba', jid] as const;
+    const schedulesKey = ['unified-chat-schedules', '', 'dev-tayba', jid] as const;
     client.setQueryData(schedulesKey, {stored: true});
 
     syncLiveQueryCache(client, fromMeEvent(false));

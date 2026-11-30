@@ -68,6 +68,8 @@ export interface GroupInviteLink {
 }
 
 export interface UnifiedDirectoryAccountRef {
+  // Phase 1 (multi-gateway): the account is (connection_id, device_id).
+  connection_id: string;
   device_id: string;
   device_display_name: string;
   device_state: DeviceState;
@@ -75,6 +77,7 @@ export interface UnifiedDirectoryAccountRef {
 
 export interface UnifiedGroupItem {
   kind: 'group';
+  connection_id: string;
   device_id: string;
   device_display_name: string;
   device_state: DeviceState;
@@ -88,6 +91,7 @@ export interface UnifiedGroupItem {
 
 export interface UnifiedNewsletterItem {
   kind: 'newsletter';
+  connection_id: string;
   device_id: string;
   device_display_name: string;
   device_state: DeviceState;

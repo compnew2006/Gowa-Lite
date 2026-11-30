@@ -1,4 +1,5 @@
 import type {QueryClient, UseQueryOptions} from '@tanstack/react-query';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {listUnifiedChats} from '@/api/client';
 import type {UnifiedChatTab, UnifiedChatsResponse} from '@/api/types';
 import {
@@ -40,7 +41,7 @@ export function createUnifiedChatsQueryOptions({
       ? String(filters.assignedTo)
       : '';
   const keyFilters = {
-    deviceIds,
+    deviceIds: deviceIds.map((deviceId) => ({connectionId: TRANSITIONAL_CONNECTION_ID, deviceId})),
     search: normalizedSearch,
     hasMedia,
     tab: resolvedTab,

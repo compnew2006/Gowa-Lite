@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {fetchContactAvatarBlob} from '@/api/client';
 import {cn} from '@/lib/utils';
@@ -70,7 +71,7 @@ export function ContactAvatar({
   }, [eager, inView, canFetch]);
 
   const avatarQuery = useQuery({
-    queryKey: ['contact-avatar', deviceId, normalizedJid],
+    queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, deviceId, normalizedJid],
     queryFn: () => fetchContactAvatarBlob(deviceId, normalizedJid),
     enabled: inView && canFetch,
     staleTime: 30 * 60_000,

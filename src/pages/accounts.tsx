@@ -42,7 +42,7 @@ export default function AccountsPage() {
   const [codeDevice, setCodeDevice] = useState<RegistryDevice | null>(null);
   const [aliasDevice, setAliasDevice] = useState<RegistryDevice | null>(null);
 
-  // P2-6: the accounts list subscribes to the shared ['devices'] query
+  // P2-6: the accounts list subscribes to the shared ['devices', connectionId] query
   // (live polling every 15s, as before).
   const query = useDevicesQuery({refetchInterval: 15_000});
 

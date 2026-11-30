@@ -14,6 +14,7 @@ import {
   type GowaMessageInfo,
 } from '../gowa-client.ts';
 import {fetchGowaAssetCached} from '../media-access.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../shared/gateway-identity.ts';
 import {normalizeSearchQuery, normalizeWhatsAppJid} from './chat-sync.ts';
 
 const MEDIA_RESOLVE_TTL_MS = 5 * 60_000;
@@ -85,6 +86,7 @@ export async function resolveChatMediaDownload(
   deviceId: string,
   phone: string,
   messageId: string,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<CachedMediaResolution> {
   const normalizedChatJid = normalizeWhatsAppJid(phone) || phone;
   const cached = getCachedMessage(deviceId, normalizedChatJid, messageId);
@@ -92,7 +94,7 @@ export async function resolveChatMediaDownload(
     throw new GowaError(404, 'MEDIA_NOT_AVAILABLE', 'ملف الوسائط غير متوفر على الخادم حاليًا');
   }
 
-  const cacheKey = `${deviceId}::${normalizedChatJid}::${messageId}`;
+  const cacheKey = `${scopedChatKey(connectionId, deviceId, normalizedChatJid)}::${messageId}`;
   const existing = readCachedMediaResolution(cacheKey);
   if (existing) {
     return existing;
@@ -212,19 +214,20 @@ export async function resolveChatMediaThumbnail(
   deviceId: string,
   phone: string,
   messageId: string,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<ImageThumbnail> {
   // Reuses the download resolution (same gateway call, same 404 when the media
   // is gone) and the shared gateway asset cache, so a thumbnail never fetches
   // bytes the file route has not already fetched.
-  const resolved = await resolveChatMediaDownload(deviceId, phone, messageId);
-  const cacheKey = `${deviceId}::${normalizeWhatsAppJid(phone) || phone}::${messageId}`;
+  const resolved = await resolveChatMediaDownload(deviceId, phone, messageId, connectionId);
+  const cacheKey = `${scopedChatKey(connectionId, deviceId, normalizeWhatsAppJid(phone) || phone)}::${messageId}`;
   const cached = readCachedThumbnail(cacheKey);
   if (cached) return cached;
 
   let pending = thumbnailInflight.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const asset = await fetchGowaAssetCached(deviceId, resolved.filePath);
+      const asset = await fetchGowaAssetCached(deviceId, resolved.filePath, connectionId);
       const thumbnail = await createImageThumbnail(asset.buffer, asset.contentType);
       writeCachedThumbnail(cacheKey, thumbnail);
       return thumbnail;
@@ -240,6 +243,7 @@ export async function resolveAndCacheAvatar(
   deviceId: string,
   jid: string,
   force: boolean,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<CachedAvatarRow | null> {
   const cached = getCachedAvatar(deviceId, jid);
   if (!force && cached) {
@@ -257,7 +261,7 @@ export async function resolveAndCacheAvatar(
     }
   }
 
-  const inflightKey = `${deviceId}::${jid}`;
+  const inflightKey = scopedChatKey(connectionId, deviceId, jid);
   let pending = avatarInflight.get(inflightKey);
   if (!pending) {
     pending = (async (): Promise<CachedAvatarRow | null> => {

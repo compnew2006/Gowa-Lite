@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {AlertCircle, RefreshCw, Smartphone} from 'lucide-react';
 import {Link} from 'react-router-dom';
@@ -13,13 +14,13 @@ import {toApiError} from '@/lib/http';
 /**
  * P2-6: the one shared devices query. Every page that needs the device
  * list (chats, scheduled, accounts, account, misc, schedule dialogs)
- * subscribes to this `['devices']` key instead of issuing its own fetch,
+ * subscribes to this `['devices', connectionId]` key instead of issuing its own fetch,
  * so all of them see the same list from the same fetch. `refetchInterval`
  * is only used by the accounts page's live polling.
  */
-export function useDevicesQuery(options?: {refetchInterval?: number}) {
+export function useDevicesQuery(options?: {refetchInterval?: number; connectionId?: string}) {
   return useQuery({
-    queryKey: ['devices'],
+    queryKey: ['devices', options?.connectionId ?? TRANSITIONAL_CONNECTION_ID],
     queryFn: listDevices,
     retry: 1,
     ...(options?.refetchInterval !== undefined

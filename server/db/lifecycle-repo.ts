@@ -163,9 +163,10 @@ function hydrateAssignmentRow(row: AssignmentJoinRow): ChatAssignmentInfo {
   };
 }
 
-export function readChatAssignmentRow(deviceId: string, chatJid: string): ChatAssignmentInfo | null {
+export function readChatAssignmentRow(deviceId: string, chatJid: string, connectionId = ''): ChatAssignmentInfo | null {
   const row = queryOne<AssignmentJoinRow>(
-    `${ASSIGNMENT_SELECT_SQL} WHERE ca.device_id = ? AND ca.chat_jid = ?`,
+    `${ASSIGNMENT_SELECT_SQL} WHERE ca.connection_id = ? AND ca.device_id = ? AND ca.chat_jid = ?`,
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -213,14 +214,17 @@ export function resolveKnownChatActivityMs(
   deviceId: string,
   chatJid: string,
   fallbackMs: number,
+  connectionId = '',
 ): number {
   const cachedRow = queryOne<{max_ms: number}>(
-    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ms FROM cached_messages WHERE device_id = ? AND chat_jid = ?',
+    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ms FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
     deviceId,
     chatJid,
   );
   const syncRow = queryOne<{last_message_ms: number}>(
-    'SELECT last_message_ms FROM chat_sync_state WHERE device_id = ? AND chat_jid = ?',
+    'SELECT last_message_ms FROM chat_sync_state WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -234,6 +238,7 @@ export function resolveKnownChatActivityMs(
 export function upsertChatAssignmentRow(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   status: ChatLifecycleStatus;
   assignedUserId: number | null;
   assignedAt: string | null;
@@ -247,12 +252,12 @@ export function upsertChatAssignmentRow(params: {
 }): ChatAssignmentInfo {
   db.prepare(`
     INSERT INTO chat_assignments (
-      device_id, chat_jid, status,
+      connection_id, device_id, chat_jid, status,
       assigned_user_id, assigned_at, claimed_at,
       closed_by_id, closed_at, close_reason,
       cached_title, last_activity_ms, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       status = excluded.status,
       assigned_user_id = excluded.assigned_user_id,
       assigned_at = excluded.assigned_at,
@@ -267,6 +272,7 @@ export function upsertChatAssignmentRow(params: {
       last_activity_ms = MAX(chat_assignments.last_activity_ms, excluded.last_activity_ms),
       updated_at = excluded.updated_at
   `).run(
+    params.connectionId ?? '',
     params.deviceId,
     params.chatJid,
     params.status,
@@ -280,7 +286,7 @@ export function upsertChatAssignmentRow(params: {
     params.lastActivityMs,
     params.updatedAt,
   );
-  return readChatAssignmentRow(params.deviceId, params.chatJid) ??
+  return readChatAssignmentRow(params.deviceId, params.chatJid, params.connectionId ?? '') ??
     defaultChatAssignment(params.deviceId, params.chatJid);
 }
 
@@ -289,18 +295,20 @@ export function updateChatAssignmentActivityAndTitle(
   chatJid: string,
   activityMs: number,
   cachedTitle: string,
+  connectionId = '',
 ): void {
   db.prepare(
     `UPDATE chat_assignments
      SET last_activity_ms = MAX(last_activity_ms, ?),
          cached_title = CASE WHEN cached_title = '' THEN ? ELSE cached_title END
-     WHERE device_id = ? AND chat_jid = ?`,
-  ).run(activityMs, cachedTitle.trim(), deviceId, chatJid);
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+  ).run(activityMs, cachedTitle.trim(), connectionId, deviceId, chatJid);
 }
 
 export function insertChatLifecycleEventRow(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   eventType: ChatLifecycleEventType;
   actorUserId: number | null;
   actorName: string;
@@ -316,13 +324,14 @@ export function insertChatLifecycleEventRow(params: {
   const info = db
     .prepare(
       `INSERT INTO chat_lifecycle_events (
-         device_id, chat_jid, event_type,
+         connection_id, device_id, chat_jid, event_type,
          actor_user_id, actor_name,
          target_user_id, target_name,
          note, created_at, created_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
+      params.connectionId ?? '',
       params.deviceId,
       params.chatJid,
       params.eventType,
@@ -450,7 +459,7 @@ export function getAssignmentStatsForDevices(
 }
 
 export function batchUpdateAssignmentMetadata(
-  updates: Array<{device_id: string; chat_jid: string; title: string; activityMs: number}>,
+  updates: Array<{device_id: string; chat_jid: string; title: string; activityMs: number; connectionId?: string}>,
 ): void {
   if (updates.length === 0) return;
   withImmediateTransaction(() => {
@@ -458,10 +467,10 @@ export function batchUpdateAssignmentMetadata(
       UPDATE chat_assignments
       SET cached_title = CASE WHEN cached_title = '' AND ? <> '' THEN ? ELSE cached_title END,
           last_activity_ms = MAX(last_activity_ms, ?)
-      WHERE device_id = ? AND chat_jid = ?
+      WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
     `);
     for (const row of updates) {
-      stmt.run(row.title, row.title, row.activityMs, row.device_id, row.chat_jid);
+      stmt.run(row.title, row.title, row.activityMs, row.connectionId ?? '', row.device_id, row.chat_jid);
     }
   });
 }
@@ -607,6 +616,7 @@ export function listDbChatsByLifecycleStatus(params: {
 export function recordChatActionEvent(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   eventType: ChatLifecycleEventType;
   actorUserId: number | null;
   actorName: string;
@@ -629,6 +639,7 @@ export function recordChatActionEvent(params: {
     return insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: params.connectionId ?? '',
       eventType: params.eventType,
       actorUserId: params.actorUserId,
       actorName: params.actorName,
@@ -646,13 +657,15 @@ export function listChatLifecycleEventRows(
   deviceId: string,
   chatJid: string,
   limit = 100,
+  connectionId = '',
 ): ChatLifecycleEvent[] {
   const safeLimit = Math.min(Math.max(limit, 1), 300);
   const rows = queryAll<LifecycleEventRow>(
     `SELECT ${LIFECYCLE_EVENT_COLUMNS} FROM chat_lifecycle_events
-     WHERE device_id = ? AND chat_jid = ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
      ORDER BY id DESC
      LIMIT ?`,
+    connectionId,
     deviceId,
     chatJid,
     safeLimit,

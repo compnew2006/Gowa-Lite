@@ -90,7 +90,7 @@ function makeQueryClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 0}},
   });
-  client.setQueryData(['devices'], devices);
+  client.setQueryData(['devices', ''], devices);
   return client;
 }
 
@@ -282,7 +282,7 @@ describe('P1-19 drawer empty state + P1-1 owning device (DOM)', () => {
   it('empty state links to /scheduled', async () => {
     const client = makeQueryClient();
     const chat = chatOnDevice('dev-asir');
-    client.setQueryData(['unified-chat-schedules', chat.device_id, chat.jid], {
+    client.setQueryData(['unified-chat-schedules', '', chat.device_id, chat.jid], {
       data: [],
       pagination: {limit: 100, offset: 0, total: 0},
     });
@@ -308,7 +308,7 @@ describe('P1-19 drawer empty state + P1-1 owning device (DOM)', () => {
   it('rows show the owning device and a view-all link sits below the list', async () => {
     const client = makeQueryClient();
     const chat = chatOnDevice('dev-asir');
-    client.setQueryData(['unified-chat-schedules', chat.device_id, chat.jid], {
+    client.setQueryData(['unified-chat-schedules', '', chat.device_id, chat.jid], {
       data: [
         drawerSchedule({id: 's-a', device_id: 'dev-asir', device_name: 'خدمات عسير'}),
         drawerSchedule({

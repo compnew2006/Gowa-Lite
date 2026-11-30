@@ -1,4 +1,5 @@
 import {useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Camera, Shield, UserRound} from 'lucide-react';
 import {toast} from 'sonner';
@@ -38,7 +39,7 @@ export function AccountProfilePanel({
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const privacyQuery = useQuery({
-    queryKey: ['account-privacy', device.id],
+    queryKey: ['account-privacy', TRANSITIONAL_CONNECTION_ID, device.id],
     queryFn: () => getAccountPrivacy(device.id),
     retry: 1,
   });
@@ -69,7 +70,7 @@ export function AccountProfilePanel({
         navigate,
       });
       setMyAvatarUrl(null);
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', device.id]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, device.id]});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
@@ -81,7 +82,7 @@ export function AccountProfilePanel({
       return lookupUserAvatar(device.id, target, false, false);
     },
     onSuccess: (res) => {
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', device.id]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, device.id]});
       if (!res?.url) {
         toast.info(t.account.noAvatarFound);
         setMyAvatarUrl(null);

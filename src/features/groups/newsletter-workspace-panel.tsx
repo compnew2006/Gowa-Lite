@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useMutation} from '@tanstack/react-query';
 import {ArrowLeft, ArrowRight, Radio, UserMinus, UserPlus} from 'lucide-react';
 import {toast} from 'sonner';
@@ -172,7 +173,7 @@ export function NewsletterWorkspacePanel({
           )}
 
           <NewsletterMessagesPanel
-            key={`${item.device_id}::${item.jid}`}
+            key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, item.device_id, item.jid)}
             deviceId={item.device_id}
             newsletter={nl}
             isLiveActive={item.live_active}

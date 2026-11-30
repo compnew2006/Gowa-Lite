@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -278,7 +279,7 @@ export function GroupWorkspacePanel({
         to: buildGroupDeepLink(deviceId, groupId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, deviceId, groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -434,7 +435,7 @@ export function GroupWorkspacePanel({
       {tab === 'messages' ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <MessageView
-            key={`${deviceId}::${groupId}`}
+            key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, deviceId, groupId)}
             chat={groupAsChat}
             embeddedInGroup
           />

@@ -25,11 +25,11 @@ export function deleteSetting(key: string): void {
   db.prepare('DELETE FROM settings WHERE key = ?').run(key);
 }
 
-export function deleteCachedAvatars(deviceId: string, jid?: string): void {
+export function deleteCachedAvatars(deviceId: string, jid?: string, connectionId = ''): void {
   if (jid === undefined) {
-    db.prepare('DELETE FROM contact_avatars WHERE device_id = ?').run(deviceId);
+    db.prepare('DELETE FROM contact_avatars WHERE connection_id = ? AND device_id = ?').run(connectionId, deviceId);
   } else {
-    db.prepare('DELETE FROM contact_avatars WHERE device_id = ? AND jid = ?').run(deviceId, jid);
+    db.prepare('DELETE FROM contact_avatars WHERE connection_id = ? AND device_id = ? AND jid = ?').run(connectionId, deviceId, jid);
   }
 }
 
@@ -77,36 +77,83 @@ export function getAccountAliases(): Record<string, string> {
   }
 }
 
-export function setAccountAlias(deviceId: string, alias: string): Record<string, string> {
+export function setAccountAlias(
+  deviceId: string,
+  alias: string,
+  connectionId = '',
+): Record<string, string> {
   const current = getAccountAliases();
   const clean = alias.trim();
+  // Phase 1 (multi-gateway): alias keys are composite
+  // `connectionId::deviceId` once a connection is given; the bare key is
+  // kept only for legacy callers that pass no connection (transitional
+  // value '' — see ARCH-PHASES.md). The migration (phase 2) rewrites
+  // bare keys with the first-connection prefix.
+  const key = connectionId ? `${connectionId}::${deviceId}` : deviceId;
   if (clean) {
-    current[deviceId] = clean;
+    current[key] = clean;
   } else {
-    delete current[deviceId];
+    delete current[key];
   }
   setSetting('account_aliases', JSON.stringify(current));
   return current;
 }
 
-export function listKnownDeviceIds(): string[] {
-  const seen = new Set<string>();
-  for (const id of Object.keys(getAccountAliases())) {
-    const clean = id.trim();
-    if (clean) seen.add(clean);
+/**
+ * Phase 1 (multi-gateway): alias lookup for one (connection, device).
+ * Prefers the composite key, then falls back to the legacy bare key so
+ * pre-migration aliases keep resolving until phase 2 rewrites them.
+ */
+export function getAccountAlias(deviceId: string, connectionId = ''): string {
+  const aliases = getAccountAliases();
+  if (connectionId) {
+    const scoped = aliases[`${connectionId}::${deviceId}`];
+    if (scoped) return scoped;
   }
-  const rows = queryAll<{device_id: string}>(
-    `SELECT DISTINCT device_id FROM user_device_access
+  return aliases[deviceId] ?? '';
+}
+
+export interface KnownDevicePair {
+  connectionId: string;
+  deviceId: string;
+}
+
+function parseAliasKey(key: string): KnownDevicePair | null {
+  const clean = key.trim();
+  if (!clean) return null;
+  const sep = clean.indexOf('::');
+  if (sep === -1) return {connectionId: '', deviceId: clean};
+  return {connectionId: clean.slice(0, sep), deviceId: clean.slice(sep + 2)};
+}
+
+/**
+ * Phase 1 (multi-gateway): known devices as (connection_id, device_id)
+ * pairs instead of bare ids. A bare legacy key / a row written before the
+ * migration carries the transitional connection id ''.
+ */
+export function listKnownDeviceIds(): KnownDevicePair[] {
+  const seen = new Map<string, KnownDevicePair>();
+  const add = (pair: KnownDevicePair | null) => {
+    if (!pair || !pair.deviceId) return;
+    seen.set(`${pair.connectionId}::${pair.deviceId}`, pair);
+  };
+  for (const key of Object.keys(getAccountAliases())) {
+    add(parseAliasKey(key));
+  }
+  const rows = queryAll<{connection_id: string; device_id: string}>(
+    `SELECT DISTINCT connection_id, device_id FROM user_device_access
      UNION
-     SELECT DISTINCT device_id FROM chat_assignments
+     SELECT DISTINCT connection_id, device_id FROM chat_assignments
      UNION
-     SELECT DISTINCT device_id FROM chat_sync_state`,
+     SELECT DISTINCT connection_id, device_id FROM chat_sync_state`,
   );
   for (const row of rows) {
-    const clean = row.device_id?.trim();
-    if (clean) seen.add(clean);
+    add({connectionId: row.connection_id ?? '', deviceId: row.device_id?.trim() ?? ''});
   }
-  return Array.from(seen).sort();
+  return Array.from(seen.values()).sort(
+    (a, b) =>
+      a.connectionId.localeCompare(b.connectionId) || a.deviceId.localeCompare(b.deviceId),
+  );
 }
 
 export interface CachedAvatarRow {
@@ -119,10 +166,11 @@ export interface CachedAvatarRow {
   updated_at: number;
 }
 
-export function getCachedAvatar(deviceId: string, jid: string): CachedAvatarRow | null {
+export function getCachedAvatar(deviceId: string, jid: string, connectionId = ''): CachedAvatarRow | null {
   return (
     queryOne<CachedAvatarRow>(
-      'SELECT device_id, jid, avatar_url, image_blob, content_type, status, updated_at FROM contact_avatars WHERE device_id = ? AND jid = ?',
+      'SELECT device_id, jid, avatar_url, image_blob, content_type, status, updated_at FROM contact_avatars WHERE connection_id = ? AND device_id = ? AND jid = ?',
+      connectionId,
       deviceId,
       jid,
     ) ?? null
@@ -136,17 +184,19 @@ export function upsertCachedAvatar(entry: {
   imageBlob: Buffer | null;
   contentType: string;
   status: 'ok' | 'none';
+  connectionId?: string;
 }): void {
   db.prepare(
-    `INSERT INTO contact_avatars (device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(device_id, jid) DO UPDATE SET
+    `INSERT INTO contact_avatars (connection_id, device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(connection_id, device_id, jid) DO UPDATE SET
        avatar_url = excluded.avatar_url,
        image_blob = excluded.image_blob,
        content_type = excluded.content_type,
        status = excluded.status,
        updated_at = excluded.updated_at`,
   ).run(
+    entry.connectionId ?? '',
     entry.deviceId,
     entry.jid,
     entry.avatarUrl,

@@ -23,10 +23,12 @@ export interface ScheduleCreator {
 export function getScheduleOwnership(
   deviceId: string,
   scheduleId: string,
+  connectionId = '',
 ): ScheduleOwner | undefined {
   if (!scheduleId) return undefined;
   return queryOne<ScheduleOwner>(
-    'SELECT created_by_user_id, created_by_name FROM schedule_ownership WHERE schedule_id = ? AND device_id = ?',
+    'SELECT created_by_user_id, created_by_name FROM schedule_ownership WHERE connection_id = ? AND schedule_id = ? AND device_id = ?',
+    connectionId,
     scheduleId,
     deviceId,
   );
@@ -37,13 +39,14 @@ export function recordScheduleOwnership(
   scheduleId: string,
   user: ScheduleCreator,
   chatJid?: string,
+  connectionId = '',
 ): void {
   if (!deviceId || !scheduleId) return;
   db.prepare(
     `INSERT OR REPLACE INTO schedule_ownership
-       (schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).run(scheduleId, deviceId, user.id, user.display_name || '', chatJid ?? '');
+       (connection_id, schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+  ).run(connectionId, scheduleId, deviceId, user.id, user.display_name || '', chatJid ?? '');
 }
 
 /**
@@ -52,10 +55,11 @@ export function recordScheduleOwnership(
  * Returns null when the schedule has no ownership row or no known chat
  * (e.g. created before the chat_jid column existed).
  */
-export function getScheduleChatJid(deviceId: string, scheduleId: string): string | null {
+export function getScheduleChatJid(deviceId: string, scheduleId: string, connectionId = ''): string | null {
   if (!deviceId || !scheduleId) return null;
   const row = queryOne<{chat_jid: string}>(
-    'SELECT chat_jid FROM schedule_ownership WHERE schedule_id = ? AND device_id = ?',
+    'SELECT chat_jid FROM schedule_ownership WHERE connection_id = ? AND schedule_id = ? AND device_id = ?',
+    connectionId,
     scheduleId,
     deviceId,
   );
@@ -63,26 +67,35 @@ export function getScheduleChatJid(deviceId: string, scheduleId: string): string
   return chatJid || null;
 }
 
-export function deleteScheduleOwnership(scheduleId: string): void {
+export function deleteScheduleOwnership(scheduleId: string, connectionId?: string): void {
   if (!scheduleId) return;
-  db.prepare('DELETE FROM schedule_ownership WHERE schedule_id = ?').run(scheduleId);
+  // No connection given: the row is identified by the globally unique
+  // schedule id alone (legacy callers). With a connection, delete only
+  // that connection's row — the same schedule id may exist on another
+  // gateway (category C composite key).
+  if (connectionId === undefined) {
+    db.prepare('DELETE FROM schedule_ownership WHERE schedule_id = ?').run(scheduleId);
+  } else {
+    db.prepare('DELETE FROM schedule_ownership WHERE connection_id = ? AND schedule_id = ?').run(connectionId, scheduleId);
+  }
 }
 
 export function transferScheduleOwnership(
   deviceId: string,
   oldScheduleId: string,
   newScheduleId: string,
+  connectionId = '',
 ): void {
   if (!oldScheduleId || !newScheduleId || oldScheduleId === newScheduleId) return;
-  const owner = getScheduleOwnership(deviceId, oldScheduleId);
+  const owner = getScheduleOwnership(deviceId, oldScheduleId, connectionId);
   if (!owner) return;
-  const chatJid = getScheduleChatJid(deviceId, oldScheduleId);
-  deleteScheduleOwnership(oldScheduleId);
+  const chatJid = getScheduleChatJid(deviceId, oldScheduleId, connectionId);
+  deleteScheduleOwnership(oldScheduleId, connectionId);
   db.prepare(
     `INSERT OR REPLACE INTO schedule_ownership
-       (schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).run(newScheduleId, deviceId, owner.created_by_user_id, owner.created_by_name, chatJid ?? '');
+       (connection_id, schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+  ).run(connectionId, newScheduleId, deviceId, owner.created_by_user_id, owner.created_by_name, chatJid ?? '');
 }
 
 export interface ScheduleOwnershipRow {
@@ -95,9 +108,10 @@ export interface ScheduleOwnershipRow {
  * `annotateSchedulesWithCanManage` in the service layer; the annotation
  * policy stays there, this is only the query.
  */
-export function listScheduleOwnersByDevice(deviceId: string): ScheduleOwnershipRow[] {
+export function listScheduleOwnersByDevice(deviceId: string, connectionId = ''): ScheduleOwnershipRow[] {
   return queryAll<ScheduleOwnershipRow>(
-    'SELECT schedule_id, created_by_user_id FROM schedule_ownership WHERE device_id = ?',
+    'SELECT schedule_id, created_by_user_id FROM schedule_ownership WHERE connection_id = ? AND device_id = ?',
+    connectionId,
     deviceId,
   );
 }

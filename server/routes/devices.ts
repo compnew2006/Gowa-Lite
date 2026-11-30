@@ -102,7 +102,11 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         });
       }
 
-      for (const id of knownIds) {
+      // Phase 1 (multi-gateway): known devices are (connection, device)
+      // pairs. The response still merges by bare device id — splitting the
+      // cached entries per connection lands in phase 5 with the unified
+      // inbox (connection_id on every device/chat object).
+      for (const {deviceId: id} of knownIds) {
         if (!byId.has(id)) {
           byId.set(id, {
             id,

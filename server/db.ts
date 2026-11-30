@@ -51,6 +51,7 @@ export {
   cleanupExpiredRecords,
   deleteCachedAvatars,
   deleteSetting,
+  getAccountAlias,
   getAccountAliases,
   getCachedAvatar,
   getGowaConfig,
@@ -62,6 +63,7 @@ export {
   upsertCachedAvatar,
   type CachedAvatarRow,
   type GowaConfig,
+  type KnownDevicePair,
 } from './db/config-repo.ts';
 
 export {initializeFirstAdmin} from './db/bootstrap-repo.ts';

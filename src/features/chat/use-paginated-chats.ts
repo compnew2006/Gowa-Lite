@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {listUnifiedChats} from '@/api/client';
 import type {UnifiedChat, UnifiedChatTab} from '@/api/types';
@@ -17,11 +18,11 @@ export function mergePaginatedChats(
   if (extraChats.length === 0) return firstPageChats;
   const byKey = new Map<string, UnifiedChat>();
   for (const chat of extraChats) {
-    byKey.set(`${chat.device_id}::${chat.jid}`, chat);
+    byKey.set(scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
   }
   // Page 0 items overwrite stale duplicates with freshest server state
   for (const chat of firstPageChats) {
-    byKey.set(`${chat.device_id}::${chat.jid}`, chat);
+    byKey.set(scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
   }
   const merged = Array.from(byKey.values());
   merged.sort((a, b) => {

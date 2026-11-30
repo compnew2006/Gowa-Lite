@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {useNavigate, useSearchParams} from 'react-router-dom';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Plus} from 'lucide-react';
@@ -49,7 +50,7 @@ export default function ScheduledPage() {
   // refresh button while the page loads.
   const DEVICES_ENTRY_MAX_AGE_MS = 15_000;
   useEffect(() => {
-    const state = queryClient.getQueryState(['devices']);
+    const state = queryClient.getQueryState(['devices', TRANSITIONAL_CONNECTION_ID]);
     if (Date.now() - (state?.dataUpdatedAt ?? 0) > DEVICES_ENTRY_MAX_AGE_MS) {
       void deviceState.refetch();
     }

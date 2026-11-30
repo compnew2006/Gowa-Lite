@@ -1,4 +1,5 @@
 import {GowaError} from '../errors.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {db, queryAll, queryOne, withImmediateTransaction} from './connection.ts';
 
 // =========================================================================
@@ -42,12 +43,13 @@ function toPublicNote(row: ConversationNoteRow): ConversationNote {
   };
 }
 
-export function listConversationNotes(deviceId: string, chatJid: string): ConversationNote[] {
+export function listConversationNotes(deviceId: string, chatJid: string, connectionId = ''): ConversationNote[] {
   const rows = queryAll<ConversationNoteRow>(
     `SELECT id, device_id, chat_jid, created_by_id, created_by_name, content, is_pinned, created_at, updated_at
      FROM conversation_notes
-     WHERE device_id = ? AND chat_jid = ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
      ORDER BY is_pinned DESC, updated_at DESC, id DESC`,
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -78,14 +80,16 @@ export function listNoteEditHistory(
   noteId: number,
   deviceId: string,
   chatJid: string,
+  connectionId = '',
 ): NoteEditHistoryEntry[] {
   return queryAll<NoteEditHistoryEntry>(
     `SELECT id, note_id, device_id, chat_jid, edited_by_id, edited_by_name,
             previous_content, new_content, edited_at
      FROM note_edit_history
-     WHERE note_id = ? AND device_id = ? AND chat_jid = ?
+     WHERE note_id = ? AND connection_id = ? AND device_id = ? AND chat_jid = ?
      ORDER BY edited_at DESC, id DESC`,
     noteId,
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -95,12 +99,14 @@ export function getConversationNoteById(
   noteId: number,
   deviceId: string,
   chatJid: string,
+  connectionId = '',
 ): ConversationNote | null {
   const row = queryOne<ConversationNoteRow>(
     `SELECT id, device_id, chat_jid, created_by_id, created_by_name, content, is_pinned, created_at, updated_at
      FROM conversation_notes
-     WHERE id = ? AND device_id = ? AND chat_jid = ?`,
+     WHERE id = ? AND connection_id = ? AND device_id = ? AND chat_jid = ?`,
     noteId,
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -114,15 +120,17 @@ export function createConversationNote(input: {
   createdByName: string;
   content: string;
   isPinned?: boolean;
+  connectionId?: string;
 }): ConversationNote {
   const nowIso = new Date().toISOString();
   const info = db
     .prepare(
       `INSERT INTO conversation_notes (
-         device_id, chat_jid, created_by_id, created_by_name, content, is_pinned, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         connection_id, device_id, chat_jid, created_by_id, created_by_name, content, is_pinned, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
+      input.connectionId ?? '',
       input.deviceId,
       input.chatJid,
       input.createdById,
@@ -132,7 +140,7 @@ export function createConversationNote(input: {
       nowIso,
       nowIso,
     );
-  const created = getConversationNoteById(Number(info.lastInsertRowid), input.deviceId, input.chatJid);
+  const created = getConversationNoteById(Number(info.lastInsertRowid), input.deviceId, input.chatJid, input.connectionId ?? '');
   if (!created) {
     throw new Error('Failed to load newly created conversation note');
   }
@@ -145,8 +153,9 @@ export function updateConversationNote(
   chatJid: string,
   patch: {content?: string; is_pinned?: boolean},
   editor?: {id: number; name: string},
+  connectionId = '',
 ): ConversationNote | null {
-  const existing = getConversationNoteById(noteId, deviceId, chatJid);
+  const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
   if (!existing) return null;
 
   const nextContent = patch.content !== undefined ? patch.content : existing.content;
@@ -162,17 +171,18 @@ export function updateConversationNote(
     db.prepare(
       `UPDATE conversation_notes
        SET content = ?, is_pinned = ?, updated_at = ?
-       WHERE id = ? AND device_id = ? AND chat_jid = ?`,
-    ).run(nextContent, nextPinned, nextUpdatedAt, noteId, deviceId, chatJid);
+       WHERE id = ? AND connection_id = ? AND device_id = ? AND chat_jid = ?`,
+    ).run(nextContent, nextPinned, nextUpdatedAt, noteId, connectionId, deviceId, chatJid);
 
     if (contentChanged) {
       db.prepare(
         `INSERT INTO note_edit_history (
-           note_id, device_id, chat_jid, edited_by_id, edited_by_name,
+           note_id, connection_id, device_id, chat_jid, edited_by_id, edited_by_name,
            previous_content, new_content, edited_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         noteId,
+        connectionId,
         deviceId,
         chatJid,
         editor?.id ?? 0,
@@ -183,7 +193,7 @@ export function updateConversationNote(
       );
     }
 
-    return getConversationNoteById(noteId, deviceId, chatJid);
+    return getConversationNoteById(noteId, deviceId, chatJid, connectionId);
   });
 }
 
@@ -191,13 +201,14 @@ export function deleteConversationNote(
   noteId: number,
   deviceId: string,
   chatJid: string,
+  connectionId = '',
 ): boolean {
   // P2-7: history rows belong to the note — they go with it.
-  db.prepare('DELETE FROM note_edit_history WHERE note_id = ? AND device_id = ? AND chat_jid = ?')
-    .run(noteId, deviceId, chatJid);
+  db.prepare('DELETE FROM note_edit_history WHERE note_id = ? AND connection_id = ? AND device_id = ? AND chat_jid = ?')
+    .run(noteId, connectionId, deviceId, chatJid);
   const info = db
-    .prepare('DELETE FROM conversation_notes WHERE id = ? AND device_id = ? AND chat_jid = ?')
-    .run(noteId, deviceId, chatJid);
+    .prepare('DELETE FROM conversation_notes WHERE id = ? AND connection_id = ? AND device_id = ? AND chat_jid = ?')
+    .run(noteId, connectionId, deviceId, chatJid);
   return info.changes > 0;
 }
 
@@ -248,12 +259,13 @@ function hydrateChatDeviceState(row: ChatDeviceStateRow): ChatDeviceState {
   };
 }
 
-export function getChatDeviceState(deviceId: string, chatJid: string): ChatDeviceState | null {
+export function getChatDeviceState(deviceId: string, chatJid: string, connectionId = ''): ChatDeviceState | null {
   const row = queryOne<ChatDeviceStateRow>(
     `SELECT device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
             is_blocked, blocked_at_ms, cleared_before_ms, deleted_before_ms, updated_at
      FROM chat_device_states
-     WHERE device_id = ? AND chat_jid = ?`,
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -279,9 +291,10 @@ export function getChatDeviceStatesMap(deviceIds: string[]): Map<string, ChatDev
   return out;
 }
 
-export function isChatBlocked(deviceId: string, chatJid: string): boolean {
+export function isChatBlocked(deviceId: string, chatJid: string, connectionId = ''): boolean {
   const row = queryOne<{is_blocked: number}>(
-    'SELECT is_blocked FROM chat_device_states WHERE device_id = ? AND chat_jid = ?',
+    'SELECT is_blocked FROM chat_device_states WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -293,16 +306,17 @@ export function setChatPinState(
   chatJid: string,
   pinned: boolean,
   nowMs = Date.now(),
+  connectionId = '',
 ): ChatDeviceState {
   db.prepare(`
-    INSERT INTO chat_device_states (device_id, chat_jid, is_pinned, pinned_at_ms, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    INSERT INTO chat_device_states (connection_id, device_id, chat_jid, is_pinned, pinned_at_ms, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       is_pinned = excluded.is_pinned,
       pinned_at_ms = CASE WHEN excluded.is_pinned = 1 THEN excluded.pinned_at_ms ELSE 0 END,
       updated_at = excluded.updated_at
-  `).run(deviceId, chatJid, pinned ? 1 : 0, pinned ? nowMs : 0, nowMs);
-  return getChatDeviceState(deviceId, chatJid)!;
+  `).run(connectionId, deviceId, chatJid, pinned ? 1 : 0, pinned ? nowMs : 0, nowMs);
+  return getChatDeviceState(deviceId, chatJid, connectionId)!;
 }
 
 export function setChatArchiveOverride(
@@ -310,15 +324,16 @@ export function setChatArchiveOverride(
   chatJid: string,
   archived: boolean,
   nowMs = Date.now(),
+  connectionId = '',
 ): ChatDeviceState {
   db.prepare(`
-    INSERT INTO chat_device_states (device_id, chat_jid, archived_override, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    INSERT INTO chat_device_states (connection_id, device_id, chat_jid, archived_override, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       archived_override = excluded.archived_override,
       updated_at = excluded.updated_at
-  `).run(deviceId, chatJid, archived ? 1 : 0, nowMs);
-  return getChatDeviceState(deviceId, chatJid)!;
+  `).run(connectionId, deviceId, chatJid, archived ? 1 : 0, nowMs);
+  return getChatDeviceState(deviceId, chatJid, connectionId)!;
 }
 
 export function setChatBlockedState(
@@ -326,49 +341,51 @@ export function setChatBlockedState(
   chatJid: string,
   blocked: boolean,
   nowMs = Date.now(),
+  connectionId = '',
 ): ChatDeviceState {
   db.prepare(`
-    INSERT INTO chat_device_states (device_id, chat_jid, is_blocked, blocked_at_ms, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    INSERT INTO chat_device_states (connection_id, device_id, chat_jid, is_blocked, blocked_at_ms, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       is_blocked = excluded.is_blocked,
       blocked_at_ms = CASE WHEN excluded.is_blocked = 1 THEN excluded.blocked_at_ms ELSE 0 END,
       updated_at = excluded.updated_at
-  `).run(deviceId, chatJid, blocked ? 1 : 0, blocked ? nowMs : 0, nowMs);
-  return getChatDeviceState(deviceId, chatJid)!;
+  `).run(connectionId, deviceId, chatJid, blocked ? 1 : 0, blocked ? nowMs : 0, nowMs);
+  return getChatDeviceState(deviceId, chatJid, connectionId)!;
 }
 
 export function clearChatHistoryInDb(
   deviceId: string,
   chatJid: string,
   nowMs = Date.now(),
+  connectionId = '',
 ): {clearedBeforeMs: number; deletedMessages: number} {
   return withImmediateTransaction(() => {
     db.prepare(`
-      INSERT INTO chat_device_states (device_id, chat_jid, cleared_before_ms, updated_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+      INSERT INTO chat_device_states (connection_id, device_id, chat_jid, cleared_before_ms, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
         cleared_before_ms = MAX(chat_device_states.cleared_before_ms, excluded.cleared_before_ms),
         updated_at = excluded.updated_at
-    `).run(deviceId, chatJid, nowMs, nowMs);
+    `).run(connectionId, deviceId, chatJid, nowMs, nowMs);
 
     const deleted = db
-      .prepare('DELETE FROM cached_messages WHERE device_id = ? AND chat_jid = ?')
-      .run(deviceId, chatJid);
-    db.prepare('DELETE FROM message_reaction_changes WHERE device_id = ? AND chat_jid = ?')
-      .run(deviceId, chatJid);
+      .prepare('DELETE FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?')
+      .run(connectionId, deviceId, chatJid);
+    db.prepare('DELETE FROM message_reaction_changes WHERE connection_id = ? AND device_id = ? AND chat_jid = ?')
+      .run(connectionId, deviceId, chatJid);
 
     db.prepare(
       `UPDATE user_chat_read_states
        SET manual_unread = 0, updated_at = ?
-       WHERE device_id = ? AND chat_jid = ?`,
-    ).run(nowMs, deviceId, chatJid);
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+    ).run(nowMs, connectionId, deviceId, chatJid);
 
     db.prepare(
       `UPDATE chat_sync_state
        SET has_messages = 0, updated_at = ?
-       WHERE device_id = ? AND chat_jid = ?`,
-    ).run(nowMs, deviceId, chatJid);
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+    ).run(nowMs, connectionId, deviceId, chatJid);
 
     return {
       clearedBeforeMs: nowMs,
@@ -381,50 +398,58 @@ export function deleteChatInDb(
   deviceId: string,
   chatJid: string,
   nowMs = Date.now(),
+  connectionId = '',
 ): {deletedBeforeMs: number} {
   return withImmediateTransaction(() => {
     db.prepare(`
       INSERT INTO chat_device_states (
-        device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
+        connection_id, device_id, chat_jid, is_pinned, pinned_at_ms, archived_override,
         cleared_before_ms, deleted_before_ms, updated_at
       )
-      VALUES (?, ?, 0, 0, NULL, ?, ?, ?)
-      ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+      VALUES (?, ?, ?, 0, 0, NULL, ?, ?, ?)
+      ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
         is_pinned = 0,
         pinned_at_ms = 0,
         archived_override = NULL,
         cleared_before_ms = MAX(chat_device_states.cleared_before_ms, excluded.cleared_before_ms),
         deleted_before_ms = MAX(chat_device_states.deleted_before_ms, excluded.deleted_before_ms),
         updated_at = excluded.updated_at
-    `).run(deviceId, chatJid, nowMs, nowMs, nowMs);
+    `).run(connectionId, deviceId, chatJid, nowMs, nowMs, nowMs);
 
-    db.prepare('DELETE FROM cached_messages WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM message_reaction_changes WHERE device_id = ? AND chat_jid = ?')
-      .run(deviceId, chatJid);
-    db.prepare('DELETE FROM chat_assignments WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM message_reaction_changes WHERE connection_id = ? AND device_id = ? AND chat_jid = ?')
+      .run(connectionId, deviceId, chatJid);
+    db.prepare('DELETE FROM chat_assignments WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM chat_lifecycle_events WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM chat_lifecycle_events WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM chat_sync_state WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM chat_sync_state WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM user_chat_read_states WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM user_chat_read_states WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM user_chat_preferences WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM user_chat_preferences WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
-    db.prepare('DELETE FROM chat_list_items WHERE device_id = ? AND chat_jid = ?').run(
+    db.prepare('DELETE FROM chat_list_items WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
       deviceId,
       chatJid,
     );
@@ -484,15 +509,18 @@ export function getUserChatPreferencesMap(
   return out;
 }
 
+// Phase 1 (multi-gateway): muted keys are scoped by the row's own
+// connection_id, so the same (device, chat) muted on two connections
+// yields two distinct keys (the frontend looks them up the same way).
 export function getUserMutedChatKeys(userId: number, nowMs = Date.now()): string[] {
-  const rows = queryAll<{device_id: string; chat_jid: string}>(
-    `SELECT device_id, chat_jid
+  const rows = queryAll<{connection_id: string; device_id: string; chat_jid: string}>(
+    `SELECT connection_id, device_id, chat_jid
      FROM user_chat_preferences
      WHERE user_id = ? AND (muted_until_ms = -1 OR muted_until_ms > ?)`,
     userId,
     nowMs,
   );
-  return rows.map((r) => `${r.device_id}::${r.chat_jid}`);
+  return rows.map((r) => scopedChatKey(r.connection_id, r.device_id, r.chat_jid));
 }
 
 export function setUserChatMute(
@@ -501,15 +529,16 @@ export function setUserChatMute(
   chatJid: string,
   duration: MuteDuration,
   nowMs = Date.now(),
+  connectionId = '',
 ): number {
   const mutedUntilMs = computeMutedUntilMs(duration, nowMs);
   db.prepare(`
-    INSERT INTO user_chat_preferences (user_id, device_id, chat_jid, muted_until_ms, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, device_id, chat_jid) DO UPDATE SET
+    INSERT INTO user_chat_preferences (connection_id, user_id, device_id, chat_jid, muted_until_ms, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, user_id, device_id, chat_jid) DO UPDATE SET
       muted_until_ms = excluded.muted_until_ms,
       updated_at = excluded.updated_at
-  `).run(userId, deviceId, chatJid, mutedUntilMs, nowMs);
+  `).run(connectionId, userId, deviceId, chatJid, mutedUntilMs, nowMs);
   return mutedUntilMs;
 }
 
@@ -519,14 +548,15 @@ export function setUserChatFavourite(
   chatJid: string,
   favourite: boolean,
   nowMs = Date.now(),
+  connectionId = '',
 ): boolean {
   db.prepare(`
-    INSERT INTO user_chat_preferences (user_id, device_id, chat_jid, is_favourite, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, device_id, chat_jid) DO UPDATE SET
+    INSERT INTO user_chat_preferences (connection_id, user_id, device_id, chat_jid, is_favourite, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, user_id, device_id, chat_jid) DO UPDATE SET
       is_favourite = excluded.is_favourite,
       updated_at = excluded.updated_at
-  `).run(userId, deviceId, chatJid, favourite ? 1 : 0, nowMs);
+  `).run(connectionId, userId, deviceId, chatJid, favourite ? 1 : 0, nowMs);
   return favourite;
 }
 
@@ -633,6 +663,7 @@ export function setChatListMembership(
   deviceId: string,
   chatJid: string,
   listIds: number[],
+  connectionId = '',
 ): number[] {
   const uniqueIds = Array.from(new Set(listIds.filter((id) => Number.isInteger(id) && id > 0)));
   const ownedRows = queryAll<{id: number}>('SELECT id FROM chat_lists WHERE user_id = ?', userId);
@@ -648,16 +679,16 @@ export function setChatListMembership(
   return withImmediateTransaction(() => {
     db.prepare(
       `DELETE FROM chat_list_items
-       WHERE device_id = ? AND chat_jid = ?
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
          AND list_id IN (SELECT id FROM chat_lists WHERE user_id = ?)`,
-    ).run(deviceId, chatJid, userId);
+    ).run(connectionId, deviceId, chatJid, userId);
 
     const insertStmt = db.prepare(
-      `INSERT INTO chat_list_items (list_id, device_id, chat_jid, added_at)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT INTO chat_list_items (connection_id, list_id, device_id, chat_jid, added_at)
+       VALUES (?, ?, ?, ?, ?)`,
     );
     for (const id of uniqueIds) {
-      insertStmt.run(id, deviceId, chatJid, nowMs);
+      insertStmt.run(connectionId, id, deviceId, chatJid, nowMs);
     }
     return uniqueIds;
   });

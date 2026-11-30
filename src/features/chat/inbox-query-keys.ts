@@ -6,8 +6,16 @@ export const DEFAULT_UNIFIED_CHATS_QUERY_KEY = [
   false,
 ] as const;
 
+// Phase 1 (multi-gateway): the device filter in the query key is a list of
+// (connectionId, deviceId) pairs, never bare device ids — two connections
+// may list the same device id, and the key must keep them apart.
+export interface UnifiedDeviceFilter {
+  connectionId: string;
+  deviceId: string;
+}
+
 export interface UnifiedChatsKeyFilters {
-  deviceIds: string[];
+  deviceIds: UnifiedDeviceFilter[];
   search: string;
   hasMedia: boolean;
   tab: string;

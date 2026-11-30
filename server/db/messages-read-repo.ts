@@ -20,9 +20,10 @@ export interface PendingCatchupChat {
 
 export function syncChatWatermarks(
   chats: Array<{device_id: string; chat_jid: string; last_message_time: string}>,
-  options?: {newChatCatchupWindowMs?: number},
+  options?: {newChatCatchupWindowMs?: number; connectionId?: string},
 ): PendingCatchupChat[] {
   if (chats.length === 0) return [];
+  const connectionId = options?.connectionId ?? '';
   const nowMs = Date.now();
   const newChatWindowMs = options?.newChatCatchupWindowMs ?? 10 * 60_000;
   const baselineRow = queryOne<{has_rows: number}>(
@@ -31,17 +32,17 @@ export function syncChatWatermarks(
   const hasBaselineSync = (baselineRow?.has_rows ?? 0) > 0;
 
   const selectSync = db.prepare(
-    'SELECT last_message_ms, needs_catchup, catchup_prev_ms, has_messages FROM chat_sync_state WHERE device_id = ? AND chat_jid = ?',
+    'SELECT last_message_ms, needs_catchup, catchup_prev_ms, has_messages FROM chat_sync_state WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
   );
   const selectLatestCached = db.prepare(
-    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ts FROM cached_messages WHERE device_id = ? AND chat_jid = ?',
+    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ts FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
   );
   const upsertSync = db.prepare(`
     INSERT INTO chat_sync_state (
-      device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
+      connection_id, device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       last_message_time = excluded.last_message_time,
       last_message_ms = excluded.last_message_ms,
       needs_catchup = excluded.needs_catchup,
@@ -55,19 +56,20 @@ export function syncChatWatermarks(
     for (const chat of chats) {
       const nextMs = parseTimestampMs(chat.last_message_time);
       if (nextMs <= 0) continue;
-      const existing = selectSync.get(chat.device_id, chat.chat_jid) as
+      const existing = selectSync.get(connectionId, chat.device_id, chat.chat_jid) as
         | {last_message_ms: number; needs_catchup: number; catchup_prev_ms: number; has_messages: number | null}
         | undefined;
 
       if (!existing) {
         const isRecentNewChat = hasBaselineSync && nextMs >= nowMs - newChatWindowMs;
         const latestCached = isRecentNewChat
-          ? (selectLatestCached.get(chat.device_id, chat.chat_jid) as {max_ts: number})
+          ? (selectLatestCached.get(connectionId, chat.device_id, chat.chat_jid) as {max_ts: number})
           : null;
         const shouldCatchupNew =
           isRecentNewChat && (latestCached?.max_ts ?? 0) < nextMs - 1000;
         const initialHasMessages = (latestCached?.max_ts ?? 0) > 0 ? 1 : null;
         upsertSync.run(
+          connectionId,
           chat.device_id,
           chat.chat_jid,
           chat.last_message_time,
@@ -81,7 +83,7 @@ export function syncChatWatermarks(
       }
 
       if (nextMs > existing.last_message_ms + 500) {
-        const latestCached = selectLatestCached.get(chat.device_id, chat.chat_jid) as {
+        const latestCached = selectLatestCached.get(connectionId, chat.device_id, chat.chat_jid) as {
           max_ts: number;
         };
         const missingLatest = (latestCached?.max_ts ?? 0) < nextMs - 1000;
@@ -100,6 +102,7 @@ export function syncChatWatermarks(
               : null;
 
         upsertSync.run(
+          connectionId,
           chat.device_id,
           chat.chat_jid,
           chat.last_message_time,
@@ -155,15 +158,17 @@ export function listCachedCustomerMessagesSince(
   chatJid: string,
   sinceMs: number,
   limit = 50,
+  connectionId = '',
 ): CachedCustomerMessageRow[] {
   if (!deviceId || !chatJid) return [];
   const safeLimit = Math.max(1, Math.min(limit, 100));
   return queryAll<CachedCustomerMessageRow>(
     `SELECT id, content, media_type, timestamp_ms, context_metadata, sender_display_name
      FROM cached_messages
-     WHERE device_id = ? AND chat_jid = ? AND is_from_me = 0 AND timestamp_ms >= ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND is_from_me = 0 AND timestamp_ms >= ?
      ORDER BY timestamp_ms ASC, id ASC
      LIMIT ?`,
+    connectionId,
     deviceId,
     chatJid,
     sinceMs,
@@ -171,12 +176,12 @@ export function listCachedCustomerMessagesSince(
   );
 }
 
-export function clearChatCatchup(deviceId: string, chatJid: string): void {
+export function clearChatCatchup(deviceId: string, chatJid: string, connectionId = ''): void {
   db.prepare(
     `UPDATE chat_sync_state
      SET needs_catchup = 0, catchup_prev_ms = 0, updated_at = ?
-     WHERE device_id = ? AND chat_jid = ?`,
-  ).run(Date.now(), deviceId, chatJid);
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+  ).run(Date.now(), connectionId, deviceId, chatJid);
 }
 
 export function setChatMessagePresence(
@@ -184,6 +189,7 @@ export function setChatMessagePresence(
   chatJid: string,
   hasMessages: boolean,
   lastMessageTime?: string,
+  connectionId = '',
 ): void {
   if (!deviceId || !chatJid) return;
   const nowMs = Date.now();
@@ -191,10 +197,10 @@ export function setChatMessagePresence(
   const nextMs = nextTime ? parseTimestampMs(nextTime) : 0;
   db.prepare(`
     INSERT INTO chat_sync_state (
-      device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
+      connection_id, device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
     )
-    VALUES (?, ?, ?, ?, 0, 0, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       last_message_time = CASE
         WHEN excluded.last_message_ms > chat_sync_state.last_message_ms THEN excluded.last_message_time
         ELSE chat_sync_state.last_message_time
@@ -202,7 +208,7 @@ export function setChatMessagePresence(
       last_message_ms = MAX(chat_sync_state.last_message_ms, excluded.last_message_ms),
       has_messages = excluded.has_messages,
       updated_at = excluded.updated_at
-  `).run(deviceId, chatJid, nextTime, nextMs, hasMessages ? 1 : 0, nowMs);
+  `).run(connectionId, deviceId, chatJid, nextTime, nextMs, hasMessages ? 1 : 0, nowMs);
 }
 
 export function getChatsMessagePresenceMap(
@@ -459,7 +465,7 @@ export function getGroupUnreadSummaryForUser(
   return {totalUnread, byKey};
 }
 
-export function markChatReadForUser(userId: number, deviceId: string, chatJid: string): number {
+export function markChatReadForUser(userId: number, deviceId: string, chatJid: string, connectionId = ''): number {
   const globalMaxRow = queryOne<{max_seq: number | null}>(
     'SELECT MAX(seq) AS max_seq FROM cached_messages',
   );
@@ -468,25 +474,25 @@ export function markChatReadForUser(userId: number, deviceId: string, chatJid: s
   const nowIso = new Date(nowMs).toISOString();
 
   db.prepare(`
-    INSERT INTO user_chat_read_states (user_id, device_id, chat_jid, last_read_seq, last_read_at, manual_unread, updated_at)
-    VALUES (?, ?, ?, ?, ?, 0, ?)
-    ON CONFLICT(user_id, device_id, chat_jid) DO UPDATE SET
+    INSERT INTO user_chat_read_states (connection_id, user_id, device_id, chat_jid, last_read_seq, last_read_at, manual_unread, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+    ON CONFLICT(connection_id, user_id, device_id, chat_jid) DO UPDATE SET
       last_read_seq = MAX(user_chat_read_states.last_read_seq, excluded.last_read_seq),
       last_read_at = excluded.last_read_at,
       manual_unread = 0,
       updated_at = excluded.updated_at
-  `).run(userId, deviceId, chatJid, targetSeq, nowIso, nowMs);
+  `).run(connectionId, userId, deviceId, chatJid, targetSeq, nowIso, nowMs);
 
   return targetSeq;
 }
 
-export function markChatUnreadForUser(userId: number, deviceId: string, chatJid: string): void {
+export function markChatUnreadForUser(userId: number, deviceId: string, chatJid: string, connectionId = ''): void {
   const nowMs = Date.now();
   db.prepare(`
-    INSERT INTO user_chat_read_states (user_id, device_id, chat_jid, last_read_seq, last_read_at, manual_unread, updated_at)
-    VALUES (?, ?, ?, 0, '', 1, ?)
-    ON CONFLICT(user_id, device_id, chat_jid) DO UPDATE SET
+    INSERT INTO user_chat_read_states (connection_id, user_id, device_id, chat_jid, last_read_seq, last_read_at, manual_unread, updated_at)
+    VALUES (?, ?, ?, ?, 0, '', 1, ?)
+    ON CONFLICT(connection_id, user_id, device_id, chat_jid) DO UPDATE SET
       manual_unread = 1,
       updated_at = excluded.updated_at
-  `).run(userId, deviceId, chatJid, nowMs);
+  `).run(connectionId, userId, deviceId, chatJid, nowMs);
 }

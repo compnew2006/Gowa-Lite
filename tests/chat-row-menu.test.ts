@@ -101,7 +101,7 @@ describe('Chat Row Context Menu (Unit)', () => {
         user,
         deviceId: 'dev-1',
         chatJid: '966501112233@s.whatsapp.net',
-        mutedKeys: new Set(['dev-1::966501112233@s.whatsapp.net']),
+        mutedKeys: new Set(['::dev-1::966501112233@s.whatsapp.net']),
       }),
       false,
     );
@@ -111,7 +111,7 @@ describe('Chat Row Context Menu (Unit)', () => {
         user,
         deviceId: 'dev-1',
         chatJid: '966509998877@s.whatsapp.net',
-        mutedKeys: new Set(['dev-1::966501112233@s.whatsapp.net']),
+        mutedKeys: new Set(['::dev-1::966501112233@s.whatsapp.net']),
       }),
       true,
     );
@@ -199,7 +199,7 @@ describe('Chat Row Context Menu (Unit)', () => {
     // Mute per user
     const mutedAlways = dbMod.setUserChatMute(userA.id, devId, jid, 'always');
     assert.equal(mutedAlways, -1);
-    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`${devId}::${jid}`]);
+    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`::${devId}::${jid}`]);
     assert.deepEqual(dbMod.getUserMutedChatKeys(userB.id), []);
     dbMod.setUserChatMute(userA.id, devId, jid, 'unmute');
     assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), []);
@@ -634,7 +634,7 @@ describe('Chat Row Context Menu (HTTP Integration)', () => {
     assert.deepEqual(listBody.data[0].list_ids, [listId]);
     assert.equal(listBody.data[1].jid, jidB);
     assert.equal(listBody.data[1].archived, true);
-    assert.deepEqual(listBody.muted_keys, [`dev-1::${jidA}`]);
+    assert.deepEqual(listBody.muted_keys, [`::dev-1::${jidA}`]);
     assert.equal(listBody.chat_lists[0]?.name, 'Priority Leads');
 
     // 4. Block chatA -> sending returns 403 CHAT_BLOCKED; unblock -> send succeeds

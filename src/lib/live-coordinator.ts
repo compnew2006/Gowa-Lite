@@ -14,6 +14,11 @@ import {
   useNotificationPrefsStore,
 } from '@/lib/notifications';
 import {hasSameAccessScope, useAuthStore} from '@/stores/auth';
+import {
+  TRANSITIONAL_CONNECTION_ID,
+  scopedChatKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
 
 export interface LiveCoordinatorDeps {
   user: User | null;
@@ -60,7 +65,7 @@ export function useLiveCoordinator({
     const next = new Map<string, Pick<ChatAssignmentSummary, 'status' | 'assigned_user_id'>>();
     for (const chat of rows) {
       if (chat.lifecycle) {
-        next.set(`${chat.device_id}::${chat.jid}`, {
+        next.set(scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), {
           status: chat.lifecycle.status,
           assigned_user_id: chat.lifecycle.assigned_user_id,
         });
@@ -105,12 +110,13 @@ export function useLiveCoordinator({
 
     if (code === 'CHAT_LIFECYCLE_UPDATED' && event.result && typeof event.result === 'object') {
       const payload = event.result as {
+        connection_id?: string;
         device_id?: string;
         chat_jid?: string;
         assignment?: {status?: ChatAssignmentSummary['status']; assigned_user_id?: number | null};
       };
       if (payload.device_id && payload.chat_jid && payload.assignment?.status) {
-        lifecycleMapRef.current.set(`${payload.device_id}::${payload.chat_jid}`, {
+        lifecycleMapRef.current.set(scopedChatKey(payload.connection_id ?? TRANSITIONAL_CONNECTION_ID, payload.device_id, payload.chat_jid), {
           status: payload.assignment.status,
           assigned_user_id: payload.assignment.assigned_user_id ?? null,
         });
@@ -118,12 +124,13 @@ export function useLiveCoordinator({
     }
 
     if (code === 'CHAT_DAILY_RESET' && event.result && typeof event.result === 'object') {
-      const payload = event.result as {device_id?: string; chat_jids?: unknown};
+      const payload = event.result as {connection_id?: string; device_id?: string; chat_jids?: unknown};
       const devId = payload.device_id || event.device_id || '';
+      const connectionId = payload.connection_id ?? event.connection_id ?? TRANSITIONAL_CONNECTION_ID;
       if (devId && Array.isArray(payload.chat_jids)) {
         for (const rawJid of payload.chat_jids) {
           if (typeof rawJid === 'string' && rawJid) {
-            lifecycleMapRef.current.set(`${devId}::${rawJid}`, {
+            lifecycleMapRef.current.set(scopedChatKey(connectionId, devId, rawJid), {
               status: 'pending',
               assigned_user_id: null,
             });
@@ -135,11 +142,12 @@ export function useLiveCoordinator({
     const alert = extractIncomingAlertData(event);
     if (!alert) return;
 
-    const chatKey = `${alert.deviceId}::${alert.chatJid}`;
+    const chatKey = scopedChatKey(alert.connectionId ?? TRANSITIONAL_CONNECTION_ID, alert.deviceId, alert.chatJid);
     const lifecycle = lifecycleMapRef.current.get(chatKey) ?? null;
     if (
       !shouldAlertIncomingChat({
         user,
+        connectionId: alert.connectionId,
         deviceId: alert.deviceId,
         chatJid: alert.chatJid,
         lifecycle,
@@ -149,7 +157,7 @@ export function useLiveCoordinator({
       return;
     }
 
-    const dedupeKey = `${alert.deviceId}::${alert.messageId}`;
+    const dedupeKey = `${scopedDeviceKey(alert.connectionId ?? TRANSITIONAL_CONNECTION_ID, alert.deviceId)}::${alert.messageId}`;
     if (notifiedIdsRef.current.has(dedupeKey)) return;
     if (notifiedIdsRef.current.size >= 200) {
       notifiedIdsRef.current.clear();
@@ -181,7 +189,7 @@ export function useLiveCoordinator({
           t.nav.newMessageFromAccount(alert.senderName, accountName),
           {
             body: bodyText,
-            tag: `${alert.deviceId}::${alert.chatJid}`,
+            tag: chatKey,
           },
         );
         notif.onclick = () => {

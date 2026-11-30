@@ -1,4 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, RotateCcw, Star} from 'lucide-react';
 import {toast} from 'sonner';
@@ -20,7 +21,7 @@ export function AccountCloseRatingPanel({deviceId, canWrite}: {deviceId: string;
   const navigate = useNavigate();
   const copy = t.accounts.closeRatings;
   const queryClient = useQueryClient();
-  const queryKey = ['account-close-ratings', deviceId] as const;
+  const queryKey = ['account-close-ratings', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
   const query = useQuery({
     queryKey,
     queryFn: () => getAccountCloseRatings(deviceId),

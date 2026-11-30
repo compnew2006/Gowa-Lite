@@ -1,4 +1,5 @@
 import type {DeviceState, UnifiedStatusItem} from '@/api/types';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {matchesNormalizedQuery} from '@/lib/phone';
 
 export interface StatusContactGroup {
@@ -27,7 +28,7 @@ export function groupStatusesByContact(
     const senderIdentity = (item.sender_jid || (item.is_from_me ? 'me' : item.id))
       .trim()
       .toLowerCase();
-    const key = `${item.device_id}::${senderIdentity}`;
+    const key = scopedChatKey(TRANSITIONAL_CONNECTION_ID, item.device_id, senderIdentity);
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, {
