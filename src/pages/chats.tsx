@@ -399,6 +399,7 @@ export default function ChatsPage() {
                 jidAccountsMap,
                 selectedChat.device_id,
                 selectedChat.jid,
+                selectedChat.connection_id,
               )}
               onSwitchAccount={(targetDeviceId, jid) => {
                 if (openChat(targetDeviceId, jid)) setMobileShowMessages(true);

@@ -2,6 +2,7 @@ import express, {type Router} from 'express';
 import multer, {type MulterError} from 'multer';
 import {
   handleRouteError,
+  readRequestConnectionId,
   requireAnyPermission,
   requireAuth,
   requireDeviceParamAccess,
@@ -92,6 +93,7 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           search,
           mediaOnly,
           wsBridge,
+          connectionId: readRequestConnectionId(req),
         });
         res.json({code: 'SUCCESS', message: 'ok', results});
       } catch (err) {
@@ -111,7 +113,14 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
       const body = req.body as {count?: unknown};
       const count = Math.min(Math.max(Number(body.count) || 50, 1), 200);
       try {
-        const result = await requestChatHistory({user: req.user!, deviceId, chatJid, count});
+        const result = await requestChatHistory({
+          user: req.user!,
+          deviceId,
+          chatJid,
+          count,
+          connectionId: readRequestConnectionId(req),
+          wsBridge,
+        });
         res.json({code: 'SUCCESS', message: 'تم طلب الرسائل الأقدم من الهاتف', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -136,6 +145,7 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           message: parsed.message,
           replyMessageId: parsed.reply_message_id || undefined,
           wsBridge,
+          connectionId: readRequestConnectionId(req),
         });
         res.json({
           code: 'SUCCESS',
@@ -191,6 +201,9 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           rawMimeType,
           caption,
           wsBridge,
+          // Multipart bodies have no JSON connection_id field; the query
+          // string carries it (readRequestConnectionId checks both).
+          connectionId: readRequestConnectionId(req),
         });
         res.json({
           code: 'SUCCESS',
@@ -222,6 +235,7 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           messageId,
           emoji,
           wsBridge,
+          connectionId: readRequestConnectionId(req),
         });
         res.json({code: 'SUCCESS', message, results: result});
       } catch (err) {
@@ -247,6 +261,7 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           chatJid,
           messageId,
           wsBridge,
+          connectionId: readRequestConnectionId(req),
         });
         res.json({
           code: 'SUCCESS',
@@ -270,19 +285,26 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
       const messageId = decodeRouteParam(req.params.messageId);
 
       try {
+        const forwardBody = req.body as {
+          target_device_id?: unknown;
+          target_jid?: unknown;
+          target_connection_id?: unknown;
+          content?: unknown;
+          media_type?: unknown;
+          filename?: unknown;
+        };
         const results = await forwardMessage({
           user: req.user!,
           sourceDeviceId,
           sourceChatJid,
           messageId,
-          body: req.body as {
-            target_device_id?: unknown;
-            target_jid?: unknown;
-            content?: unknown;
-            media_type?: unknown;
-            filename?: unknown;
-          },
+          body: forwardBody,
           wsBridge,
+          sourceConnectionId: readRequestConnectionId(req),
+          targetConnectionId:
+            typeof forwardBody.target_connection_id === 'string'
+              ? forwardBody.target_connection_id.trim()
+              : undefined,
         });
         res.json({
           code: 'SUCCESS',

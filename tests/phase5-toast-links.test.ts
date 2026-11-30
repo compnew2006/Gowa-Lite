@@ -327,7 +327,10 @@ const fullyGeneralised: string[] = [
   'src/features/accounts/account-daily-reset-panel.tsx',
   'src/features/accounts/account-close-rating-panel.tsx',
   'src/features/accounts/reject-call-panel.tsx',
-  'src/features/settings/gowa-settings-form.tsx',
+  // Stage 6 (multi-gateway): the single-gateway form is deleted; the
+  // manager + the reused connection form take its place in this list.
+  'src/features/settings/gowa-connections-manager.tsx',
+  'src/features/settings/gowa-connection-form.tsx',
   'src/features/settings/inbox-policy-form.tsx',
   // Phase 6.1: the user dialogs moved out of user-dialogs.tsx (now a thin
   // facade) into per-dialog files; the guard follows the moved code.
@@ -479,7 +482,7 @@ describe('P2-10 toast generalisation (source wiring)', () => {
 
   it('settings / users / roles toasts link to their pages', () => {
     assert.ok(
-      readSource('src/features/settings/gowa-settings-form.tsx').includes("'/settings'"),
+      readSource('src/features/settings/gowa-connection-form.tsx').includes("'/settings'"),
       'gowa settings links to /settings',
     );
     assert.ok(

@@ -1,5 +1,6 @@
 import {useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react';
 import {CheckSquare, Heart, ListFilter, MessageSquarePlus, RefreshCw, Search} from 'lucide-react';
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import type {
   AccountSummary,
   ChatListSummary,
@@ -111,6 +112,38 @@ export function ChatListToolbar({
 }) {
   const {isRtl, lang, t} = useI18n();
   const user = useAuthStore((s) => s.user);
+  // Stage 6 (multi-gateway): the connection filter drives the existing
+  // pair filter — picking a connection selects that connection's device
+  // pairs, "All" clears the selection, so chats and devices filter
+  // together and the filter lives in the query key as pairs. The selected
+  // connection is derived from the pair selection (no new state).
+  const connections = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const acc of accounts) {
+      if (acc.connection_id && !map.has(acc.connection_id)) {
+        map.set(acc.connection_id, acc.connection_name ?? acc.connection_id);
+      }
+    }
+    return [...map.entries()].map(([id, name]) => ({id, name}));
+  }, [accounts]);
+  const selectedConnectionId = useMemo(() => {
+    if (selectedDeviceIds.length === 0) return '';
+    const parsed = selectedDeviceIds.map((id) => parseScopedDeviceKey(id));
+    if (parsed.some((entry) => entry === null)) return '';
+    const first = (parsed[0] as {connectionId: string}).connectionId;
+    return parsed.every((entry) => entry?.connectionId === first) ? first : '';
+  }, [selectedDeviceIds]);
+  const handleConnectionFilterChange = (connectionId: string) => {
+    if (!connectionId) {
+      onSelectedDeviceIdsChange([]);
+      return;
+    }
+    onSelectedDeviceIdsChange(
+      accounts
+        .filter((acc) => acc.connection_id === connectionId)
+        .map((acc) => scopedDeviceKey(acc.connection_id as string, acc.id)),
+    );
+  };
   const tabRefs = useRef<Partial<Record<UnifiedChatTab, HTMLButtonElement | null>>>({});
   const availableTabs = useMemo(() => {
     const list: Array<{id: UnifiedChatTab; label: string; count?: number}> = [];
@@ -388,6 +421,29 @@ export function ChatListToolbar({
               onChange={onSelectedDeviceIdsChange}
               compactPill
             />
+          )}
+
+          {connections.length > 1 && (
+            <div className="relative flex shrink-0 items-center">
+              <select
+                aria-label={t.chats.filterByConnectionAria}
+                value={selectedConnectionId}
+                onChange={(e) => handleConnectionFilterChange(e.target.value)}
+                className={cn(
+                  'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  selectedConnectionId
+                    ? 'border-primary/25 bg-accent text-accent-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
+                )}
+              >
+                <option value="">{t.chats.connectionFilterAll}</option>
+                {connections.map((conn) => (
+                  <option key={conn.id} value={conn.id}>
+                    {conn.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           {!headerTitle && (

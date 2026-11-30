@@ -13,6 +13,7 @@ import {
   assertDeviceAccess,
   createApiRouter,
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requirePermission,
 } from '../middleware/auth.ts';
@@ -54,10 +55,18 @@ export function registerMiscRoutes(): Router {
         const aliases = getAccountAliases();
         // Phase 3: device-less list — the default connection only
         // (the multi-connection merge lands in phase 5).
+        // Stage 6 convergence (3a): these devices came from the
+        // default connection — tag each one with it BEFORE filtering,
+        // so the pair check is exact (an untagged device matches on
+        // ANY connection, which let a (B,d1)-only agent see A's d1).
+        const defaultConnectionId = resolveDefaultConnectionId();
         const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
+          connectionId: defaultConnectionId,
         })) ?? [];
-        const devices = filterAllowedDevices(req.user!, allDevices);
+        const devices = filterAllowedDevices(
+          req.user!,
+          allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+        );
         const targetDevices =
           selectedDeviceSet.size > 0
             ? devices.filter((d) => selectedDeviceSet.has(d.id))
@@ -82,7 +91,10 @@ export function registerMiscRoutes(): Router {
             return;
           }
           try {
-            const connectionId = resolveRoutingConnectionId(dev.id);
+            // The device was listed from the tagged connection above —
+            // fetch its statuses from that gateway, never a re-resolved
+            // (possibly ambiguous) one.
+            const connectionId = dev.connection_id || resolveRoutingConnectionId(dev.id);
             const [msgRes, contactsRes] = await Promise.all([
               gowaFetch<{data?: GowaMessageInfo[]; pagination?: GowaPagination} | null>(
                 '/chat/status@broadcast/messages',
@@ -491,7 +503,8 @@ export function registerMiscRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       try {
         assertDeviceAccess(req.user, deviceId);
-        res.json({code: 'SUCCESS', results: getCallAutoRejectSettings(deviceId)});
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        res.json({code: 'SUCCESS', results: getCallAutoRejectSettings(deviceId, connectionId)});
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -507,7 +520,8 @@ export function registerMiscRoutes(): Router {
       try {
         assertDeviceAccess(req.user, deviceId);
         const body = parseSchema(callAutoRejectSettingsSchema, req.body);
-        const results = updateCallAutoRejectSettings(deviceId, body);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        const results = updateCallAutoRejectSettings(deviceId, body, connectionId);
         res.json({code: 'SUCCESS', message: 'تم حفظ إعدادات الرفض التلقائي للمكالمات', results});
       } catch (err) {
         handleRouteError(res, err);

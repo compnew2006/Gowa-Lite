@@ -2,7 +2,7 @@ import {parseTimestampMs, withImmediateTransaction} from '../db.ts';
 import {listCachedCustomerMessagesSince} from '../db/messages-repo.ts';
 import {
   insertChatLifecycleEventRow,
-  readChatAssignmentRow,
+  readChatAssignmentRowWithFallback,
   updateChatAssignmentActivityAndTitle,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
@@ -14,27 +14,14 @@ import {
   normalizeWhatsAppJid,
 } from '../../shared/whatsapp-identity.ts';
 import {captureChatCloseRating, expireChatCloseRatings} from './chat-close-rating.ts';
+import {listDeviceConnections} from './gateway-binding.ts';
 import {buildLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 import type {ChatLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 
-/**
- * Phase 5 (multi-gateway): read an assignment row by its exact connection
- * first, falling back to the transitional '' row (see scoped-read.ts —
- * every writer still stamps ''). Writes always use the FOUND row's
- * connection, never the requested one, so the reopen path never forks a
- * second row for the same chat.
- */
-function readAssignmentWithFallback(
-  deviceId: string,
-  chatJid: string,
-  connectionId: string,
-): ChatAssignmentInfo | null {
-  if (connectionId) {
-    const exact = readChatAssignmentRow(deviceId, chatJid, connectionId);
-    if (exact) return exact;
-  }
-  return readChatAssignmentRow(deviceId, chatJid, '');
-}
+// Stage 6: the exact-then-'' assignment read lives in lifecycle-repo.ts
+// (readChatAssignmentRowWithFallback) so every lifecycle writer shares it.
+// Writes use the FOUND row's connection, never the requested one, so a
+// path never forks a second row for the same chat.
 
 export function handleIncomingCustomerMessageLifecycle(
   deviceIdRaw: string,
@@ -57,7 +44,7 @@ export function handleIncomingCustomerMessageLifecycle(
   }
 
   return withImmediateTransaction(() => {
-    const existing = readAssignmentWithFallback(deviceId, chatJid, connectionId);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
     const writeConnectionId = existing?.connection_id ?? '';
     const activityMs = Math.max(
       existing?.last_activity_ms ?? 0,
@@ -142,7 +129,7 @@ export function evaluateCustomerMessagesReopen(
   deviceId: string,
   chatJid: string,
   messages: ReopenCandidateMessage[],
-  options?: {onRatingRecorded?: (deviceId: string) => void; connectionId?: string},
+  options?: {onRatingRecorded?: (deviceId: string, connectionId?: string) => void; connectionId?: string},
 ): ChatLifecycleWsPayload | null {
   const ordered = [...messages].sort(
     (a, b) => a.timestampMs - b.timestampMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
@@ -161,8 +148,9 @@ export function evaluateCustomerMessagesReopen(
         contextMetadata: msg.contextMetadata,
       },
       msg.senderDisplayName,
+      options?.connectionId ?? '',
     );
-    if (rating === 'recorded') options?.onRatingRecorded?.(deviceId);
+    if (rating === 'recorded') options?.onRatingRecorded?.(deviceId, options?.connectionId ?? '');
     if (rating) continue;
     if (msg.timestampMs > newestMs) newestMs = msg.timestampMs;
   }
@@ -182,7 +170,7 @@ export function evaluateCustomerMessagesReopen(
 export function evaluateCachedCustomerMessageReopen(
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {onRatingRecorded?: (deviceId: string) => void; connectionId?: string},
+  options?: {onRatingRecorded?: (deviceId: string, connectionId?: string) => void; connectionId?: string},
 ): ChatLifecycleWsPayload | null {
   const deviceId = deviceIdRaw.trim();
   const trimmedJid = chatJidRaw.trim();
@@ -197,23 +185,24 @@ export function evaluateCachedCustomerMessageReopen(
     return null;
   }
   // Phase 5: the assignment row is read exact-then-'' (see
-  // readAssignmentWithFallback); the cached messages are read from the
-  // found row's scope plus the transitional '' scope, deduped by id —
-  // '' messages are unscoped and may belong to this chat on any
-  // connection carrying it.
-  const existing = readAssignmentWithFallback(deviceId, chatJid, options?.connectionId ?? '');
+  // readChatAssignmentRowWithFallback); the cached messages are read from
+  // the found row's scope, the transitional '' scope, AND every connection
+  // the device is known on, deduped by id — a ''-scoped assignment must
+  // still see a message cached under the real connection (stage 6, F1:
+  // the seed fetch scopes the message, the close may predate it).
+  const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, options?.connectionId ?? '');
   if (!existing || existing.status !== 'closed') return null;
   // GOWA may round timestamps to seconds; use the same second floor the
   // lifecycle guard applies so no candidate is lost to rounding.
   const closedAtFloorMs = Math.floor(parseTimestampMs(existing.closed_at || '') / 1000) * 1000;
   const writeConnectionId = existing.connection_id ?? '';
+  const scopes = Array.from(
+    new Set([writeConnectionId, '', ...listDeviceConnections(deviceId)]),
+  );
   const seen = new Set<string>();
-  const rows = [
-    ...listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs, 50, writeConnectionId),
-    ...(writeConnectionId
-      ? listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs, 50, '')
-      : []),
-  ].filter((row) => {
+  const rows = scopes.flatMap((scope) =>
+    listCachedCustomerMessagesSince(deviceId, chatJid, closedAtFloorMs, 50, scope),
+  ).filter((row) => {
     if (seen.has(row.id)) return false;
     seen.add(row.id);
     return true;

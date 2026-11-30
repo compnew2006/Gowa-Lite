@@ -6,6 +6,7 @@ import {encryptSettingSecret} from './crypto.ts';
 import {
   DEVICE_TABLES,
   defaultConnectionNameForUrl,
+  getFirstEnabledConnectionId,
   getGowaConnectionWithCredentials,
   setGowaConnectionStatus,
 } from './gateway-registry-repo.ts';
@@ -504,7 +505,7 @@ function verifyMigration(connectionId: string, countsBefore: Record<string, numb
   return countsAfter;
 }
 
-function makeBackup(): string | null {
+function makeBackup(label: string): string | null {
   if (dbPath === ':memory:') {
     console.log('[migration] in-memory DB: no backup file');
     return null;
@@ -517,7 +518,7 @@ function makeBackup(): string | null {
     console.warn('[migration] wal_checkpoint failed before backup', err);
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = `${dbPath}.pre-multi-gateway-${stamp}.bak`;
+  const backupPath = `${dbPath}.${label}-${stamp}.bak`;
   fs.copyFileSync(dbPath, backupPath);
   fs.chmodSync(backupPath, 0o600);
   return backupPath;
@@ -549,7 +550,7 @@ export async function migrateSingleGatewayToFirstConnection(): Promise<Migration
     return {status: 'skipped-no-config', connectionId: null, backupPath: null, rows: {}, probeOk: null};
   }
 
-  const backupPath = makeBackup();
+  const backupPath = makeBackup('pre-multi-gateway');
   console.log(`[migration] backup at ${backupPath ?? '(none — in-memory DB)'}`);
 
   const connectionId = crypto.randomUUID();
@@ -634,4 +635,221 @@ export async function migrateSingleGatewayToFirstConnection(): Promise<Migration
 
   console.log(`[migration] migrated: connection=${connectionId} name=${name} backup=${backupPath ?? '(none)'}`);
   return {status: 'migrated', connectionId, backupPath, rows: countsAfter, probeOk};
+}
+
+// Stage 6 convergence (item 4) — backfill of pre-migration '' rows.
+//
+// Before multi-gateway there was exactly ONE connection, so every legacy
+// `connection_id = ''` row belongs to the first (earliest-created)
+// connection — no per-row guessing is involved. This stamps those rows
+// to that connection across all 21 device tables (DEVICE_TABLES).
+//
+// Collision: a '' row whose key already exists under the target
+// connection (e.g. an assignment claimed under the real connection
+// while a '' shadow row survived) cannot be stamped — the UNIQUE
+// constraint forbids it. The shadowed '' row is DROPPED: exact-scope
+// readers already prefer the real row, so observable behaviour is
+// preserved, and the drop is counted per table in `dropped`.
+//
+// Idempotency: the settings key multi_gateway_backfill_v1 is set only
+// on success; a re-run is a no-op. `nothing-to-backfill` deliberately
+// does NOT set the marker — '' rows may appear later (e.g. a restore
+// from a pre-migration backup) and must still be backfilled then.
+//
+// Failure = full rollback (single transaction, PRAGMA foreign_keys=OFF,
+// backup first, row counts before/after, zero '' rows, foreign_key_check
+// — the same pattern as migrateSingleGatewayToFirstConnection).
+
+export const BACKFILL_MARKER_KEY = 'multi_gateway_backfill_v1';
+
+export type BackfillStatus =
+  | 'backfilled'
+  | 'already-backfilled'
+  | 'nothing-to-backfill'
+  | 'skipped-no-connections';
+
+export interface BackfillResult {
+  status: BackfillStatus;
+  connectionId: string | null;
+  backupPath: string | null;
+  /** Rows stamped to the target connection, per table. */
+  rows: Record<string, number>;
+  /** Shadowed '' rows dropped on collision, per table. */
+  dropped: Record<string, number>;
+  countsBefore: Record<string, number>;
+  countsAfter: Record<string, number>;
+}
+
+function countEmptyRows(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const {table} of DEVICE_TABLES) {
+    counts[table] = Number(
+      queryOne<{count: number}>(
+        `SELECT COUNT(*) AS count FROM ${quoteIdent(table)} WHERE connection_id = ''`,
+      )?.count ?? 0,
+    );
+  }
+  return counts;
+}
+
+function verifyBackfill(
+  countsBefore: Record<string, number>,
+  dropped: Record<string, number>,
+): Record<string, number> {
+  const countsAfter = countRows();
+  for (const {table} of DEVICE_TABLES) {
+    const expected = countsBefore[table] - (dropped[table] ?? 0);
+    if (countsAfter[table] !== expected) {
+      throw new Error(
+        `Backfill row-count mismatch for ${table}: before=${countsBefore[table]} dropped=${dropped[table] ?? 0} after=${countsAfter[table]}`,
+      );
+    }
+    const untagged = Number(
+      queryOne<{count: number}>(
+        `SELECT COUNT(*) AS count FROM ${quoteIdent(table)} WHERE connection_id = ''`,
+      )?.count ?? 0,
+    );
+    if (untagged > 0) {
+      throw new Error(`Backfill left ${untagged} untagged rows in ${table}`);
+    }
+  }
+  const violations = queryAll<Record<string, unknown>>('PRAGMA foreign_key_check');
+  if (violations.length > 0) {
+    throw new Error(`Backfill foreign_key_check failed: ${JSON.stringify(violations)}`);
+  }
+  return countsAfter;
+}
+
+export function backfillLegacyConnectionIds(): BackfillResult {
+  const emptyResult = (): BackfillResult => ({
+    status: 'skipped-no-connections',
+    connectionId: null,
+    backupPath: null,
+    rows: {},
+    dropped: {},
+    countsBefore: {},
+    countsAfter: {},
+  });
+
+  const markerRaw = getSetting(BACKFILL_MARKER_KEY);
+  if (markerRaw) {
+    let connectionId: string | null = null;
+    try {
+      connectionId = (JSON.parse(markerRaw) as {connection_id?: string}).connection_id ?? null;
+    } catch {
+      // Non-JSON marker value — still means "applied".
+    }
+    console.log('[migration] backfill already applied (marker present)');
+    return {...emptyResult(), status: 'already-backfilled', connectionId};
+  }
+
+  const connectionId = getFirstEnabledConnectionId();
+  if (!connectionId) {
+    console.log('[migration] backfill skipped — no connections in the registry');
+    return emptyResult();
+  }
+
+  const countsBefore = countRows();
+  const emptyBefore = countEmptyRows();
+  const totalEmpty = Object.values(emptyBefore).reduce((a, b) => a + b, 0);
+  if (totalEmpty === 0) {
+    console.log('[migration] backfill: no legacy rows — nothing to do (marker NOT set)');
+    return {
+      ...emptyResult(),
+      status: 'nothing-to-backfill',
+      connectionId,
+      countsBefore,
+      countsAfter: countsBefore,
+    };
+  }
+
+  const backupPath = makeBackup('pre-backfill');
+  console.log(
+    `[migration] backfill: ${totalEmpty} legacy '' rows → first connection ${connectionId} (backup ${backupPath ?? '(none — in-memory DB)'})`,
+  );
+
+  const rows: Record<string, number> = {};
+  const dropped: Record<string, number> = {};
+  let countsAfter: Record<string, number> = {};
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const {table} of DEVICE_TABLES) {
+        if (emptyBefore[table] === 0) {
+          rows[table] = 0;
+          dropped[table] = 0;
+          continue;
+        }
+        let stamped = 0;
+        let droppedInTable = 0;
+        db.exec('SAVEPOINT backfill_table');
+        try {
+          stamped = Number(
+            db
+              .prepare(`UPDATE ${quoteIdent(table)} SET connection_id = ? WHERE connection_id = ''`)
+              .run(connectionId).changes,
+          );
+          db.exec('RELEASE SAVEPOINT backfill_table');
+        } catch (err) {
+          db.exec('ROLLBACK TO SAVEPOINT backfill_table');
+          db.exec('RELEASE SAVEPOINT backfill_table');
+          // Blind stamp collided with a real row under the target
+          // connection: stamp row by row, dropping the shadowed '' rows.
+          const rowids = queryAll<{rowid: number}>(
+            `SELECT rowid FROM ${quoteIdent(table)} WHERE connection_id = ''`,
+          );
+          for (const {rowid} of rowids) {
+            try {
+              stamped += Number(
+                db
+                  .prepare(
+                    `UPDATE ${quoteIdent(table)} SET connection_id = ? WHERE rowid = ? AND connection_id = ''`,
+                  )
+                  .run(connectionId, rowid).changes,
+              );
+            } catch (rowErr) {
+              // node:sqlite reports constraint failures as ERR_SQLITE_ERROR
+              // with the extended code in `errcode` (1555 = UNIQUE,
+              // 2067 = PRIMARYKEY; primary code 19 = SQLITE_CONSTRAINT).
+              // Anything else is a real failure: roll the whole backfill back.
+              const errcode = (rowErr as {errcode?: number}).errcode ?? 0;
+              if ((errcode & 0xff) !== 19) throw rowErr;
+              db.prepare(`DELETE FROM ${quoteIdent(table)} WHERE rowid = ?`).run(rowid);
+              droppedInTable += 1;
+            }
+          }
+        }
+        rows[table] = stamped;
+        dropped[table] = droppedInTable;
+      }
+      countsAfter = verifyBackfill(countsBefore, dropped);
+      setSetting(
+        BACKFILL_MARKER_KEY,
+        JSON.stringify({
+          connection_id: connectionId,
+          backfilled_at: new Date().toISOString(),
+          rows,
+          dropped,
+        }),
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback errors — the original error is reported.
+      }
+      throw err;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys=ON');
+  }
+
+  const stampedTotal = Object.values(rows).reduce((a, b) => a + b, 0);
+  const droppedTotal = Object.values(dropped).reduce((a, b) => a + b, 0);
+  console.log(
+    `[migration] backfill: stamped ${stampedTotal} rows, dropped ${droppedTotal} shadowed rows — marker ${BACKFILL_MARKER_KEY}`,
+  );
+  return {status: 'backfilled', connectionId, backupPath, rows, dropped, countsBefore, countsAfter};
 }

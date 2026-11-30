@@ -1,5 +1,6 @@
 import type {Router} from 'express';
-import {deleteDeviceLocalRows, getAccountAlias, getAccountAliases, listKnownDeviceIds, setAccountAlias} from '../db.ts';
+import {deleteDeviceLocalRows, getAccountAlias, getAccountAliases, getGowaConnection, listKnownDeviceIds, setAccountAlias} from '../db.ts';
+import {GowaError} from '../errors.ts';
 import {
   gowaFetch,
   type GowaDevice,
@@ -12,6 +13,7 @@ import {
   assertDeviceAccess,
   createApiRouter,
   handleRouteError,
+  readRequestConnectionId,
   requireAnyPermission,
   requireAuth,
   requirePermission,
@@ -21,10 +23,13 @@ import {decodeRouteParam} from '../security.ts';
 import {resolveAccountDisplayName} from '../services/chat-sync.ts';
 import {listDevicesForAllConnections} from '../services/connection-device-list.ts';
 import {
+  buildLiveDeviceIndex,
   getConnectionDisplayName,
+  listEnabledConnectionTargets,
   resolveConnectionForDeviceDelete,
   resolveDefaultConnectionId,
   resolveRoutingConnectionId,
+  resolveWriteConnectionIdStrict,
 } from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
@@ -217,14 +222,40 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         });
         return;
       }
-      const body = req.body as {device_id?: unknown; display_name?: unknown};
+      const body = req.body as {device_id?: unknown; display_name?: unknown; connection_id?: unknown};
       const deviceId = typeof body.device_id === 'string' ? body.device_id.trim() : '';
       const displayName = typeof body.display_name === 'string' ? body.display_name.trim() : '';
       try {
-        // Phase 3: a new device is created on the default connection
-        // (the connection chooser lands in phase 6); its alias is
-        // recorded scoped to that connection so it resolves there.
-        const connectionId = resolveDefaultConnectionId();
+        // Stage 6 (F6): the device is created on ONE chosen connection.
+        // An explicit connection_id must exist and be enabled; without one,
+        // a single enabled connection is used, and several enabled
+        // connections make the choice mandatory (400) — never a guess.
+        const requestedConnectionId =
+          typeof body.connection_id === 'string' ? body.connection_id.trim() : '';
+        let connectionId: string;
+        if (requestedConnectionId) {
+          const target = getGowaConnection(requestedConnectionId);
+          if (!target) {
+            throw new GowaError(404, 'CONNECTION_NOT_FOUND', 'الاتصال المحدد غير موجود');
+          }
+          if (!target.enabled) {
+            throw new GowaError(400, 'CONNECTION_DISABLED', 'الاتصال المحدد معطّل');
+          }
+          connectionId = target.id;
+        } else {
+          const enabled = listEnabledConnectionTargets();
+          if (enabled.length === 0) {
+            throw new GowaError(400, 'NO_ENABLED_CONNECTIONS', 'لا يوجد اتصال مفعّل لإنشاء الحساب عليه');
+          }
+          if (enabled.length > 1) {
+            throw new GowaError(
+              400,
+              'CONNECTION_REQUIRED',
+              'يرجى تحديد الاتصال الذي سيتم إنشاء الحساب عليه',
+            );
+          }
+          connectionId = enabled[0]!.id;
+        }
         const created = await gowaFetch<GowaDevice>('/devices', {
           method: 'POST',
           connectionId,
@@ -240,6 +271,8 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
           message: 'تم إضافة الحساب بنجاح',
           results: {
             ...created,
+            connection_id: connectionId,
+            connection_name: getConnectionDisplayName(connectionId),
             alias: displayName,
             resolved_name: displayName || created?.display_name || created?.id,
           },
@@ -257,14 +290,19 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.id);
+        // Stage 6 convergence: aliases are per (connection, device) —
+        // resolve strictly (400 on an ambiguous device without a
+        // connection) and check + write that scope only.
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         const body = req.body as {alias?: unknown};
         const alias = typeof body.alias === 'string' ? body.alias.trim() : '';
-        const aliases = setAccountAlias(deviceId, alias);
+        const aliases = setAccountAlias(deviceId, alias, connectionId);
         res.json({
           code: 'SUCCESS',
           message: 'تم تحديث اسم عرض الحساب',
-          results: {device_id: deviceId, alias: aliases[deviceId] ?? ''},
+          results: {device_id: deviceId, alias: aliases[`${connectionId}::${deviceId}`] ?? aliases[deviceId] ?? ''},
         });
       } catch (err) {
         handleRouteError(res, err);
@@ -280,13 +318,37 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        // Phase 3: the gateway delete goes to the same connection the
-        // local cleanup targets (earliest-created when ambiguous —
-        // the documented transitional guess, see gateway-binding.ts).
-        const connectionId = resolveConnectionForDeviceDelete(deviceId);
+        // Stage 6 convergence (item 2): resolve the delete target from
+        // the live index first — a device unknown everywhere 404s
+        // (DEVICE_CONNECTION_UNKNOWN) before any gateway is touched. An
+        // explicit ?connection_id= is strict, and a locally-known device
+        // on several connections without one is 400
+        // DEVICE_CONNECTION_AMBIGUOUS — never a silent pick of one
+        // connection's copy. The access check is re-run against the
+        // resolved connection, so an agent holding (A,d1) cannot delete
+        // the (B,d1) copy.
+        const requestedConnectionId =
+          typeof req.query.connection_id === 'string' ? req.query.connection_id.trim() : '';
+        const liveIndex =
+          typeof wsBridge.listUpstreamConnections === 'function'
+            ? buildLiveDeviceIndex(wsBridge.listUpstreamConnections())
+            : undefined;
+        const connectionId = resolveConnectionForDeviceDelete(
+          deviceId,
+          requestedConnectionId || undefined,
+          liveIndex,
+        );
+        if (connectionId === null) {
+          throw new GowaError(
+            404,
+            'DEVICE_CONNECTION_UNKNOWN',
+            `لا يوجد اتصال معروف للجهاز ${deviceId || '؟'}`,
+          );
+        }
+        assertDeviceAccess(req.user, deviceId, connectionId);
         await gowaFetch(`/devices/${encodeURIComponent(deviceId)}`, {
           method: 'DELETE',
-          connectionId: connectionId ?? resolveDefaultConnectionId(),
+          connectionId,
         });
         // Phase 2 (multi-gateway, specs/registry.md task 2.6): after the
         // gateway delete, drop the local rows that make this device
@@ -301,9 +363,8 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         if (connectionId !== null) {
           deleteDeviceLocalRows(connectionId, deviceId);
         }
-        // Phase 4: the device was deleted from this connection only
-        // (the default when its connection is unknown).
-        wsBridge.resetConnection(connectionId ?? resolveDefaultConnectionId());
+        // Phase 4: the device was deleted from this connection only.
+        wsBridge.resetConnection(connectionId);
         res.json({code: 'SUCCESS', message: 'تم حذف الحساب'});
       } catch (err) {
         handleRouteError(res, err);
@@ -318,15 +379,24 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.id);
+        // Stage 6 convergence (3b): resolve the connection strictly
+        // (400 on an ambiguous device without one) and check + call
+        // that scope only. The qr_link carries the connection so the
+        // qr-image fetch resolves to the same gateway.
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         const qr = await gowaFetch<GowaLoginQr>(`/devices/${encodeURIComponent(deviceId)}/login`, {
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId,
         });
         const qrRoute = `/api/devices/${encodeURIComponent(deviceId)}/qr-image`;
         const lifetime = Math.max(1, Math.min(300, Number(qr.qr_duration) || 30));
+        const signedQrLink = buildGowaAssetUrl(qrRoute, deviceId, '', qr.qr_link, lifetime * 1000);
         res.json({code: 'SUCCESS', message: 'ok', results: {
           ...qr,
-          qr_link: buildGowaAssetUrl(qrRoute, deviceId, '', qr.qr_link, lifetime * 1000),
+          qr_link: signedQrLink
+            ? `${signedQrLink}&connection_id=${encodeURIComponent(connectionId)}`
+            : signedQrLink,
         }});
       } catch (err) {
         handleRouteError(res, err);
@@ -342,6 +412,8 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         const body = req.body as {phone?: unknown};
         const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
         if (!phone) {
@@ -350,7 +422,7 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         }
         const code = await gowaFetch<GowaPairCode>(
           `/devices/${encodeURIComponent(deviceId)}/login/code`,
-          {method: 'POST', connectionId: resolveRoutingConnectionId(deviceId), query: {phone}},
+          {method: 'POST', connectionId, query: {phone}},
         );
         res.json({code: 'SUCCESS', message: 'ok', results: code});
       } catch (err) {
@@ -367,9 +439,11 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/logout`, {
           method: 'POST',
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId,
         });
         res.json({code: 'SUCCESS', message: 'تم تسجيل خروج الحساب'});
       } catch (err) {
@@ -386,9 +460,11 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/reconnect`, {
           method: 'POST',
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId,
         });
         res.json({code: 'SUCCESS', message: 'تم إرسال طلب إعادة الاتصال'});
       } catch (err) {
@@ -405,9 +481,11 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         const status = await gowaFetch<GowaDeviceStatus>(
           `/devices/${encodeURIComponent(deviceId)}/status`,
-          {connectionId: resolveRoutingConnectionId(deviceId)},
+          {connectionId},
         );
         res.json({code: 'SUCCESS', message: 'ok', results: status});
       } catch (err) {
@@ -424,8 +502,10 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        assertDeviceAccess(req.user, deviceId, connectionId);
         const qrRoute = `/api/devices/${encodeURIComponent(deviceId)}/qr-image`;
-        await sendGowaAsset(req, res, qrRoute, deviceId, '');
+        await sendGowaAsset(req, res, qrRoute, deviceId, '', connectionId);
       } catch (err) {
         handleRouteError(res, err);
       }

@@ -42,13 +42,17 @@ export function recordMessageReaction(
   chatJid: string,
   messageId: string,
   reaction: CachedReactionLike,
+  // Stage 6 (F1): the connection the reaction arrived on (WS sub-relay
+  // or the verifying webhook route). '' is the pre-migration scope only.
+  connectionId = '',
 ) {
   chatJid = normalizeWhatsAppJid(chatJid) || chatJid;
-  if (!storeMessageReaction(deviceId, chatJid, messageId, reaction)) return null;
+  if (!storeMessageReaction(deviceId, chatJid, messageId, reaction, connectionId)) return null;
   return {
     code: 'MESSAGE_REACTION',
     message: 'reaction',
     device_id: deviceId,
+    ...(connectionId ? {connection_id: connectionId} : {}),
     result: {chat_jid: chatJid, message_id: messageId, ...reaction},
   };
 }

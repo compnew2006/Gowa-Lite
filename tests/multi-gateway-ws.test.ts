@@ -355,10 +355,13 @@ describe('multi-gateway-ws (phase 4)', () => {
     const scopedUser = {allowed_device_ids: [`${connAId}::d1`]} as never;
     assert.equal(hasDeviceAccess(scopedUser, 'd1', connAId), true);
     assert.equal(hasDeviceAccess(scopedUser, 'd1', connBId), false);
-    // Transitional bare entries still match (phase 6 makes the list
-    // composite); an unrestricted user passes everywhere.
+    // Stage 6 (F2): the bare fallback is gone — a bare entry no longer
+    // grants a NAMED connection; it only matches the legacy '' scope
+    // (and the connection-unaware any-pair check).
     const bareUser = {allowed_device_ids: ['d1']} as never;
-    assert.equal(hasDeviceAccess(bareUser, 'd1', connBId), true);
+    assert.equal(hasDeviceAccess(bareUser, 'd1', connBId), false);
+    assert.equal(hasDeviceAccess(bareUser, 'd1', ''), true);
+    assert.equal(hasDeviceAccess(bareUser, 'd1'), true);
     assert.equal(hasDeviceAccess({allowed_device_ids: []} as never, 'd1', connBId), true);
   });
 
@@ -492,10 +495,18 @@ describe('multi-gateway-ws (phase 4)', () => {
     assert.equal(dbMod.getAccountAlias('d2-conn-b', connBId), '');
   });
 
-  it('4.4 creating a device on the default connection resets A only (route level)', async () => {
+  // Stage 6 (F6): device creation requires an explicit connection when
+  // more than one is enabled — the old "default connection" behaviour is
+  // gone, so the test chooses A explicitly and still asserts only A's
+  // sockets reset.
+  it('4.4 creating a device on connection A resets A only (route level)', async () => {
     const closedA = pair.a.closedUpstreamCount;
     const closedB = pair.b.closedUpstreamCount;
-    const {status, json} = await api('/api/devices', 'POST', {device_id: 'd-new-a', display_name: 'New A'});
+    const {status, json} = await api('/api/devices', 'POST', {
+      device_id: 'd-new-a',
+      display_name: 'New A',
+      connection_id: connAId,
+    });
     assert.equal(status, 201, JSON.stringify(json));
     await waitFor(() => pair.a.closedUpstreamCount > closedA, 'A sockets close on create');
     await waitFor(() => pair.a.upstreamSocketCount() === 3, 'A gains the new device socket');

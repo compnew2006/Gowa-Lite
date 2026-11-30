@@ -121,6 +121,10 @@ describe('gateway-connections-api', () => {
         resetAndReconnect: () => {
           resetCalls += 1;
         },
+        // Stage 6 (F4): the routes now reset one connection at a time.
+        resetConnection: () => {
+          resetCalls += 1;
+        },
       }),
     );
     httpServer = app.listen(0, '127.0.0.1');

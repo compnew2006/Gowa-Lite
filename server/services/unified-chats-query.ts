@@ -1,13 +1,21 @@
 import type {PublicUser} from '../db.ts';
 import {GowaError} from '../gowa-client.ts';
-import {hasDeviceAccess, hasPermission, isAdminSubject} from '../rbac.ts';
+import {hasDeviceAccess, hasPermission, isAdminSubject, parseDeviceAccessEntry} from '../rbac.ts';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {normalizePhoneQueryForGowa} from './chat-sync.ts';
 import type {UnifiedChatTab} from './chat-lifecycle.ts';
 
 const VALID_UNIFIED_TABS = new Set<UnifiedChatTab>(['all', 'me', 'open', 'pending', 'closed']);
 
 export interface ParsedUnifiedChatsQuery {
+  /** Scoped `connection::device` keys requested (new pair-based filter). */
   selectedDeviceSet: Set<string>;
+  /**
+   * Bare device ids requested (legacy clients): they match the device on
+   * every connection the user may see — the old behaviour, kept for
+   * backward compatibility. New UI sends scoped keys instead.
+   */
+  selectedBareDeviceIds: Set<string>;
   rawSearch: string;
   search: string;
   isSearchMode: boolean;
@@ -70,14 +78,36 @@ export function parseUnifiedChatsQuery(
   }
 
   const selectedDeviceSet = new Set<string>();
+  const selectedBareDeviceIds = new Set<string>();
   if (filterDeviceIdsRaw) {
     for (const part of filterDeviceIdsRaw.split(',')) {
       const clean = part.trim();
-      if (clean) selectedDeviceSet.add(clean);
+      if (!clean) continue;
+      // Stage 6 (F2/F5): a `connection::device` entry is an exact pair;
+      // a bare id keeps the legacy "every connection" meaning.
+      if (clean.includes('::')) {
+        const pair = parseDeviceAccessEntry(clean);
+        if (pair.deviceId) selectedDeviceSet.add(scopedDeviceKey(pair.connectionId, pair.deviceId));
+      } else {
+        selectedBareDeviceIds.add(clean);
+      }
     }
   }
-  if (filterDeviceId) selectedDeviceSet.add(filterDeviceId);
-  for (const requestedId of selectedDeviceSet) {
+  if (filterDeviceId) {
+    if (filterDeviceId.includes('::')) {
+      const pair = parseDeviceAccessEntry(filterDeviceId);
+      if (pair.deviceId) selectedDeviceSet.add(scopedDeviceKey(pair.connectionId, pair.deviceId));
+    } else {
+      selectedBareDeviceIds.add(filterDeviceId);
+    }
+  }
+  for (const key of selectedDeviceSet) {
+    const pair = parseDeviceAccessEntry(key);
+    if (!hasDeviceAccess(user, pair.deviceId, pair.connectionId)) {
+      throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
+    }
+  }
+  for (const requestedId of selectedBareDeviceIds) {
     if (!hasDeviceAccess(user, requestedId)) {
       throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
     }
@@ -85,6 +115,7 @@ export function parseUnifiedChatsQuery(
 
   return {
     selectedDeviceSet,
+    selectedBareDeviceIds,
     rawSearch,
     search,
     isSearchMode: Boolean(rawSearch.trim()),

@@ -4,6 +4,7 @@ import {GowaError} from '../errors.ts';
 import {hasPermission} from '../rbac.ts';
 import {assignChat, releaseChat} from './chat-lifecycle-assign.ts';
 import {closeChat, reopenChat} from './chat-lifecycle-close.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {buildLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 import type {ChatLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 
@@ -11,6 +12,10 @@ export interface BulkLifecycleItem {
   device_id: string;
   chat_jid: string;
   cached_title?: string;
+  // Stage 6 (F2/F3): per-item connection; when absent it is resolved
+  // per item below (single known connection) so the write never forks a
+  // shadow '' row for a real-scoped assignment.
+  connection_id?: string;
 }
 
 export function bulkChatLifecycle(
@@ -46,17 +51,19 @@ export function bulkChatLifecycle(
   const seen = new Set<string>();
   for (const rawItem of itemsRaw) {
     if (typeof rawItem !== 'object' || rawItem === null) continue;
-    const itemObj = rawItem as {device_id?: unknown; chat_jid?: unknown; cached_title?: unknown};
+    const itemObj = rawItem as {device_id?: unknown; chat_jid?: unknown; cached_title?: unknown; connection_id?: unknown};
     const dev = typeof itemObj.device_id === 'string' ? itemObj.device_id.trim() : '';
     const jid = typeof itemObj.chat_jid === 'string' ? itemObj.chat_jid.trim() : '';
     if (!dev || !jid) continue;
-    const key = `${dev}::${jid}`;
+    const conn = typeof itemObj.connection_id === 'string' ? itemObj.connection_id.trim() : '';
+    const key = `${conn}::${dev}::${jid}`;
     if (seen.has(key)) continue;
     seen.add(key);
     deduped.push({
       device_id: dev,
       chat_jid: jid,
       cached_title: typeof itemObj.cached_title === 'string' ? itemObj.cached_title : undefined,
+      connection_id: conn || undefined,
     });
   }
 
@@ -69,27 +76,36 @@ export function bulkChatLifecycle(
 
   for (const item of deduped) {
     try {
+      // Stage 6 (F3 follow-up): resolve the item's connection here — an
+      // unresolved '' would miss a real-scoped row and fork a shadow
+      // assignment. Ambiguity is a per-item failure, not a whole-request
+      // failure (caught below).
+      const connectionId = resolveRoutingConnectionId(item.device_id, item.connection_id);
       let res: {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent};
       if (action === 'close') {
         res = closeChat(actor, item.device_id, item.chat_jid, {
           reason: options?.reason,
           cachedTitle: item.cached_title,
+          connectionId,
         });
       } else if (action === 'release') {
         res = releaseChat(actor, item.device_id, item.chat_jid, {
           note: options?.note,
           cachedTitle: item.cached_title,
+          connectionId,
         });
       } else if (action === 'reopen') {
         res = reopenChat(actor, item.device_id, item.chat_jid, {
           note: options?.note,
           cachedTitle: item.cached_title,
+          connectionId,
         });
       } else {
         const targetId = options?.assignedUserId === undefined ? null : options.assignedUserId;
         res = assignChat(actor, item.device_id, item.chat_jid, targetId, {
           note: options?.note,
           cachedTitle: item.cached_title,
+          connectionId,
         });
       }
       succeeded.push({

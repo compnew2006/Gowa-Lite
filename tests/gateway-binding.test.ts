@@ -149,4 +149,20 @@ describe('gateway-binding', () => {
       'd1 on conn-b must be listed',
     );
   });
+
+  it('device delete: an ambiguous device without a connection is 400, never the earliest-created guess', () => {
+    assert.throws(
+      () => binding.resolveConnectionForDeviceDelete('d1'),
+      (err: unknown) => {
+        const coded = err as {code?: unknown; status?: unknown; details?: {connections?: unknown}};
+        assert.equal(coded.code, 'DEVICE_CONNECTION_AMBIGUOUS');
+        assert.equal(coded.status, 400);
+        assert.deepEqual(coded.details?.connections, ['conn-a', 'conn-b']);
+        return true;
+      },
+    );
+    assert.equal(binding.resolveConnectionForDeviceDelete('d1', 'conn-b'), 'conn-b');
+    assert.equal(binding.resolveConnectionForDeviceDelete('single'), 'conn-a');
+    assert.equal(binding.resolveConnectionForDeviceDelete('no-such-device'), null);
+  });
 });

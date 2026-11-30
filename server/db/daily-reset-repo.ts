@@ -6,6 +6,7 @@ const DEFAULT_RESET_HOUR = 2;
 
 export interface DailyResetSettings {
   device_id: string;
+  connection_id: string;
   enabled: boolean;
   reset_hour: number;
   timezone: string;
@@ -17,6 +18,7 @@ export interface DailyResetSettings {
 
 export interface DailyResetResult {
   device_id: string;
+  connection_id?: string;
   reset_count: number;
   chat_jids: string[];
   run_at: string;
@@ -25,6 +27,7 @@ export interface DailyResetResult {
 }
 
 interface DailyResetRow {
+  connection_id: string;
   device_id: string;
   enabled: number;
   reset_hour: number;
@@ -41,7 +44,7 @@ interface TargetAssignedChatRow {
   assigned_user_name: string | null;
 }
 
-const DAILY_RESET_COLUMNS = `device_id, enabled, reset_hour, timezone, last_run_date,
+const DAILY_RESET_COLUMNS = `connection_id, device_id, enabled, reset_hour, timezone, last_run_date,
   last_run_at, last_reset_count, updated_at`;
 
 function getDailyResetRow(deviceId: string, connectionId = ''): DailyResetRow | undefined {
@@ -60,6 +63,7 @@ export function listEnabledDailyResets(): DailyResetSettings[] {
 
 function hydrateDailyResetRow(row: DailyResetRow): DailyResetSettings {
   return {
+    connection_id: row.connection_id ?? '',
     device_id: row.device_id,
     enabled: Boolean(row.enabled),
     reset_hour: Number(row.reset_hour),
@@ -80,6 +84,7 @@ export function getDailyResetSettings(rawDeviceId: string, connectionId = ''): D
 
   if (!row) {
     return {
+      connection_id: connectionId,
       device_id: deviceId,
       enabled: false,
       reset_hour: DEFAULT_RESET_HOUR,
@@ -284,6 +289,7 @@ export function resetAssignedChatsForDevice(
 
     return {
       device_id: deviceId,
+      connection_id: connectionId,
       reset_count: targets.length,
       chat_jids: chatJids,
       run_at: nowIso,

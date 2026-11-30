@@ -156,20 +156,39 @@ export function requireAnyPermission(keys: string[]) {
   };
 }
 
+/**
+ * Stage 6 (F2): the connection may come from `?connection_id=` (GET) or
+ * the JSON body (POST) — the device-scoped routes accept it in both
+ * places. When it is absent the check is the any-connection one in
+ * `hasDeviceAccess`; routes that must be exact resolve it first
+ * (see `resolveWriteConnectionIdStrict`).
+ */
+export function readRequestConnectionId(req: AuthedRequest): string | undefined {
+  const fromQuery = typeof req.query?.connection_id === 'string' ? req.query.connection_id.trim() : '';
+  if (fromQuery) return fromQuery;
+  const body = req.body as {connection_id?: unknown} | undefined;
+  const fromBody = typeof body?.connection_id === 'string' ? body.connection_id.trim() : '';
+  return fromBody || undefined;
+}
+
 export function requireDeviceParamAccess(req: AuthedRequest, res: Response, next: NextFunction): void {
   try {
-    assertDeviceAccess(req.user, decodeRouteParam(req.params.deviceId));
+    assertDeviceAccess(req.user, decodeRouteParam(req.params.deviceId), readRequestConnectionId(req));
     next();
   } catch (err) {
     handleRouteError(res, err);
   }
 }
 
-export function assertDeviceAccess(user: PublicUser | undefined, deviceId: string): void {
+export function assertDeviceAccess(
+  user: PublicUser | undefined,
+  deviceId: string,
+  connectionId?: string,
+): void {
   if (!user) {
     throw new GowaError(401, 'UNAUTHORIZED', 'يرجى تسجيل الدخول للمتابعة');
   }
-  if (!hasDeviceAccess(user, deviceId)) {
+  if (!hasDeviceAccess(user, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 }

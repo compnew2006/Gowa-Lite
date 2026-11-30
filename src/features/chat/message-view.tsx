@@ -75,7 +75,7 @@ export function MessageView({
   alwaysShowBack?: boolean;
   embeddedInGroup?: boolean;
   otherAccounts?: OtherAccountRef[];
-  onSwitchAccount?: (deviceId: string, jid: string) => void;
+  onSwitchAccount?: (deviceId: string, jid: string, connectionId?: string) => void;
 }) {  const {lang, t} = useI18n();
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');

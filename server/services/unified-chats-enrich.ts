@@ -77,8 +77,8 @@ export async function runInitialUnreadCatchup(params: {
   // cached customer message is newer than the close reopens even when its
   // watermark already advanced (needs_catchup = 0). The helper short-circuits
   // on one indexed assignment read for non-closed chats.
-  const onRatingRecorded = (deviceId: string): void => {
-    wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId));
+  const onRatingRecorded = (deviceId: string, connectionId = ''): void => {
+    wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId, connectionId));
   };
   for (const chat of pagedChats) {
     const reopened = evaluateCachedCustomerMessageReopen(chat.device_id, chat.jid, {
@@ -114,7 +114,7 @@ export async function runInitialUnreadCatchup(params: {
     .filter(
       (item) =>
         onlineDeviceSet.has(scopedDeviceKey(item.connection_id, item.device_id)) &&
-        hasDeviceAccess(user, item.device_id),
+        hasDeviceAccess(user, item.device_id, item.connection_id),
     )
     .slice(0, 10);
 
@@ -134,7 +134,7 @@ export async function runInitialUnreadCatchup(params: {
           const {device_id: deviceId, chat_jid: chatJid} = changed;
           const ratings: GowaMessageInfo[] = [];
           const ordinary: GowaMessageInfo[] = [];
-          let waitingForRating = hasPendingChatCloseRating(chatJid, deviceId);
+          let waitingForRating = hasPendingChatCloseRating(chatJid, deviceId, changed.connection_id);
           let latestCustomerMs = 0;
           const ordered = latest.data.map((msg) => ({msg, ms: parseTimestampMs(msg.timestamp)}))
             .sort((a, b) => a.ms - b.ms);
@@ -146,12 +146,12 @@ export async function runInitialUnreadCatchup(params: {
             const rating = captureChatCloseRating(deviceId, chatJid, {
               id: msg.id, text: msg.content ?? '', mediaType: msg.media_type,
               timestampMs: ms, contextMetadata: msg.context_metadata,
-            }, msg.sender_display_name);
+            }, msg.sender_display_name, changed.connection_id);
             if (rating) {
               ratings.push(msg);
               if (rating === 'recorded') {
                 waitingForRating = false;
-                wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId));
+                wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId, changed.connection_id));
               }
               continue;
             }
@@ -223,7 +223,7 @@ export async function resolveMissingChatMessagePresence(params: {
     if (parseTimestampMs(chat.last_message_time) <= 0) return false;
     return (
       onlineDeviceSet.has(scopedDeviceKey(chat.connection_id, chat.device_id)) &&
-      hasDeviceAccess(user, chat.device_id)
+      hasDeviceAccess(user, chat.device_id, chat.connection_id)
     );
   });
   if (unknownChats.length === 0) return;

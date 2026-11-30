@@ -2,7 +2,7 @@ import {withImmediateTransaction, type PublicUser} from '../db.ts';
 import {
   defaultChatAssignment,
   insertChatLifecycleEventRow,
-  readChatAssignmentRow,
+  readChatAssignmentRowWithFallback,
   resolveKnownChatActivityMs,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
@@ -17,18 +17,20 @@ export function closeChat(
   actor: PublicUser,
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {reason?: string; cachedTitle?: string},
+  options?: {reason?: string; cachedTitle?: string; connectionId?: string},
 ): {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent} {
   if (!hasPermission(actor, 'chats', 'close')) {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إغلاق المحادثات');
   }
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  if (!hasDeviceAccess(actor, deviceId)) {
+  const connectionId = options?.connectionId ?? '';
+  if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? connectionId;
     const supervisor = hasSupervisorView(actor);
 
     if (existing?.status === 'closed') {
@@ -55,6 +57,7 @@ export function closeChat(
       deviceId,
       chatJid,
       existing?.last_activity_ms ?? 0,
+      writeConnectionId,
     );
     const cachedTitle = (options?.cachedTitle ?? '').trim() || existing?.cached_title || '';
 
@@ -70,6 +73,7 @@ export function closeChat(
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: 'closed',
       assignedUserId: null,
       assignedAt: null,
@@ -85,6 +89,7 @@ export function closeChat(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType: 'closed',
       actorUserId: actor.id,
       actorName: actor.display_name,
@@ -99,7 +104,7 @@ export function closeChat(
       ratedUserId,
       ratedUserName,
       closedByUserId: actor.id,
-    });
+    }, writeConnectionId);
     return {assignment, event};
   });
 }
@@ -108,32 +113,35 @@ export function reopenChat(
   actor: PublicUser,
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {assignToSelf?: boolean; note?: string; cachedTitle?: string},
+  options?: {assignToSelf?: boolean; note?: string; cachedTitle?: string; connectionId?: string},
 ): {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent} {
   if (!hasPermission(actor, 'chats', 'close')) {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إعادة فتح المحادثات');
   }
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  if (!hasDeviceAccess(actor, deviceId)) {
+  const connectionId = options?.connectionId ?? '';
+  if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? connectionId;
     if (!existing || existing.status !== 'closed') {
       return {assignment: existing ?? defaultChatAssignment(deviceId, chatJid)};
     }
 
-    expireChatCloseRatings(deviceId, chatJid);
+    expireChatCloseRatings(deviceId, chatJid, writeConnectionId);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const shouldClaim = Boolean(options?.assignToSelf) && hasPermission(actor, 'chats', 'assign');
-    const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, existing.last_activity_ms);
+    const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, existing.last_activity_ms, writeConnectionId);
     const cachedTitle = (options?.cachedTitle ?? '').trim() || existing.cached_title || '';
 
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: shouldClaim ? 'open' : 'pending',
       assignedUserId: shouldClaim ? actor.id : null,
       assignedAt: shouldClaim ? nowIso : null,
@@ -149,6 +157,7 @@ export function reopenChat(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType: 'reopened',
       actorUserId: actor.id,
       actorName: actor.display_name,

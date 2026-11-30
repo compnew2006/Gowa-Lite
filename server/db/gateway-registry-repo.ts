@@ -171,6 +171,20 @@ export function listGowaConnections(): GowaConnection[] {
   ).map(toPublicConnection);
 }
 
+/**
+ * Stage 6 (F2): the earliest-created connection — the same "first
+ * connection" the phase-2 migration stamped pre-existing rows with.
+ * Bare device ids typed into user allow-lists are stamped with it at
+ * write time (auth-repo), so a single-gateway deployment keeps working
+ * exactly as before while multi-gateway grants stay exact pairs.
+ */
+export function getFirstGowaConnection(): GowaConnection | null {
+  const row = queryOne<GowaConnectionRow>(
+    `SELECT ${PUBLIC_COLUMNS} FROM gowa_connections ORDER BY created_at ASC, id ASC LIMIT 1`,
+  );
+  return row ? toPublicConnection(row) : null;
+}
+
 export function getGowaConnection(id: string): GowaConnection | null {
   const row = queryOne<GowaConnectionRow>(
     `SELECT ${PUBLIC_COLUMNS} FROM gowa_connections WHERE id = ?`,

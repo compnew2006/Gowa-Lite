@@ -135,6 +135,11 @@ export function buildGowaAssetUrl(
 
 export async function sendGowaAsset(
   req: Request, res: Response, route: string, deviceId: string, chatJid: string,
+  // Stage 6 convergence: the connection the asset lives on. '' resolves
+  // from the device (legacy behaviour); callers that resolved the
+  // connection strictly (qr-image) pass it so a (B,d1) asset is never
+  // served from the (A,d1) gateway.
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<void> {
   const {path, expires, signature} = req.query;
   const expiresAt = typeof expires === 'string' ? Number(expires) : NaN;
@@ -144,7 +149,7 @@ export async function sendGowaAsset(
     throw new GowaError(403, 'ASSET_FORBIDDEN', 'رابط الملف غير مصرح به أو انتهت صلاحيته');
   }
 
-  const asset = await fetchGowaAssetCached(deviceId, path);
+  const asset = await fetchGowaAssetCached(deviceId, path, connectionId);
   const safeHeaders = buildSafeMediaHeaders(asset.contentType, asset.filename);
   const totalLength = asset.buffer.byteLength;
   res.setHeader('Content-Type', asset.contentType);

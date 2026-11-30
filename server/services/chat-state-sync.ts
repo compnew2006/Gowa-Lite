@@ -9,10 +9,13 @@ import {trySyncRemoteChatState} from './gowa-guards.ts';
  */
 export async function applyChatStateWithRemoteSync<T>(params: {
   deviceId: string;
+  // Stage 6 (F3): the route's strictly resolved connection — the remote
+  // sync must hit the same gateway the local write lands on.
+  connectionId?: string;
   path: string;
   body: Record<string, unknown>;
   applyLocal: () => T;
 }): Promise<{local: T; syncedRemote: boolean}> {
-  const syncedRemote = await trySyncRemoteChatState(params.deviceId, params.path, params.body);
+  const syncedRemote = await trySyncRemoteChatState(params.deviceId, params.path, params.body, params.connectionId);
   return {local: params.applyLocal(), syncedRemote};
 }

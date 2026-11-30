@@ -10,7 +10,11 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Switch} from '@/components/ui/switch';
 import {DeviceAccessSelector} from '@/features/users/device-access-selector';
-import {validateDeviceAccessSelection, type DeviceAccessMode} from '@/features/users/device-access-helpers';
+import {
+  preferredDeviceAccessIds,
+  validateDeviceAccessSelection,
+  type DeviceAccessMode,
+} from '@/features/users/device-access-helpers';
 import type {EditFields} from '@/features/users/user-dialog-types';
 import type {User} from '@/api/types';
 import {toApiError} from '@/lib/http';
@@ -29,7 +33,7 @@ export function EditUserDialog({
   const {t} = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const initialIds = editingUser.allowed_device_ids ?? [];
+  const initialIds = preferredDeviceAccessIds(editingUser);
   const [editName, setEditName] = useState(editingUser.display_name);
   const [editRoleId, setEditRoleId] = useState<number | ''>(editingUser.role_id);
   const [editDeviceMode, setEditDeviceMode] = useState<DeviceAccessMode>(initialIds.length ? 'specific' : 'all');

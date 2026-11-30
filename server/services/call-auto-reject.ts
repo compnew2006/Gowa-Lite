@@ -58,7 +58,10 @@ export function getCallAutoRejectMessage(deviceId: string): {
   return {replyMessage: clean, isCustom: true};
 }
 
-export function getCallAutoRejectSettings(deviceId: string): CallAutoRejectSettings {
+// Stage 6 (F1 follow-up): the enable/message settings are global keys,
+// but the recent log is scoped — read it under the caller's connection so
+// a log written by the webhook on the real connection is visible here.
+export function getCallAutoRejectSettings(deviceId: string, connectionId = ''): CallAutoRejectSettings {
   const {replyMessage, isCustom} = getCallAutoRejectMessage(deviceId);
   return {
     device_id: deviceId,
@@ -67,13 +70,14 @@ export function getCallAutoRejectSettings(deviceId: string): CallAutoRejectSetti
     reply_message: replyMessage,
     default_message: DEFAULT_CALL_AUTO_REJECT_MESSAGE,
     is_custom_message: isCustom,
-    recent: listRecentCallRejections(deviceId),
+    recent: listRecentCallRejections(deviceId, connectionId),
   };
 }
 
 export function updateCallAutoRejectSettings(
   deviceId: string,
   patch: {enabled?: boolean; reply_message?: string; reset_message?: boolean},
+  connectionId = '',
 ): CallAutoRejectSettings {
   if (patch.enabled !== undefined) {
     setSetting(enabledSettingKey(deviceId), String(patch.enabled));
@@ -88,7 +92,7 @@ export function updateCallAutoRejectSettings(
       setSetting(messageSettingKey(deviceId), clean);
     }
   }
-  return getCallAutoRejectSettings(deviceId);
+  return getCallAutoRejectSettings(deviceId, connectionId);
 }
 
 const CALL_OFFER_CODES = new Set([
@@ -159,6 +163,10 @@ function extractCallOfferDetails(rawPayload: unknown): {
   };
 }
 
+// Stage 6 (F1 follow-up): the connection is stamped by the caller (the
+// webhook route verifies it, the relay stamps it) — never inferred. The
+// idempotency row, the cached reply and the log all land under it, so a
+// later fetch under the same resolved connection sees the reply.
 export async function handleIncomingCallOffer(
   deviceId: string,
   rawPayload: unknown,
@@ -168,6 +176,7 @@ export async function handleIncomingCallOffer(
     device_id: string;
     result: unknown;
   }) => void,
+  connectionId = '',
 ): Promise<CallAutoRejectLogEntry | null> {
   if (!deviceId || !isCallAutoRejectEnabled(deviceId)) {
     return null;
@@ -182,7 +191,7 @@ export async function handleIncomingCallOffer(
   const createdAt = new Date(nowMs).toISOString();
 
   // Atomic idempotency across Webhook + WebSocket replays
-  if (!beginCallRejection(deviceId, details, createdAt, nowMs)) return null;
+  if (!beginCallRejection(deviceId, details, createdAt, nowMs, connectionId)) return null;
 
   let rejectStatus: CallRejectStatus = details.autoRejected ? 'already_rejected' : 'pending';
   if (!details.autoRejected) {
@@ -196,7 +205,7 @@ export async function handleIncomingCallOffer(
       await gowaFetch('/call/reject', {
         method: 'POST',
         deviceId,
-        connectionId: resolveRoutingConnectionId(deviceId),
+        connectionId: connectionId || resolveRoutingConnectionId(deviceId),
         timeoutMs: 5_000,
         body: {
           caller_jid: gatewayCallerJid,
@@ -210,9 +219,12 @@ export async function handleIncomingCallOffer(
   }
 
   const {replyMessage} = getCallAutoRejectMessage(deviceId);
+  // Stage 6 convergence: the block check must read the same scope the
+  // reject action runs on (resolved below for the gateway calls) — a
+  // '' event connection must not silently skip a real-scope block.
   const canReplyToCaller =
     /@(s\.whatsapp\.net|lid)$/.test(details.callerJid) &&
-    !isChatBlocked(deviceId, details.callerJid);
+    !isChatBlocked(deviceId, details.callerJid, connectionId || resolveRoutingConnectionId(deviceId));
 
   let replyStatus: CallReplyStatus = 'no_message';
   let sentMessageText = '';
@@ -226,7 +238,7 @@ export async function handleIncomingCallOffer(
         const sent = await gowaFetch<{message_id?: string}>('/send/message', {
           method: 'POST',
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: connectionId || resolveRoutingConnectionId(deviceId),
           timeoutMs: 5_000,
           body: {
             phone: details.callerJid,
@@ -251,7 +263,7 @@ export async function handleIncomingCallOffer(
             url: '',
             file_length: 0,
           },
-        ]);
+        ], {connectionId});
         replyStatus = 'sent';
       } catch {
         replyStatus = 'failed';
@@ -270,7 +282,7 @@ export async function handleIncomingCallOffer(
     created_at: createdAt,
   };
 
-  completeCallRejection(entry);
+  completeCallRejection(entry, connectionId);
 
   onBroadcast?.({
     code: 'CALL_AUTO_REJECTED',

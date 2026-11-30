@@ -2,6 +2,7 @@ import {Smartphone} from 'lucide-react';
 import type {RegistryDevice} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {accountDotTone, accountStateToneClass} from '@/features/accounts/account-display';
+import {ConnectionBadge} from '@/features/accounts/connection-badge';
 import {phoneFromJid} from '@/features/chat/display-name';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
@@ -20,7 +21,11 @@ export function AccountRowButton({
 }: {
   device: RegistryDevice;
   isSelected: boolean;
-  onSelect: (deviceId: string) => void;
+  // Stage 6 (multi-gateway): the row also passes its device — the same
+  // device id on two connections is two rows, and the caller needs the
+  // pair to tell them apart. Callers that only need the id keep using
+  // the first argument.
+  onSelect: (deviceId: string, device: RegistryDevice) => void;
 }) {
   const {t} = useI18n();
   const title = dev.resolved_name || dev.alias || dev.display_name || dev.id;
@@ -31,7 +36,7 @@ export function AccountRowButton({
   return (
     <button
       type="button"
-      onClick={() => onSelect(dev.id)}
+      onClick={() => onSelect(dev.id, dev)}
       className={cn(
         'flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-start transition-colors',
         isSelected ? 'bg-secondary' : 'hover:bg-secondary/60',
@@ -53,6 +58,7 @@ export function AccountRowButton({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <span className="truncate text-[14.5px] font-medium text-foreground">{title}</span>
+          <ConnectionBadge connectionName={dev.connection_name} />
           <span
             className={cn('shrink-0 text-[11px] font-medium whitespace-nowrap', toneClass)}
           >

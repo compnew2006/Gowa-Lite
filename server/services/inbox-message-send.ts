@@ -12,7 +12,11 @@ import {
   gowaFetchBinary,
   type GowaDownloadedMedia,
 } from '../gowa-client.ts';
-import {resolveRoutingConnectionId} from './gateway-binding.ts';
+import {
+  buildLiveDeviceIndex,
+  resolveSendConnectionId,
+  type LiveDeviceIndex,
+} from './gateway-binding.ts';
 import {
   assertCanRevokeMessage,
   assertInboxChatContentAccess,
@@ -41,6 +45,33 @@ import type {GowaWsBridge} from '../ws-bridge.ts';
  * renders the identical JSON.
  */
 
+/**
+ * Stage 6 (F7): resolve the send connection ONCE, before any guard or
+ * gateway call, from the live per-connection device index. An unknown
+ * device 404s (DEVICE_CONNECTION_UNKNOWN) without touching any gateway;
+ * an ambiguous one 400s. Without a live index (first-use flows, tests
+ * with a minimal bridge stub) the legacy default fallback still applies.
+ */
+function resolveSendConnection(
+  deviceId: string,
+  connectionId: string | undefined,
+  wsBridge: GowaWsBridge,
+): {connectionId: string; liveIndex?: LiveDeviceIndex} {
+  const list = (wsBridge as {listUpstreamConnections?: unknown}).listUpstreamConnections;
+  let liveIndex: LiveDeviceIndex | undefined;
+  if (typeof list === 'function') {
+    try {
+      const connections = (
+        list as () => Array<{connection_id: string; upstream_devices: string[]}>
+      ).call(wsBridge);
+      liveIndex = buildLiveDeviceIndex(connections ?? []);
+    } catch {
+      liveIndex = undefined;
+    }
+  }
+  return {connectionId: resolveSendConnectionId(deviceId, connectionId, liveIndex), liveIndex};
+}
+
 export async function sendTextMessage(params: {
   user: PublicUser;
   deviceId: string;
@@ -48,11 +79,17 @@ export async function sendTextMessage(params: {
   message: string;
   replyMessageId?: string;
   wsBridge: GowaWsBridge;
+  connectionId?: string;
 }): Promise<{message_id: string; status: string} | undefined> {
   const {user, deviceId, chatJid, message, replyMessageId, wsBridge} = params;
-  await assertInboxSendContext(deviceId, chatJid);
+  // Stage 6 (F7): authorization precedes existence — a device the user is
+  // not allowed on at all is a 403, never a 404 that would leak whether it
+  // exists. The scoped check runs after resolution, below.
+  assertInboxDeviceAccess(user, deviceId);
+  const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
+  await assertInboxSendContext(deviceId, chatJid, {connectionId, liveIndex});
 
-  const policyResult = enforceInboxPolicyBeforeSend(user, deviceId, chatJid);
+  const policyResult = enforceInboxPolicyBeforeSend(user, deviceId, chatJid, undefined, connectionId);
   if (policyResult.lifecycleEvent) wsBridge.broadcast(policyResult.lifecycleEvent);
 
   const payload: Record<string, unknown> = {
@@ -66,7 +103,7 @@ export async function sendTextMessage(params: {
   const sent = await gowaFetch<{message_id: string; status: string}>('/send/message', {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId,
     body: payload,
   });
 
@@ -87,9 +124,9 @@ export async function sendTextMessage(params: {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId});
   }
-  markChatReadForUser(user.id, deviceId, chatJid);
+  markChatReadForUser(user.id, deviceId, chatJid, connectionId);
 
   return sent;
 }
@@ -103,8 +140,11 @@ export async function sendMediaMessage(params: {
   rawMimeType: string;
   caption: string;
   wsBridge: GowaWsBridge;
+  connectionId?: string;
 }): Promise<{message_id: string; status: string} | undefined> {
   const {user, deviceId, chatJid, fileBuffer, rawFilename, rawMimeType, caption, wsBridge} = params;
+  assertInboxDeviceAccess(user, deviceId);
+  const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
   if (!deviceId || !chatJid || isNewsletterJid(chatJid)) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف الحساب أو المحادثة غير صالح');
   }
@@ -121,11 +161,11 @@ export async function sendMediaMessage(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'التعليق المرفق طويل جدًا (الحد الأقصى 4096 حرفًا)');
   }
 
-  assertInboxChatNotBlocked(deviceId, chatJid);
+  assertInboxChatNotBlocked(deviceId, chatJid, connectionId);
   const target = resolveGowaMediaTarget(rawMimeType, rawFilename);
-  await assertInboxDeviceConnected(deviceId);
+  await assertInboxDeviceConnected(deviceId, undefined, {connectionId, liveIndex});
 
-  const policyResult = enforceInboxPolicyBeforeSend(user, deviceId, chatJid);
+  const policyResult = enforceInboxPolicyBeforeSend(user, deviceId, chatJid, undefined, connectionId);
   if (policyResult.lifecycleEvent) wsBridge.broadcast(policyResult.lifecycleEvent);
 
   const formData = new FormData();
@@ -143,7 +183,7 @@ export async function sendMediaMessage(params: {
   const sent = await gowaFetch<{message_id: string; status: string}>(target.endpoint, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId,
     formData,
     timeoutMs: 45_000,
   });
@@ -162,9 +202,9 @@ export async function sendMediaMessage(params: {
         url: '',
         file_length: fileBuffer.byteLength,
       },
-    ]);
+    ], {connectionId});
   }
-  markChatReadForUser(user.id, deviceId, chatJid);
+  markChatReadForUser(user.id, deviceId, chatJid, connectionId);
 
   return sent;
 }
@@ -176,22 +216,26 @@ export async function reactToMessage(params: {
   messageId: string;
   emoji: string;
   wsBridge: GowaWsBridge;
+  connectionId?: string;
 }): Promise<{result: unknown; message: string}> {
   const {user, deviceId, chatJid, messageId, emoji, wsBridge} = params;
   if (!messageId) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف الرسالة مطلوب');
   }
-  assertInboxChatContentAccess(user, deviceId, chatJid);
+  assertInboxDeviceAccess(user, deviceId);
+  const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
+  assertInboxChatContentAccess(user, deviceId, chatJid, connectionId);
   await assertInboxDeviceConnected(
     deviceId,
     'هذا الحساب غير متصل حاليًا بواتساب. يرجى إعادة ربط الحساب قبل التفاعل.',
+    {connectionId, liveIndex},
   );
 
   const timestamp = new Date().toISOString();
   const result = await gowaFetch(`/message/${encodeURIComponent(messageId)}/reaction`, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId,
     body: {
       phone: chatJid,
       emoji,
@@ -203,7 +247,7 @@ export async function reactToMessage(params: {
     sender_jid: deviceId,
     is_from_me: true,
     timestamp,
-  });
+  }, connectionId);
   if (event) wsBridge.broadcast(event);
 
   return {result, message: emoji ? 'تم إرسال التفاعل' : 'تمت إزالة التفاعل'};
@@ -215,31 +259,36 @@ export async function revokeMessage(params: {
   chatJid: string;
   messageId: string;
   wsBridge: GowaWsBridge;
+  connectionId?: string;
 }): Promise<unknown> {
   const {user, deviceId, chatJid, messageId, wsBridge} = params;
   if (!deviceId || !chatJid || !messageId || isNewsletterJid(chatJid)) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معلمات الرسالة غير صالحة');
   }
 
-  assertInboxChatContentAccess(user, deviceId, chatJid);
-  assertCanRevokeMessage(user, deviceId, chatJid, messageId);
+  assertInboxDeviceAccess(user, deviceId);
+  const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
+  assertInboxChatContentAccess(user, deviceId, chatJid, connectionId);
+  assertCanRevokeMessage(user, deviceId, chatJid, messageId, connectionId);
   await assertInboxDeviceConnected(
     deviceId,
     'هذا الحساب غير متصل حاليًا بواتساب. يرجى إعادة ربط الحساب قبل حذف الرسالة.',
+    {connectionId, liveIndex},
   );
 
   const result = await gowaFetch(`/message/${encodeURIComponent(messageId)}/revoke`, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId,
     body: {phone: chatJid},
   });
 
-  markCachedMessageRevoked(deviceId, messageId, {chatJid, revokedBy: 'me'});
+  markCachedMessageRevoked(deviceId, messageId, {chatJid, revokedBy: 'me', connectionId});
   // P2-11: the revoke shows as a system line in the chat timeline.
   recordChatActionEvent({
     deviceId,
     chatJid,
+    connectionId,
     eventType: 'message_revoked',
     actorUserId: user.id,
     actorName: user.display_name,
@@ -248,6 +297,7 @@ export async function revokeMessage(params: {
     code: 'MESSAGE_REVOKED',
     message: 'revoked',
     device_id: deviceId,
+    connection_id: connectionId,
     result: {chat_jid: chatJid, revoked_message_id: messageId},
   });
 
@@ -269,6 +319,10 @@ export async function forwardMessage(params: {
   messageId: string;
   body: ForwardMessageBody;
   wsBridge: GowaWsBridge;
+  // Stage 6 (F7): explicit connections for source and target when the
+  // caller knows them; otherwise each is resolved from the live index.
+  sourceConnectionId?: string;
+  targetConnectionId?: string;
 }): Promise<Record<string, unknown>> {
   const {user, sourceDeviceId, sourceChatJid, messageId, body, wsBridge} = params;
   const targetDeviceId =
@@ -285,6 +339,11 @@ export async function forwardMessage(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'الحساب أو المستلم الهدف غير صالح');
   }
 
+  // Stage 6 (F7): authorization precedes existence — the connection-
+  // unaware checks run first so a device the user may not touch at all is
+  // a 403, never a 404. Source and target may sit on different
+  // connections; each is resolved once afterwards, and the scoped checks
+  // below re-verify access on the exact resolved connections.
   assertInboxDeviceAccess(user, targetDeviceId);
   assertInboxChatReadAccess(
     user,
@@ -293,7 +352,20 @@ export async function forwardMessage(params: {
     'ليس لديك صلاحية الوصول إلى الرسالة المصدر',
   );
   assertInboxChatContentAccess(user, sourceDeviceId, sourceChatJid);
-  const cached = getCachedMessage(sourceDeviceId, sourceChatJid, messageId);
+  const sourceResolved = resolveSendConnection(sourceDeviceId, params.sourceConnectionId, wsBridge);
+  const targetResolved = resolveSendConnection(targetDeviceId, params.targetConnectionId, wsBridge);
+  const sourceConnectionId = sourceResolved.connectionId;
+  const targetConnectionId = targetResolved.connectionId;
+  assertInboxDeviceAccess(user, targetDeviceId, targetConnectionId);
+  assertInboxChatReadAccess(
+    user,
+    sourceDeviceId,
+    sourceChatJid,
+    'ليس لديك صلاحية الوصول إلى الرسالة المصدر',
+    sourceConnectionId,
+  );
+  assertInboxChatContentAccess(user, sourceDeviceId, sourceChatJid, sourceConnectionId);
+  const cached = getCachedMessage(sourceDeviceId, sourceChatJid, messageId, sourceConnectionId);
   if (cached?.is_revoked) {
     throw new GowaError(400, 'MESSAGE_REVOKED', 'لا يمكن إعادة توجيه رسالة محذوفة');
   }
@@ -316,13 +388,8 @@ export async function forwardMessage(params: {
   await assertInboxDeviceConnected(
     targetDeviceId,
     'الحساب الهدف غير متصل حاليًا بواتساب. يرجى اختيار حساب متصل.',
+    {connectionId: targetConnectionId, liveIndex: targetResolved.liveIndex},
   );
-
-  // Phase 3: source and target may sit on different connections — the
-  // download reads from the source's gateway, the send writes to the
-  // target's.
-  const sourceConnectionId = resolveRoutingConnectionId(sourceDeviceId);
-  const targetConnectionId = resolveRoutingConnectionId(targetDeviceId);
 
   let sent: {message_id: string; status: string} | undefined;
   let resolvedFilename = filename;
@@ -423,13 +490,14 @@ export async function forwardMessage(params: {
         url: '',
         file_length: resolvedLength,
       },
-    ]);
+    ], {connectionId: targetConnectionId});
   }
-  markChatReadForUser(user.id, targetDeviceId, targetJid);
+  markChatReadForUser(user.id, targetDeviceId, targetJid, targetConnectionId);
   wsBridge.broadcast({
     code: 'CHAT_UPDATED',
     message: 'forwarded',
     device_id: targetDeviceId,
+    connection_id: targetConnectionId,
     result: {chat_jid: targetJid, message_id: sent?.message_id},
   });
 

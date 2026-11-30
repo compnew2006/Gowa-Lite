@@ -26,8 +26,13 @@ export interface ConnectionErrorEntry {
 export interface ConnectionDevicesResult {
   connectionId: string;
   connectionName: string;
-  /** Live devices, or the cached known devices when the live fetch failed / the connection is disabled. */
-  devices: GowaDevice[];
+  /**
+   * Live devices, or the cached known devices when the live fetch failed /
+   * the connection is disabled. Every device is tagged with the connection
+   * it came from (Stage 6, F2) so filterAllowedDevices enforces
+   * (connection, device) pairs instead of bare device ids.
+   */
+  devices: Array<GowaDevice & {connection_id: string}>;
   source: 'live' | 'cached';
   connection_status: 'connected' | 'unreachable' | 'disabled';
   /** Live-fetch failure message, when the live fetch was attempted and failed. */
@@ -89,7 +94,7 @@ export async function listDevicesForAllConnections(options?: {
       perConnection.push({
         connectionId: target.id,
         connectionName: target.name,
-        devices: entry.value.devices,
+        devices: entry.value.devices.map((d) => ({...d, connection_id: target.id})),
         source: 'live',
         connection_status: 'connected',
       });
@@ -103,7 +108,7 @@ export async function listDevicesForAllConnections(options?: {
       perConnection.push({
         connectionId: target.id,
         connectionName: target.name,
-        devices: cachedDevicesForConnection(target.id),
+        devices: cachedDevicesForConnection(target.id).map((d) => ({...d, connection_id: target.id})),
         source: 'cached',
         connection_status: 'unreachable',
         error: message,
@@ -116,7 +121,7 @@ export async function listDevicesForAllConnections(options?: {
       perConnection.push({
         connectionId: conn.id,
         connectionName: conn.name,
-        devices: cachedDevicesForConnection(conn.id),
+        devices: cachedDevicesForConnection(conn.id).map((d) => ({...d, connection_id: conn.id})),
         source: 'cached',
         connection_status: 'disabled',
       });

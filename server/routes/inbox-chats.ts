@@ -12,6 +12,7 @@ import {
 } from '../db.ts';
 import {
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
@@ -19,7 +20,7 @@ import {
 import {decodeRouteParam} from '../security.ts';
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
 import {applyChatStateWithRemoteSync} from '../services/chat-state-sync.ts';
-import {resolveWriteConnectionId} from '../services/gateway-binding.ts';
+import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import {listUnifiedChats} from '../services/unified-chats-list.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
@@ -61,7 +62,12 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
       const deviceId = decodeRouteParam(req.params.deviceId);
       const chatJid = decodeRouteParam(req.params.jid);
       try {
-        const access = getChatContentAccessState(req.user!, deviceId, chatJid);
+        // Stage 6 (F3): resolve the write connection ONCE, strictly — an
+        // ambiguous device without connection_id is a 400 here, never a
+        // guess; the same scope is used for the access check, the local
+        // write and the remote sync below.
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const access = getChatContentAccessState(req.user!, deviceId, chatJid, connectionId);
         if (!access.allowed) {
           res.json({
             code: 'SUCCESS',
@@ -79,7 +85,7 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
           req.user!.id,
           deviceId,
           chatJid,
-          resolveWriteConnectionId(deviceId),
+          connectionId,
         );
         res.json({
           code: 'SUCCESS',
@@ -102,18 +108,21 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {archived} = parseSchema(chatArchiveBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
 
         const {local: state, syncedRemote} = await applyChatStateWithRemoteSync({
           deviceId,
+          connectionId,
           path: `/chat/${encodeURIComponent(chatJid)}/archive`,
           body: {archived},
           applyLocal: () =>
-            setChatArchiveOverride(deviceId, chatJid, archived, Date.now(), resolveWriteConnectionId(deviceId)),
+            setChatArchiveOverride(deviceId, chatJid, archived, Date.now(), connectionId),
         });
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: archived ? 'archived' : 'unarchived',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid},
         });
         res.json({
@@ -141,18 +150,21 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {pinned} = parseSchema(chatPinBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
 
         const {local: state, syncedRemote} = await applyChatStateWithRemoteSync({
           deviceId,
+          connectionId,
           path: `/chat/${encodeURIComponent(chatJid)}/pin`,
           body: {pinned},
           applyLocal: () =>
-            setChatPinState(deviceId, chatJid, pinned, Date.now(), resolveWriteConnectionId(deviceId)),
+            setChatPinState(deviceId, chatJid, pinned, Date.now(), connectionId),
         });
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: pinned ? 'pinned' : 'unpinned',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid},
         });
         res.json({
@@ -181,13 +193,14 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {duration} = parseSchema(chatMuteBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
         const mutedUntilMs = setUserChatMute(
           req.user!.id,
           deviceId,
           chatJid,
           duration,
           Date.now(),
-          resolveWriteConnectionId(deviceId),
+          connectionId,
         );
         res.json({
           code: 'SUCCESS',
@@ -210,10 +223,11 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {unread} = parseSchema(chatUnreadBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
         if (unread) {
-          markChatUnreadForUser(req.user!.id, deviceId, chatJid, resolveWriteConnectionId(deviceId));
+          markChatUnreadForUser(req.user!.id, deviceId, chatJid, connectionId);
         } else {
-          markChatReadForUser(req.user!.id, deviceId, chatJid, resolveWriteConnectionId(deviceId));
+          markChatReadForUser(req.user!.id, deviceId, chatJid, connectionId);
         }
         res.json({
           code: 'SUCCESS',
@@ -236,13 +250,14 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {favourite} = parseSchema(chatFavouriteBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
         setUserChatFavourite(
           req.user!.id,
           deviceId,
           chatJid,
           favourite,
           Date.now(),
-          resolveWriteConnectionId(deviceId),
+          connectionId,
         );
         res.json({
           code: 'SUCCESS',
@@ -265,11 +280,13 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {blocked} = parseSchema(chatBlockBodySchema, req.body ?? {});
-        const state = setChatBlockedState(deviceId, chatJid, blocked, Date.now(), resolveWriteConnectionId(deviceId));
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const state = setChatBlockedState(deviceId, chatJid, blocked, Date.now(), connectionId);
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: blocked ? 'blocked' : 'unblocked',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid},
         });
         res.json({
@@ -292,11 +309,13 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        const result = clearChatHistoryInDb(deviceId, chatJid, Date.now(), resolveWriteConnectionId(deviceId));
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const result = clearChatHistoryInDb(deviceId, chatJid, Date.now(), connectionId);
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: 'cleared',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid},
         });
         res.json({
@@ -323,11 +342,13 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        const result = deleteChatInDb(deviceId, chatJid, Date.now(), resolveWriteConnectionId(deviceId));
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const result = deleteChatInDb(deviceId, chatJid, Date.now(), connectionId);
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: 'deleted',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid},
         });
         res.json({

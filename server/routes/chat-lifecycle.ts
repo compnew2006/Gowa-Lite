@@ -3,12 +3,14 @@ import {
   assertDeviceAccess,
   createApiRouter,
   handleRouteError,
+  readRequestConnectionId,
   requireAnyPermission,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
+import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import {sendChatCloseRatingPrompt} from '../services/chat-close-rating.ts';
 import {
   assignChat,
@@ -78,8 +80,9 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
           res.status(400).json({code: 'VALIDATION_ERROR', message: 'معرّف الحساب مطلوب'});
           return;
         }
-        assertDeviceAccess(req.user, deviceId);
-        const agents = listAssignableAgents(deviceId);
+        const connectionId = readRequestConnectionId(req);
+        assertDeviceAccess(req.user, deviceId, connectionId);
+        const agents = listAssignableAgents(deviceId, connectionId);
         res.json({code: 'SUCCESS', message: 'ok', results: agents});
       } catch (err) {
         handleRouteError(res, err);
@@ -157,9 +160,15 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        const assignment = getChatLifecycleState(deviceId, chatJid);
-        const access = getChatContentAccessState(req.user!, deviceId, chatJid);
-        const rawEvents = listChatLifecycleEvents(deviceId, chatJid);
+        // Stage 6 (F2): the lifecycle read resolves the connection (single
+        // known connection when the caller gives none), so the assignment,
+        // the content-access check and the event list all read the same
+        // scope — an event recorded under the real connection is visible
+        // instead of hidden behind the '' scope.
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const assignment = getChatLifecycleState(deviceId, chatJid, connectionId);
+        const access = getChatContentAccessState(req.user!, deviceId, chatJid, connectionId);
+        const rawEvents = listChatLifecycleEvents(deviceId, chatJid, 100, connectionId);
         const events = access.allowed ? rawEvents : rawEvents.map((ev) => ({...ev, note: ''}));
         res.json({
           code: 'SUCCESS',
@@ -184,6 +193,12 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
         const body = parseSchema(lifecycleActionBodySchema, req.body ?? {});
         const result = claimChat(req.user!, deviceId, chatJid, {
           cachedTitle: body.cached_title,
+          // Stage 6 (F3 follow-up): resolve the write connection here —
+          // passing the raw '' would let the service miss a real-scoped
+          // row and fork a shadow '' assignment (close-then-send no
+          // longer blocked). Single known connection resolves to it;
+          // ambiguous without one given 400s inside the resolver.
+          connectionId: resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req)),
         });
         wsBridge.broadcast(buildLifecycleWsPayload(result.assignment, result.event));
         res.json({
@@ -223,6 +238,7 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
         const result = assignChat(req.user!, deviceId, chatJid, assignedUserId, {
           note: body.note,
           cachedTitle: body.cached_title,
+          connectionId: resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req)),
         });
         if (result.event) {
           wsBridge.broadcast(buildLifecycleWsPayload(result.assignment, result.event));
@@ -251,6 +267,7 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
         const result = releaseChat(req.user!, deviceId, chatJid, {
           note: body.note,
           cachedTitle: body.cached_title,
+          connectionId: resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req)),
         });
         if (result.event) {
           wsBridge.broadcast(buildLifecycleWsPayload(result.assignment, result.event));
@@ -276,9 +293,11 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const body = parseSchema(lifecycleActionBodySchema, req.body ?? {});
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
         const result = closeChat(req.user!, deviceId, chatJid, {
           reason: body.reason,
           cachedTitle: body.cached_title,
+          connectionId,
         });
         if (result.event) {
           wsBridge.broadcast(buildLifecycleWsPayload(result.assignment, result.event));
@@ -290,7 +309,7 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
           results: {
             ...result,
             ...(ratingPrompt ? {
-              assignment: getChatLifecycleState(deviceId, chatJid),
+              assignment: getChatLifecycleState(deviceId, chatJid, connectionId),
               rating_prompt: ratingPrompt,
             } : {}),
           },
@@ -315,6 +334,7 @@ export function registerChatLifecycleRoutes(wsBridge: GowaWsBridge): Router {
           assignToSelf: body.assign_to_self === true,
           note: body.note,
           cachedTitle: body.cached_title,
+          connectionId: resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req)),
         });
         if (result.event) {
           wsBridge.broadcast(buildLifecycleWsPayload(result.assignment, result.event));

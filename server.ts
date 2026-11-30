@@ -21,7 +21,7 @@ import {registerMiscRoutes} from './server/routes/misc.ts';
 import {registerRoleRoutes} from './server/routes/roles.ts';
 import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
-import {migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
+import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
 import {resumeQueuedChatCloseRatings} from './server/services/chat-close-rating.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
@@ -43,6 +43,20 @@ async function startServer(): Promise<void> {
   } catch (err) {
     console.error('[migration] multi-gateway migration FAILED — server will not start', err);
     throw err;
+  }
+  // Stage 6 convergence (item 4): stamp pre-migration '' rows to the
+  // first connection. A failure here must NOT block startup — '' rows
+  // are a pre-existing tolerated state (the scoped-read fallback still
+  // covers them) — but it is loud, and the next restart retries (the
+  // marker is only set on success).
+  try {
+    const backfill = backfillLegacyConnectionIds();
+    console.log(`[migration] backfill: ${backfill.status}`);
+  } catch (err) {
+    console.error(
+      '[migration] legacy-connection backfill FAILED — server starts with legacy rows intact; will retry next restart',
+      err,
+    );
   }
 
   const app = express();

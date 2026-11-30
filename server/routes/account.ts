@@ -6,6 +6,7 @@ import {
   createApiRouter,
   decodeImageUpload,
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requirePermission,
 } from '../middleware/auth.ts';
@@ -81,7 +82,8 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
-        res.json({code: 'SUCCESS', message: 'ok', results: getDailyResetSettings(deviceId)});
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        res.json({code: 'SUCCESS', message: 'ok', results: getDailyResetSettings(deviceId, connectionId)});
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -97,7 +99,8 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const body = parseSchema(dailyResetSettingsSchema, req.body ?? {});
-        const updated = updateDailyResetSettings(deviceId, body);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        const updated = updateDailyResetSettings(deviceId, body, new Date(), connectionId);
         res.json({code: 'SUCCESS', message: 'ok', results: updated});
       } catch (err) {
         handleRouteError(res, err);
@@ -113,10 +116,12 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
+        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
         const result = resetAssignedChatsForDevice(deviceId, {
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
           trigger: 'manual',
+          connectionId,
         });
         if (result && result.reset_count > 0) {
           wsBridge?.broadcast(buildDailyResetWsPayload(result));

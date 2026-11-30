@@ -18,6 +18,7 @@ export interface DailyResetWsPayload {
   code: 'CHAT_DAILY_RESET';
   message: string;
   device_id: string;
+  connection_id?: string;
   result: DailyResetResult;
 }
 
@@ -26,6 +27,7 @@ export function buildDailyResetWsPayload(result: DailyResetResult): DailyResetWs
     code: 'CHAT_DAILY_RESET',
     message: result.trigger === 'manual' ? 'manual_reset' : 'daily_reset',
     device_id: result.device_id,
+    ...(result.connection_id ? {connection_id: result.connection_id} : {}),
     result,
   };
 }
@@ -50,6 +52,10 @@ export function runDailyChatResetTick(
       trigger: 'schedule',
       now,
       requiredDateKey: localNow.dateKey,
+      // Stage 6: the settings row's connection — without it the reset
+      // reads assignments under '' and finds nothing a claim wrote
+      // under the real connection.
+      connectionId: row.connection_id,
     });
     if (!result) continue;
 

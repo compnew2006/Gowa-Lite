@@ -144,7 +144,19 @@ export function listChatLifecycleEvents(
   deviceIdRaw: string,
   chatJidRaw: string,
   limit = 100,
+  // Stage 6 (F2): when a connection is known, merge that scope's events
+  // with the pre-migration '' scope so legacy history stays visible.
+  connectionId = '',
 ): ChatLifecycleEvent[] {
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  return listChatLifecycleEventRows(deviceId, chatJid, limit);
+  if (!connectionId) return listChatLifecycleEventRows(deviceId, chatJid, limit);
+  const seen = new Set<number>();
+  const merged = [
+    ...listChatLifecycleEventRows(deviceId, chatJid, limit, connectionId),
+    ...listChatLifecycleEventRows(deviceId, chatJid, limit, ''),
+  ]
+    .filter((ev) => (seen.has(ev.id) ? false : (seen.add(ev.id), true)))
+    .sort((a, b) => b.id - a.id)
+    .slice(0, limit);
+  return merged;
 }

@@ -7,7 +7,11 @@ import {updateUser} from '@/api/requests/users';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {DeviceAccessSelector} from '@/features/users/device-access-selector';
-import {validateDeviceAccessSelection, type DeviceAccessMode} from '@/features/users/device-access-helpers';
+import {
+  preferredDeviceAccessIds,
+  validateDeviceAccessSelection,
+  type DeviceAccessMode,
+} from '@/features/users/device-access-helpers';
 import type {AccountFields} from '@/features/users/user-dialog-types';
 import type {User} from '@/api/types';
 import {toApiError} from '@/lib/http';
@@ -20,7 +24,7 @@ export function UserAccountsDialog({
   const {t} = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const initialIds = managingAccountsUser.allowed_device_ids ?? [];
+  const initialIds = preferredDeviceAccessIds(managingAccountsUser);
   const [quickDeviceMode, setQuickDeviceMode] = useState<DeviceAccessMode>(initialIds.length ? 'specific' : 'all');
   const [quickDeviceIds, setQuickDeviceIds] = useState(initialIds);
   const [quickTriedSubmit, setQuickTriedSubmit] = useState(false);

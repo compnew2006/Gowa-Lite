@@ -68,27 +68,27 @@ export interface UpstreamConnectionStatus {
 
 /**
  * Per-user view of the BRIDGE_STATUS connections: each connection's
- * device list is filtered to what the user may see (bare-device
- * check today; phase 6 makes it the composite pair). Lives here so
- * client-hub.ts never names the legacy flat field — the only
- * `upstream_devices` in a BRIDGE_STATUS frame is the per-connection
+ * device list is filtered to what the user may see — stage 6 (F2):
+ * the composite (connection_id, device_id) pair, never the bare id.
+ * Lives here so client-hub.ts never names the legacy flat field — the
+ * only `upstream_devices` in a BRIDGE_STATUS frame is the per-connection
  * one, built by the relay.
  */
 export function filterUpstreamConnectionsForUser(
-  user: {allowed_device_ids: string[]},
+  user: {allowed_device_ids: string[]; allowed_device_pairs?: string[]},
   connections: UpstreamConnectionStatus[],
 ): UpstreamConnectionStatus[] {
   return connections.map((conn) => ({
     ...conn,
     upstream_devices: conn.upstream_devices.filter((id) =>
-      id ? hasDeviceAccess(user, id) : true,
+      id ? hasDeviceAccess(user, id, conn.connection_id || undefined) : true,
     ),
   }));
 }
 
 /** Filtered BRIDGE_STATUS entries + whether any device is visible. */
 export function buildBridgeStatusConnections(
-  user: {allowed_device_ids: string[]},
+  user: {allowed_device_ids: string[]; allowed_device_pairs?: string[]},
   connections: UpstreamConnectionStatus[],
 ): {connections: UpstreamConnectionStatus[]; anyDeviceVisible: boolean} {
   const filtered = filterUpstreamConnectionsForUser(user, connections);
@@ -487,6 +487,7 @@ export class UpstreamRelay {
         {
           deviceId,
           chatJid,
+          connectionId: sub.connectionId,
           senderJid: senderRaw,
           gatewayIsFromMe: typeof gatewayFlag === 'boolean' ? gatewayFlag : undefined,
           deviceOwnJid: this.getDeviceOwnJid(deviceId, sub.connectionId),
@@ -693,7 +694,7 @@ export class UpstreamRelay {
             if (isGowaReactionEvent(parsed.code)) {
               const change = readGowaReaction(parsed.result);
               if (change) {
-                const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction);
+                const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction, sub.connectionId);
                 if (event) {
                   this.broadcastFn(
                     sub.connectionId ? {...event, connection_id: sub.connectionId} : event,

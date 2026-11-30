@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {Check, ChevronDown} from 'lucide-react';
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import type {AccountSummary} from '@/api/types';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
@@ -37,14 +38,30 @@ export function AccountMultiSelect({
     };
   }, [open]);
 
-  const validSelected = selectedDeviceIds.filter((id) => accounts.some((a) => a.id === id));
+  // Stage 6 (multi-gateway): values are scoped `connection::device` keys
+  // — the same device id on two connections is two distinct options. A
+  // bare id (saved before stage 6) still matches when it identifies
+  // exactly one account; new selections are always scoped.
+  const keyOf = (acc: AccountSummary) => scopedDeviceKey(acc.connection_id ?? '', acc.id);
+  const matchAccount = (id: string) => {
+    const scoped = accounts.find((a) => keyOf(a) === id);
+    if (scoped) return scoped;
+    if (parseScopedDeviceKey(id)) return undefined;
+    const bare = accounts.filter((a) => a.id === id);
+    return bare.length === 1 ? bare[0] : undefined;
+  };
+  const validSelected = selectedDeviceIds.filter((id) => matchAccount(id) !== undefined);
 
   let summaryText: string;
   if (validSelected.length === 0) {
     summaryText = t.chats.allAccounts(accounts.length);
   } else if (validSelected.length === 1) {
-    const match = accounts.find((a) => a.id === validSelected[0]);
-    summaryText = match?.display_name ?? validSelected[0];
+    const match = matchAccount(validSelected[0]);
+    summaryText = match
+      ? match.connection_name
+        ? `${match.display_name} — ${match.connection_name}`
+        : match.display_name
+      : validSelected[0];
   } else {
     summaryText = t.chats.selectedAccountsCount(validSelected.length);
   }
@@ -109,14 +126,15 @@ export function AccountMultiSelect({
               </p>
             ) : (
               accounts.map((acc) => {
-                const checked = validSelected.includes(acc.id);
+                const key = keyOf(acc);
+                const checked = validSelected.includes(key);
                 return (
                   <button
-                    key={acc.id}
+                    key={key}
                     type="button"
                     role="option"
                     aria-selected={checked}
-                    onClick={() => toggleDevice(acc.id)}
+                    onClick={() => toggleDevice(key)}
                     className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-start text-xs transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <span
@@ -131,6 +149,9 @@ export function AccountMultiSelect({
                     </span>
                     <span className="min-w-0 flex-1 truncate text-foreground">
                       {acc.display_name}
+                      {acc.connection_name && (
+                        <span className="text-muted-foreground"> — {acc.connection_name}</span>
+                      )}
                     </span>
                     {acc.state !== 'logged_in' && (
                       <span className="shrink-0 text-[11px] text-muted-foreground">

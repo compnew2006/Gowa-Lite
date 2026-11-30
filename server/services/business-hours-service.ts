@@ -60,6 +60,8 @@ export interface InboundMessageInput {
   deviceId: string;
   chatJid: string;
   senderJid: string;
+  // Stage 6 (F1): the connection the inbound message arrived on.
+  connectionId?: string;
   /** The gateway is_from_me flag, when present. */
   gatewayIsFromMe?: boolean | null;
   /** The device's own JID, for is_from_me derivation. */
@@ -72,7 +74,7 @@ export interface InboundMessageInput {
 interface ResolvedDeps {
   now: () => number;
   random: () => number;
-  sendMessage: (deviceId: string, jid: string, text: string) => Promise<{message_id?: string}>;
+  sendMessage: (deviceId: string, jid: string, text: string, connectionId?: string) => Promise<{message_id?: string}>;
   broadcast?: (event: unknown) => void;
   setTimeoutFn: (fn: () => void, ms: number) => unknown;
   clearTimeoutFn: (handle: unknown) => void;
@@ -84,11 +86,11 @@ function resolveDeps(deps?: BusinessHoursDeps): ResolvedDeps {
     random: deps?.random ?? Math.random,
     sendMessage:
       deps?.sendMessage ??
-      ((deviceId: string, jid: string, text: string) =>
+      ((deviceId: string, jid: string, text: string, connectionId?: string) =>
         gowaFetch<{message_id?: string}>('/send/message', {
           method: 'POST',
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveRoutingConnectionId(deviceId, connectionId),
           timeoutMs: 5_000,
           body: {phone: jid, message: text},
         })),
@@ -172,9 +174,10 @@ export async function maybeScheduleAwayReply(
         if (normalizeWhatsAppJid(internal) === senderJid) return null;
       }
     }
-    if (isChatBlocked(deviceId, chatJid)) return null;
+    const connectionId = input.connectionId ?? '';
+    if (isChatBlocked(deviceId, chatJid, connectionId)) return null;
 
-    const settings = getBusinessHoursSettings(deviceId);
+    const settings = getBusinessHoursSettings(deviceId, connectionId);
     if (!settings.enabled) return null;
     const nowMs = input.nowMs ?? deps.now();
     // Broken config (incl. an empty windows list) reads as inside hours,
@@ -182,7 +185,7 @@ export async function maybeScheduleAwayReply(
     if (isWithinBusinessHours(settings.windows, nowMs, settings.utc_offset_min)) return null;
 
     const delayMs = sampleDelayMs(settings.min_delay_min, settings.max_delay_min, deps.random);
-    const pending = claimPendingAwayReply(deviceId, chatJid, nowMs + delayMs, nowMs);
+    const pending = claimPendingAwayReply(deviceId, chatJid, nowMs + delayMs, nowMs, connectionId);
     if (!pending) return null;
     armPendingReply(pending, deps);
     return pending;
@@ -208,22 +211,25 @@ export async function firePendingAwayReply(
   try {
     const pending = getPendingAwayReply(pendingId);
     if (!pending) return 'gone';
+    // Stage 6 (F1): the pending row's own connection scopes every check
+    // and write below — settings, agent-reply check, cache, log.
+    const connectionId = pending.connection_id ?? '';
     const cancel = (): AwayReplyOutcome => {
       deletePendingAwayReply(pendingId);
       return 'cancelled';
     };
-    const settings = getBusinessHoursSettings(pending.device_id);
+    const settings = getBusinessHoursSettings(pending.device_id, connectionId);
     if (!settings.enabled) return cancel();
     const nowMs = deps.now();
     if (isWithinBusinessHours(settings.windows, nowMs, settings.utc_offset_min)) {
       return cancel();
     }
-    if (hasAgentRepliedSince(pending.device_id, pending.jid, pending.created_at)) {
+    if (hasAgentRepliedSince(pending.device_id, pending.jid, pending.created_at, connectionId)) {
       return cancel();
     }
     const opening = nextOpeningTime(settings.windows, nowMs, settings.utc_offset_min);
     if (!opening) return cancel();
-    const log = getAwayReplyLog(pending.device_id, pending.jid);
+    const log = getAwayReplyLog(pending.device_id, pending.jid, connectionId);
     const variantIdx = pickVariantIndex(
       settings.away_messages.length,
       log?.last_variant_idx ?? -1,
@@ -233,7 +239,7 @@ export async function firePendingAwayReply(
 
     let sent: {message_id?: string};
     try {
-      sent = await deps.sendMessage(pending.device_id, pending.jid, text);
+      sent = await deps.sendMessage(pending.device_id, pending.jid, text, connectionId);
     } catch (err) {
       console.warn('[business-hours] send failed, dropping pending reply', err);
       deletePendingAwayReply(pendingId);
@@ -259,11 +265,11 @@ export async function firePendingAwayReply(
           url: '',
           file_length: 0,
         },
-      ]);
+      ], {connectionId});
       updateAwayReplyLog(pending.device_id, pending.jid, {
         lastSentAtMs: nowMs,
         lastVariantIdx: variantIdx,
-      });
+      }, connectionId);
       deletePendingAwayReply(pendingId);
     } catch (err) {
       console.warn('[business-hours] persist after send failed', err);
@@ -275,6 +281,7 @@ export async function firePendingAwayReply(
       code: 'MESSAGE',
       message: '',
       device_id: pending.device_id,
+      ...(connectionId ? {connection_id: connectionId} : {}),
       result: {
         id: messageId,
         chat_jid: pending.jid,

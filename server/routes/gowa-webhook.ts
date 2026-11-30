@@ -139,12 +139,12 @@ export function registerGowaWebhookRoutes(wsBridge: GowaWsBridge): Router {
             ? {...(event as Record<string, unknown>), connection_id: connectionId}
             : event;
         if (change) {
-          const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction);
+          const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction, connectionId);
           if (event) wsBridge.broadcast(stamp(event));
         } else if (messageCode) {
           wsBridge.relayScopedEvent(deviceId, {code: messageCode, message: '', result: payload}, connectionId);
         } else if (isCallOffer && callPayload) {
-          await handleIncomingCallOffer(deviceId, callPayload, (event) => wsBridge.broadcast(stamp(event)));
+          await handleIncomingCallOffer(deviceId, callPayload, (event) => wsBridge.broadcast(stamp(event)), connectionId);
         }
       }
       res.sendStatus(204);

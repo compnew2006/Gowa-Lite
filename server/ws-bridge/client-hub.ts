@@ -232,7 +232,13 @@ export class ClientHub {
     if (!deviceId || !chatJid) return;
     const liveUser = this.getAuthenticatedClientUser(client);
     if (!liveUser) return;
-    if (!hasDeviceAccess(liveUser, deviceId)) return;
+    // Stage 6 (F2): presence is per (connection, device) — the frame
+    // carries connection_id when the browser knows it.
+    const frameConnectionId =
+      typeof frame.connection_id === 'string' && frame.connection_id.trim()
+        ? frame.connection_id.trim()
+        : undefined;
+    if (!hasDeviceAccess(liveUser, deviceId, frameConnectionId)) return;
     if (!hasChatReadPermission(liveUser, chatJid)) return;
     const displayName = liveUser.display_name?.trim() || liveUser.username;
 

@@ -89,7 +89,11 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [chatOpenNonce, setChatOpenNonce] = useState(0);
   const [retainedChat, setRetainedChat] = useState<UnifiedChat | null>(null);
-  const [adHocChat, setAdHocChat] = useState<{deviceId: string; jid: string} | null>(null);
+  const [adHocChat, setAdHocChat] = useState<{
+    deviceId: string;
+    jid: string;
+    connectionId?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!canViewAll && activeTab === 'all') {
@@ -190,7 +194,9 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   function selectChat(chat: UnifiedChat) {
     const redacted = isChatRedactedForUser(chat, userId, canViewAll);
     if (!redacted) {
-      void queryClient.prefetchInfiniteQuery(messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid));
+      void queryClient.prefetchInfiniteQuery(
+        messageHistoryOptions(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+      );
       paginated.markExtraChatRead(chat.device_id, chat.jid, chat.connection_id);
       markPrivateChatReadInInboxCache(queryClient, chat.device_id, chat.jid);
     }
@@ -200,14 +206,29 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
     setChatOpenNonce((n) => n + 1);
   }
 
-  const openChat = useCallback((deviceId: string, jid: string) => {
-    if (allowedDeviceIds?.length && !allowedDeviceIds.includes(deviceId)) return false;
-    void queryClient.prefetchInfiniteQuery(messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, deviceId, jid));
-    setAdHocChat({deviceId, jid});
-    setSelectedKey(chatUniqueKey({device_id: deviceId, jid}));
-    setChatOpenNonce((n) => n + 1);
-    return true;
-  }, [allowedDeviceIds, queryClient]);
+  // Stage 6 (multi-gateway): the switcher passes the connection, so
+  // opening the same (device, chat) on another connection resolves to
+  // that connection's chat instead of the first match.
+  const openChat = useCallback(
+    (deviceId: string, jid: string, connectionId?: string) => {
+      if (allowedDeviceIds?.length && !allowedDeviceIds.includes(deviceId)) return false;
+      const resolvedConnectionId = connectionId ?? TRANSITIONAL_CONNECTION_ID;
+      void queryClient.prefetchInfiniteQuery(
+        messageHistoryOptions(resolvedConnectionId, deviceId, jid),
+      );
+      setAdHocChat({deviceId, jid, connectionId: resolvedConnectionId});
+      setSelectedKey(
+        chatUniqueKey({
+          connection_id: resolvedConnectionId,
+          device_id: deviceId,
+          jid,
+        }),
+      );
+      setChatOpenNonce((n) => n + 1);
+      return true;
+    },
+    [allowedDeviceIds, queryClient],
+  );
 
   const clearSelection = useCallback(() => {
     setSelectedKey(null);

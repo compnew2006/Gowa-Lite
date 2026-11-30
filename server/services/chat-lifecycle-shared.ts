@@ -21,6 +21,10 @@ export interface ChatLifecycleWsPayload {
   code: 'CHAT_LIFECYCLE_UPDATED';
   message: string;
   device_id: string;
+  // Stage 6 (F2): the connection the assignment lives on, so the WS gate
+  // can scope the event to the (connection, device) pair instead of
+  // dropping it as unscoped when the device exists on several gateways.
+  connection_id: string;
   result: {
     device_id: string;
     chat_jid: string;
@@ -62,6 +66,7 @@ export function buildLifecycleWsPayload(
     code: 'CHAT_LIFECYCLE_UPDATED',
     message: event?.event_type || assignment.status,
     device_id: assignment.device_id,
+    connection_id: assignment.connection_id ?? '',
     result: {
       device_id: assignment.device_id,
       chat_jid: assignment.chat_jid,

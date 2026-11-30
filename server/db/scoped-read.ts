@@ -6,13 +6,23 @@
 // so these helpers let a bulk read scope by the composite
 // (connection_id, device_id, chat_jid) — with one transitional rule:
 //
-// EVERY writer today still stamps new rows with the transitional id ''
-// (no call site passes a real connectionId yet — the send/claim/pin
-// flows resolve the connection for the gateway call but write '' locally),
-// and the phase-2 migration stamped pre-existing rows with the first
-// connection. A strictly-scoped read would therefore MISS all live rows.
-// So a scoped read matches BOTH the exact triple AND the transitional
-// ('', device, chat) triple, and the caller merges the two scopes:
+// Stage 6 (F1) narrowed the '' fallback: every LIVE writer now stamps a
+// real connection id (inbound WS/webhook events, sends, reactions, state
+// routes), so a '' row can only be a PRE-MIGRATION row — written before
+// phase 2 stamped the live database, or by the few remaining unscoped
+// writers (lifecycle auto-claim/policy/assign/close, call auto-reject
+// logs, bare-id user creation — see ARCH-PHASES.md stage 6). The
+// fallback therefore matches pre-migration rows only; it is NOT a licence
+// for new writers to keep stamping ''.
+//
+// Stage 6 convergence (item 4): the backfill migration
+// (server/db/migrate-multi-gateway.ts, `backfillLegacyConnectionIds`,
+// marker multi_gateway_backfill_v1) stamps every legacy '' row to the
+// first connection at startup. After it has run, the '' fallback below
+// only matches rows that can no longer exist — it is a SAFETY NET for
+// pre-migration databases that never ran the backfill, not a live path.
+// The fallback code itself stays: removing it would break reads on a
+// database that has not been backfilled yet.
 //
 // - message-derived data (presence / previews / unread counts): the two
 //   scopes are disjoint row sets, so they UNION (sum / OR / latest wins);

@@ -9,6 +9,7 @@ import {asRecord, unwrapGowaPayload} from '../../shared/gowa-payload.ts';
 import type {GowaDevice} from '../gowa-client.ts';
 import type {PublicUser} from '../db.ts';
 import {hasAnyPermission, hasChatReadPermission, hasDeviceAccess, hasPermission} from '../rbac.ts';
+import {listDeviceConnections} from '../services/gateway-binding.ts';
 import {
   getChatContentAccessState,
   isLifecycleApplicableJid,
@@ -107,10 +108,20 @@ export function shouldDeliverWsEventToUser(
     typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
   const code = typeof obj?.code === 'string' ? obj.code : '';
   const deviceId = typeof obj?.device_id === 'string' ? obj.device_id : '';
-  // Phase 4: the event's connection (stamped by the relay, never from
-  // the payload) scopes the device check to the (connection, device)
-  // pair; an event without one keeps the legacy bare-device check.
+  // Stage 6 (F2): the event's connection (stamped by the relay, never
+  // from the payload) scopes the device check to the (connection,
+  // device) pair. An event with a device but NO distinguishable
+  // connection is DROPPED (with a warning) when the device is known on
+  // more than one connection — delivering it on a bare check would leak
+  // one connection's traffic to users allowed only on the other. A
+  // device known on a single connection still resolves unscoped.
   const connectionId = typeof obj?.connection_id === 'string' ? obj.connection_id : '';
+  if (deviceId && !connectionId && listDeviceConnections(deviceId).length > 1) {
+    console.warn(
+      `[ws-bridge] dropping unscoped event for device ${deviceId} (known on several connections, code=${code || '?'})`,
+    );
+    return {allowed: false};
+  }
 
   if (deviceId && !hasDeviceAccess(user, deviceId, connectionId || undefined)) {
     return {allowed: false};
@@ -158,7 +169,7 @@ export function shouldDeliverWsEventToUser(
         : null;
     const lifecycleChatJid = String(resultObj?.chat_jid || assignmentObj?.chat_jid || '').trim();
     if (deviceId && lifecycleChatJid && isLifecycleApplicableJid(lifecycleChatJid)) {
-      const access = getChatContentAccessState(user, deviceId, lifecycleChatJid);
+      const access = getChatContentAccessState(user, deviceId, lifecycleChatJid, connectionId);
       if (
         !access.allowed &&
         obj &&
@@ -250,12 +261,12 @@ export function shouldDeliverWsEventToUser(
 
   if (code === 'MESSAGE_REACTION') {
     return {
-      allowed: getChatContentAccessState(user, deviceId, chatJid).allowed,
+      allowed: getChatContentAccessState(user, deviceId, chatJid, connectionId).allowed,
     };
   }
 
   if (obj && resultObj && deviceId && chatJid && isLifecycleApplicableJid(chatJid)) {
-    const access = getChatContentAccessState(user, deviceId, chatJid);
+    const access = getChatContentAccessState(user, deviceId, chatJid, connectionId);
     if (!access.allowed && access.reason) {
       const redactedResult = redactWsMessageObject(resultObj, access.reason);
       if (innerPayload) {

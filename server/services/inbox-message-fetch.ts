@@ -11,10 +11,16 @@ import {
   type GowaMessageInfo,
   type GowaPagination,
 } from '../gowa-client.ts';
-import {resolveRoutingConnectionId} from './gateway-binding.ts';
+import {
+  buildLiveDeviceIndex,
+  resolveRoutingConnectionId,
+  resolveSendConnectionId,
+  type LiveDeviceIndex,
+} from './gateway-binding.ts';
 import {
   assertInboxChatContentAccess,
   assertInboxChatReadAccess,
+  assertInboxDeviceAccess,
 } from '../middleware/inbox-guard.ts';
 import {evaluateCustomerMessagesReopen, getChatContentAccessState} from './chat-lifecycle.ts';
 import {buildCloseRatingUpdatedEvent} from './chat-close-rating.ts';
@@ -37,14 +43,18 @@ export async function fetchChatMessages(params: {
   search: string;
   mediaOnly: boolean;
   wsBridge: GowaWsBridge;
+  // Stage 6 convergence (item 7): the caller's connection when known
+  // (?connection_id= on the route). Resolved strictly below — a
+  // dual-known device without one is 400, never a lenient default.
+  connectionId?: string;
 }): Promise<Record<string, unknown>> {
   const {user, deviceId, chatJid, limit, offset, search, mediaOnly, wsBridge} = params;
-  assertInboxChatReadAccess(user, deviceId, chatJid);
-  const access = getChatContentAccessState(user, deviceId, chatJid);
   // Phase 3: every gateway call for this chat goes to the device's
   // connection (resolved once — the probe below and the main fetch
   // share it, as does the own-JID lookup).
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveRoutingConnectionId(deviceId, params.connectionId);
+  assertInboxChatReadAccess(user, deviceId, chatJid, undefined, connectionId);
+  const access = getChatContentAccessState(user, deviceId, chatJid, connectionId);
   if (!access.allowed) {
     let safeChatInfo: GowaChatInfo = {
       jid: chatJid,
@@ -141,8 +151,9 @@ export async function fetchChatMessages(params: {
           senderDisplayName: message.sender_display_name,
         })),
       {
-        onRatingRecorded: (ratedDeviceId) =>
-          wsBridge.broadcast(buildCloseRatingUpdatedEvent(ratedDeviceId)),
+        onRatingRecorded: (ratedDeviceId, ratedConnectionId) =>
+          wsBridge.broadcast(buildCloseRatingUpdatedEvent(ratedDeviceId, ratedConnectionId ?? connectionId)),
+        connectionId,
       },
     );
     if (reopened) wsBridge.broadcast(reopened);
@@ -173,14 +184,36 @@ export async function requestChatHistory(params: {
   deviceId: string;
   chatJid: string;
   count: number;
+  // Stage 6 (F7): the caller's connection when known; the bridge supplies
+  // the live device index so an unknown device 404s without touching a
+  // gateway instead of guessing the default one.
+  connectionId?: string;
+  wsBridge?: GowaWsBridge;
 }): Promise<unknown> {
   const {user, deviceId, chatJid, count} = params;
-  assertInboxChatReadAccess(user, deviceId, chatJid);
-  assertInboxChatContentAccess(user, deviceId, chatJid);
+  // Stage 6 (F7): authorization precedes existence — the unaware check
+  // first, so an unauthorized device is a 403, never a 404.
+  assertInboxDeviceAccess(user, deviceId);
+  let liveIndex: LiveDeviceIndex | undefined;
+  const list = params.wsBridge
+    ? (params.wsBridge as {listUpstreamConnections?: unknown}).listUpstreamConnections
+    : undefined;
+  if (typeof list === 'function') {
+    try {
+      liveIndex = buildLiveDeviceIndex(
+        (list as () => Array<{connection_id: string; upstream_devices: string[]}>).call(params.wsBridge) ?? [],
+      );
+    } catch {
+      liveIndex = undefined;
+    }
+  }
+  const connectionId = resolveSendConnectionId(deviceId, params.connectionId, liveIndex);
+  assertInboxChatReadAccess(user, deviceId, chatJid, undefined, connectionId);
+  assertInboxChatContentAccess(user, deviceId, chatJid, connectionId);
   return gowaFetch(`/chat/${encodeURIComponent(chatJid)}/history`, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId,
     body: {count},
   });
 }

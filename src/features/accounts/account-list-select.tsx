@@ -1,5 +1,6 @@
 import {useMemo, useState} from 'react';
 import {AlertCircle, Search} from 'lucide-react';
+import {scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import type {RegistryDevice} from '@/api/types';
 import {AccountRowButton} from '@/features/accounts/account-row';
 import {useI18n} from '@/lib/i18n';
@@ -30,10 +31,15 @@ export function filterAccountListDevices(
 export function AccountListSelect({
   devices,
   selectedDeviceId,
+  selectedConnectionId,
   onSelectDevice,
 }: {
   devices: RegistryDevice[];
   selectedDeviceId: string;
+  // Stage 6 (multi-gateway): the same device id on two connections is two
+  // rows — selection is by pair, and onSelectDevice receives the scoped
+  // `connection::device` key (useActiveDevice parses it).
+  selectedConnectionId?: string;
   onSelectDevice: (id: string) => void;
 }) {
   const {t} = useI18n();
@@ -42,7 +48,12 @@ export function AccountListSelect({
     () => filterAccountListDevices(devices, search),
     [devices, search],
   );
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
+  const selectedDevice =
+    devices.find(
+      (d) => d.id === selectedDeviceId && (d.connection_id ?? '') === (selectedConnectionId ?? ''),
+    ) ??
+    devices.find((d) => d.id === selectedDeviceId) ??
+    null;
   const isOffline = selectedDevice && selectedDevice.state !== 'logged_in';
 
   return (
@@ -71,11 +82,16 @@ export function AccountListSelect({
       ) : (
         <ul className="max-h-60 space-y-0.5 overflow-y-auto pe-0.5">
           {visibleDevices.map((dev) => (
-            <li key={dev.id}>
+            <li key={scopedDeviceKey(dev.connection_id ?? '', dev.id)}>
               <AccountRowButton
                 device={dev}
-                isSelected={dev.id === selectedDeviceId}
-                onSelect={onSelectDevice}
+                isSelected={
+                  dev.id === selectedDeviceId &&
+                  (dev.connection_id ?? '') === (selectedConnectionId ?? '')
+                }
+                onSelect={(_id, device) =>
+                  onSelectDevice(scopedDeviceKey(device.connection_id ?? '', device.id))
+                }
               />
             </li>
           ))}

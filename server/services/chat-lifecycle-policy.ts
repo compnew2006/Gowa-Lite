@@ -2,7 +2,7 @@ import {getSetting, setSetting, withImmediateTransaction, type PublicUser} from 
 import {
   defaultChatAssignment,
   insertChatLifecycleEventRow,
-  readChatAssignmentRow,
+  readChatAssignmentRowWithFallback,
   resolveKnownChatActivityMs,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
@@ -96,6 +96,9 @@ export function enforceInboxPolicyBeforeSend(
   deviceIdRaw: string,
   chatJidRaw: string,
   cachedTitle?: string,
+  // Stage 6 (F2/F3): the send path's resolved connection — the assignment
+  // read/write is scoped to it (exact, then the pre-migration '' row).
+  connectionId = '',
 ): {assignment: ChatAssignmentInfo; lifecycleEvent: ChatLifecycleWsPayload | null} {
   const trimmedDevice = deviceIdRaw.trim();
   const trimmedJid = chatJidRaw.trim();
@@ -113,7 +116,11 @@ export function enforceInboxPolicyBeforeSend(
   const canClose = hasPermission(actor, 'chats', 'close');
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid) ?? defaultChatAssignment(deviceId, chatJid);
+    const found = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const existing = found ?? defaultChatAssignment(deviceId, chatJid);
+    // A found row keeps its own scope; a brand-new assignment is created
+    // under the requested connection.
+    const writeConnectionId = found?.connection_id ?? connectionId;
 
     if (existing.status === 'closed') {
       if (policy.closed_reply_policy === 'block') {
@@ -133,10 +140,11 @@ export function enforceInboxPolicyBeforeSend(
       }
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
-      const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, Math.max(existing.last_activity_ms, nowMs));
+      const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, Math.max(existing.last_activity_ms, nowMs), writeConnectionId);
       const assignment = upsertChatAssignmentRow({
         deviceId,
         chatJid,
+        connectionId: writeConnectionId,
         status: canAssign ? 'open' : 'pending',
         assignedUserId: canAssign ? actor.id : null,
         assignedAt: canAssign ? nowIso : null,
@@ -151,6 +159,7 @@ export function enforceInboxPolicyBeforeSend(
       const event = insertChatLifecycleEventRow({
         deviceId,
         chatJid,
+        connectionId: writeConnectionId,
         eventType: 'reopened',
         actorUserId: actor.id,
         actorName: actor.display_name,
@@ -192,10 +201,11 @@ export function enforceInboxPolicyBeforeSend(
     if (policy.unassigned_reply_policy === 'auto_claim' && canAssign) {
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
-      const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, Math.max(existing.last_activity_ms, nowMs));
+      const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, Math.max(existing.last_activity_ms, nowMs), writeConnectionId);
       const assignment = upsertChatAssignmentRow({
         deviceId,
         chatJid,
+        connectionId: writeConnectionId,
         status: 'open',
         assignedUserId: actor.id,
         assignedAt: nowIso,
@@ -210,6 +220,7 @@ export function enforceInboxPolicyBeforeSend(
       const event = insertChatLifecycleEventRow({
         deviceId,
         chatJid,
+        connectionId: writeConnectionId,
         eventType: 'auto_claimed',
         actorUserId: actor.id,
         actorName: actor.display_name,

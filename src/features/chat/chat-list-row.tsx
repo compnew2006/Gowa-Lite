@@ -10,6 +10,7 @@ import {
 import type {UnifiedChat, UnifiedChatTab} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {shortAccountWidgetLabel} from '@/features/accounts/account-display';
+import {ConnectionBadge} from '@/features/accounts/connection-badge';
 import {ChatPreviewLine} from '@/features/chat/chat-preview-line';
 import {
   formatSecondaryChatPhone,
@@ -204,6 +205,7 @@ export const ChatListRow = memo(function ChatListRow({
                     {shortAccountWidgetLabel(chat.device_display_name)}
                   </span>
                 )}
+                {showAccountName && <ConnectionBadge connectionName={chat.connection_name} />}
                 {showAccountName && showLifecycle && (
                   <span aria-hidden="true" className="text-border">·</span>
                 )}

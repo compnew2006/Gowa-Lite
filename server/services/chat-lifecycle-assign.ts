@@ -3,7 +3,7 @@ import {
   defaultChatAssignment,
   getOpenChatCountsByUser,
   insertChatLifecycleEventRow,
-  readChatAssignmentRow,
+  readChatAssignmentRowWithFallback,
   resolveKnownChatActivityMs,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
@@ -23,7 +23,7 @@ export interface AssignableAgent {
   open_chat_count: number;
 }
 
-export function listAssignableAgents(deviceIdRaw: string): AssignableAgent[] {
+export function listAssignableAgents(deviceIdRaw: string, connectionId?: string): AssignableAgent[] {
   const deviceId = deviceIdRaw.trim();
   if (!deviceId) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف الحساب مطلوب');
@@ -35,7 +35,7 @@ export function listAssignableAgents(deviceIdRaw: string): AssignableAgent[] {
     .filter(
       (u) =>
         u.is_active &&
-        hasDeviceAccess(u, deviceId) &&
+        hasDeviceAccess(u, deviceId, connectionId) &&
         hasAnyPermission(u, ['chats:read', 'chats:write']),
     )
     .map<AssignableAgent>((u) => ({
@@ -61,18 +61,20 @@ export function claimChat(
   actor: PublicUser,
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {cachedTitle?: string},
+  options?: {cachedTitle?: string; connectionId?: string},
 ): {assignment: ChatAssignmentInfo; event: ChatLifecycleEvent} {
   if (!hasPermission(actor, 'chats', 'assign')) {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية استلام المحادثات');
   }
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  if (!hasDeviceAccess(actor, deviceId)) {
+  const connectionId = options?.connectionId ?? '';
+  if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? connectionId;
     if (existing?.status === 'closed') {
       throw new GowaError(
         409,
@@ -97,12 +99,14 @@ export function claimChat(
       deviceId,
       chatJid,
       existing?.last_activity_ms ?? 0,
+      writeConnectionId,
     );
     const cachedTitle = (options?.cachedTitle ?? '').trim() || existing?.cached_title || '';
 
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: 'open',
       assignedUserId: actor.id,
       assignedAt: nowIso,
@@ -118,6 +122,7 @@ export function claimChat(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType: 'claimed',
       actorUserId: actor.id,
       actorName: actor.display_name,
@@ -136,7 +141,7 @@ export function assignChat(
   deviceIdRaw: string,
   chatJidRaw: string,
   targetUserId: number | null,
-  options?: {note?: string; cachedTitle?: string},
+  options?: {note?: string; cachedTitle?: string; connectionId?: string},
 ): {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent} {
   if (targetUserId === null) {
     return releaseChat(actor, deviceIdRaw, chatJidRaw, options);
@@ -146,7 +151,8 @@ export function assignChat(
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية تعيين المحادثات');
   }
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  if (!hasDeviceAccess(actor, deviceId)) {
+  const connectionId = options?.connectionId ?? '';
+  if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 
@@ -157,7 +163,7 @@ export function assignChat(
   if (!targetUser.is_active) {
     throw new GowaError(400, 'USER_INACTIVE', 'لا يمكن تعيين محادثة إلى مستخدم معطّل');
   }
-  if (!hasDeviceAccess(targetUser, deviceId)) {
+  if (!hasDeviceAccess(targetUser, deviceId, connectionId)) {
     throw new GowaError(
       403,
       'TARGET_DEVICE_FORBIDDEN',
@@ -173,7 +179,8 @@ export function assignChat(
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? connectionId;
     const supervisor = hasSupervisorView(actor);
 
     if (!supervisor) {
@@ -218,12 +225,14 @@ export function assignChat(
       deviceId,
       chatJid,
       existing?.last_activity_ms ?? 0,
+      writeConnectionId,
     );
     const cachedTitle = (options?.cachedTitle ?? '').trim() || existing?.cached_title || '';
 
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: 'open',
       assignedUserId: targetUser.id,
       assignedAt: nowIso,
@@ -239,6 +248,7 @@ export function assignChat(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType,
       actorUserId: actor.id,
       actorName: actor.display_name,
@@ -257,18 +267,20 @@ export function releaseChat(
   actor: PublicUser,
   deviceIdRaw: string,
   chatJidRaw: string,
-  options?: {note?: string; cachedTitle?: string},
+  options?: {note?: string; cachedTitle?: string; connectionId?: string},
 ): {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent} {
   if (!hasPermission(actor, 'chats', 'assign')) {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية تحرير المحادثات');
   }
   const {deviceId, chatJid} = normalizeLifecycleTarget(deviceIdRaw, chatJidRaw);
-  if (!hasDeviceAccess(actor, deviceId)) {
+  const connectionId = options?.connectionId ?? '';
+  if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
 
   return withImmediateTransaction(() => {
-    const existing = readChatAssignmentRow(deviceId, chatJid);
+    const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
+    const writeConnectionId = existing?.connection_id ?? connectionId;
     const supervisor = hasSupervisorView(actor);
 
     if (!existing || existing.status === 'pending') {
@@ -294,12 +306,13 @@ export function releaseChat(
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, existing.last_activity_ms);
+    const activityMs = resolveKnownChatActivityMs(deviceId, chatJid, existing.last_activity_ms, writeConnectionId);
     const cachedTitle = (options?.cachedTitle ?? '').trim() || existing.cached_title || '';
 
     const assignment = upsertChatAssignmentRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       status: 'pending',
       assignedUserId: null,
       assignedAt: null,
@@ -315,6 +328,7 @@ export function releaseChat(
     const event = insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: writeConnectionId,
       eventType: 'released',
       actorUserId: actor.id,
       actorName: actor.display_name,

@@ -190,6 +190,24 @@ export function readChatAssignmentRow(deviceId: string, chatJid: string, connect
   return row ? hydrateAssignmentRow(row) : null;
 }
 
+/**
+ * Stage 6 (F2): read an assignment by its exact connection first,
+ * falling back to the transitional '' row (pre-migration rows). Writers
+ * use the FOUND row's connection, never the requested one, so a path
+ * never forks a second row for the same chat.
+ */
+export function readChatAssignmentRowWithFallback(
+  deviceId: string,
+  chatJid: string,
+  connectionId = '',
+): ChatAssignmentInfo | null {
+  if (connectionId) {
+    const exact = readChatAssignmentRow(deviceId, chatJid, connectionId);
+    if (exact) return exact;
+  }
+  return readChatAssignmentRow(deviceId, chatJid, '');
+}
+
 export interface ClosedChatReopenCandidate {
   connection_id: string;
   device_id: string;
@@ -246,7 +264,11 @@ export function listClosedChatsWithNewerCachedCustomerMessage(
      FROM chat_assignments a
      JOIN cached_messages m
        ON m.device_id = a.device_id AND m.chat_jid = a.chat_jid AND m.is_from_me = 0
-       AND m.connection_id IN (a.connection_id, '')
+       -- Stage 6 (F1): an unscoped '' assignment matches messages from any
+       -- scope (and a scoped one still matches '' messages); without the
+       -- third arm a close written before its connection was known never
+       -- sees a message cached under the real connection.
+       AND (m.connection_id = a.connection_id OR m.connection_id = '' OR a.connection_id = '')
      WHERE a.status = 'closed'
        AND (a.connection_id, a.device_id) IN (${triple.placeholders})
        AND m.timestamp_ms >= CAST(strftime('%s', a.closed_at) AS INTEGER) * 1000

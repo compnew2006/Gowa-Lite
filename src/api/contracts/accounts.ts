@@ -82,3 +82,47 @@ export interface GowaProbeResult {
     max_image_size: number;
   };
 }
+
+// Stage 6 (multi-gateway): one row of the gateway registry
+// (`GET /api/settings/gateways`). Credentials never leave the server;
+// only the `has_*` flags tell the form a value is stored.
+export type GowaConnectionStatus =
+  | 'connected'
+  | 'connecting'
+  | 'unreachable'
+  | 'auth_failed'
+  | 'disabled'
+  | 'unknown';
+
+export interface GowaConnection {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  has_password: boolean;
+  has_webhook_secret: boolean;
+  enabled: boolean;
+  status: GowaConnectionStatus;
+  last_error: string;
+  last_checked_at: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GowaConnectionInput {
+  name: string;
+  url: string;
+  username: string;
+  password?: string;
+  webhook_secret?: string;
+  enabled?: boolean;
+}
+
+export interface GowaConnectionPatch {
+  name?: string;
+  url?: string;
+  username?: string;
+  password?: string;
+  webhook_secret?: string;
+  enabled?: boolean;
+}

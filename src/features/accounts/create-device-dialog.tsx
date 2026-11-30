@@ -1,9 +1,10 @@
-import {useState, type FormEvent} from 'react';
-import {useMutation, useQueryClient} from '@tanstack/react-query';
+import {useEffect, useState, type FormEvent} from 'react';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, Plus} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
 import {createDevice} from '@/api/client';
+import {listGowaConnections} from '@/api/requests/settings';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
@@ -20,12 +21,31 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
   const [open, setOpen] = useState(false);
   const [deviceId, setDeviceId] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [connectionId, setConnectionId] = useState('');
+
+  // Stage 6 (multi-gateway): the device is created on ONE connection,
+  // chosen here (enabled connections only). Exactly one enabled
+  // connection is pre-selected; otherwise the user must choose — the
+  // server rejects a create without one when several are enabled.
+  const connectionsQuery = useQuery({
+    queryKey: ['gowa-connections'],
+    queryFn: listGowaConnections,
+    enabled: open,
+  });
+  const enabledConnections = (connectionsQuery.data ?? []).filter((c) => c.enabled);
+  useEffect(() => {
+    if (!open) return;
+    if (enabledConnections.length === 1) {
+      setConnectionId(enabledConnections[0].id);
+    }
+  }, [open, enabledConnections]);
 
   const mutation = useMutation({
     mutationFn: () =>
       createDevice({
         device_id: deviceId.trim() || undefined,
         display_name: displayName.trim() || undefined,
+        connection_id: connectionId || undefined,
       }),
     onSuccess: () => {
       toastWithView(t.accounts.createdToast, {
@@ -37,6 +57,7 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
       setDeviceId('');
       setDisplayName('');
+      setConnectionId('');
       setOpen(false);
     },
     onError: (err) => {
@@ -86,6 +107,30 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
           </div>
 
           <div className="flex flex-col gap-1.5">
+            <Label htmlFor="device-connection">{t.accounts.createConnectionLabel}</Label>
+            <select
+              id="device-connection"
+              data-testid="create-device-connection"
+              value={connectionId}
+              disabled={connectionsQuery.isLoading || enabledConnections.length === 0}
+              onChange={(event) => setConnectionId(event.target.value)}
+              className="h-10 w-full cursor-pointer rounded-lg border border-input bg-card px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            >
+              <option value="">{t.accounts.chooseConnection}</option>
+              {enabledConnections.map((conn) => (
+                <option key={conn.id} value={conn.id}>
+                  {conn.name}
+                </option>
+              ))}
+            </select>
+            {enabledConnections.length === 0 && !connectionsQuery.isLoading && (
+              <p className="text-xs text-muted-foreground">
+                {t.accounts.noEnabledConnection}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="device-custom-id">{t.accounts.deviceIdOptional}</Label>
             <Input
               id="device-custom-id"
@@ -100,7 +145,7 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               {t.cancel}
             </Button>
-            <Button type="submit" disabled={mutation.isPending}>
+            <Button type="submit" disabled={mutation.isPending || !connectionId}>
               {mutation.isPending && <Loader2 className="size-4 animate-spin" />}
               <span>{t.accounts.createSubmit}</span>
             </Button>

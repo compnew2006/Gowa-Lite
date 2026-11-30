@@ -363,11 +363,18 @@ export async function listUnifiedDirectory(params: {
     assertInboxDeviceAccess(user, requestedId);
   }
   const aliases = getAccountAliases();
+  // Stage 6 (F2): this fetch is default-connection only (the
+  // multi-connection merge is still open here); tag the devices with that
+  // connection so the pair check is exact instead of bare-id.
+  const defaultConnectionId = resolveDefaultConnectionId();
   const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-    connectionId: resolveDefaultConnectionId(),
+    connectionId: defaultConnectionId,
     timeoutMs: 10_000,
   })) ?? [];
-  const devices = filterAllowedDevices(user, allDevices);
+  const devices = filterAllowedDevices(
+    user,
+    allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+  );
   const targetDevices =
     selectedDeviceSet.size > 0
       ? devices.filter((d) => selectedDeviceSet.has(d.id))

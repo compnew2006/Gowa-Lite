@@ -344,32 +344,21 @@ export function getChatDeviceStatesMap(
 }
 
 export function isChatBlocked(deviceId: string, chatJid: string, connectionId = ''): boolean {
-  // Phase 5: the block route writes under the route-resolved connection
-  // (a real id when the device is known on one connection) while legacy
-  // rows and most event paths still stamp ''. Blocked-ness is a property
-  // of the (device, chat), so a block under ANY scope blocks:
-  // - a real connection id checks that id plus the '' fallback
-  //   (exact wins, '' fallback — like the scoped map readers);
-  // - '' means "connection unknown" (every current caller: send guard,
-  //   business hours, call auto-reject, close ratings), so it checks
-  //   every scope — a ''-only check would miss a block written under a
-  //   real id (chat-row-menu regression: block via route, send 200).
-  // The cross-connection bleed this implies (blocking on A also blocks
-  // the same chat on B) is a known transitional limitation; phase 6
-  // makes blocking per-connection exact.
-  const rows = connectionId
-    ? queryAll<{is_blocked: number}>(
-        'SELECT is_blocked FROM chat_device_states WHERE connection_id IN (?, ?) AND device_id = ? AND chat_jid = ?',
-        connectionId,
-        '',
-        deviceId,
-        chatJid,
-      )
-    : queryAll<{is_blocked: number}>(
-        'SELECT is_blocked FROM chat_device_states WHERE device_id = ? AND chat_jid = ?',
-        deviceId,
-        chatJid,
-      );
+  // Stage 6 convergence: EXACT scope only. A block is a property of
+  // the (connection, device, chat) triple — a block on A must never
+  // block the same chat on B, and the '' scope never inherits a real
+  // connection's block (or vice versa). Callers pass the resolved
+  // connection (send guard, business hours, call auto-reject and close
+  // ratings all resolve it before calling); a '' here means "the
+  // transitional scope" and checks exactly that scope. The pre-backfill
+  // '' fallback is gone: the backfill migration stamps every legacy ''
+  // row to the first connection at startup, so exact reads find them.
+  const rows = queryAll<{is_blocked: number}>(
+    'SELECT is_blocked FROM chat_device_states WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
+    deviceId,
+    chatJid,
+  );
   return rows.some((row) => row.is_blocked === 1);
 }
 

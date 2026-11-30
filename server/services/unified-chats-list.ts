@@ -5,8 +5,9 @@ import {
   type PublicUser,
 } from '../db.ts';
 import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
+import {GowaError} from '../errors.ts';
 import type {GowaDevice} from '../gowa-client.ts';
-import {filterAllowedDevices} from '../rbac.ts';
+import {deviceAccessPairKeys, filterAllowedDevices} from '../rbac.ts';
 import {listAssignmentsForDevices, type ChatAssignmentInfo} from './chat-lifecycle.ts';
 import {resolveAccountDisplayName} from './chat-sync.ts';
 import {
@@ -132,13 +133,18 @@ export async function listUnifiedChats(params: {
         connectionName: entry.connectionName,
       })),
     );
-  // filterAllowedDevices is generic over {id} and returns the same
-  // objects, so the scope survives the filter. A device id allowed on
-  // one connection is allowed on every connection carrying it (composite
-  // permissions land in phase 6).
+  // filterAllowedDevices is generic over {id, connection_id} and returns
+  // the same objects, so the scope survives the filter: a device allowed
+  // on one connection only is allowed on that connection only (stage 6,
+  // F2). The tag must be `connection_id` (snake_case) — the camelCase
+  // `connectionId` on the wrapper is NOT read by the filter.
   const allowedScoped = filterAllowedDevices(
     user,
-    scopedDevices.map((scoped) => ({id: scoped.device.id, ...scoped})),
+    scopedDevices.map((scoped) => ({
+      id: scoped.device.id,
+      connection_id: scoped.connectionId,
+      ...scoped,
+    })),
   );
 
   const deviceInfoMap = new Map<
@@ -154,9 +160,42 @@ export async function listUnifiedChats(params: {
     });
   }
 
+  // Stage 6 convergence (3d): a bare requested id resolves only when
+  // exactly one allowed scoped pair carries it. When several do, a
+  // RESTRICTED user gets 400 DEVICE_CONNECTION_AMBIGUOUS — selecting
+  // both copies would leak the other connection's chats through a
+  // legacy bare filter (an (A,d1)-only agent must never see B's copy).
+  // An UNRESTRICTED user (admin: no device pairs) may see every copy by
+  // definition, so a bare filter merges all carriers for them — the
+  // phase-5 unified-inbox contract (`?deviceIds=d1` merges both
+  // connections for the admin). The frontend sends scoped
+  // `connection::device` keys, so no current caller depends on bare
+  // selection of a dual-known device.
+  const isUnrestricted = deviceAccessPairKeys(user).length === 0;
+  const bareTargets = new Set<string>();
+  for (const bareId of query.selectedBareDeviceIds) {
+    const carriers = allowedScoped.filter((scoped) => scoped.device.id === bareId);
+    if (carriers.length > 1 && !isUnrestricted) {
+      const connections = [...new Set(carriers.map((scoped) => scoped.connectionId))];
+      throw new GowaError(
+        400,
+        'DEVICE_CONNECTION_AMBIGUOUS',
+        'حدد الاتصال لحساب واتساب هذا (بصيغة connection::device)',
+        {connections},
+      );
+    }
+    for (const carrier of carriers) {
+      bareTargets.add(scopedDeviceKey(carrier.connectionId, bareId));
+    }
+  }
+
   const targetDevices =
-    query.selectedDeviceSet.size > 0
-      ? allowedScoped.filter((scoped) => query.selectedDeviceSet.has(scoped.device.id))
+    query.selectedDeviceSet.size > 0 || query.selectedBareDeviceIds.size > 0
+      ? allowedScoped.filter(
+          (scoped) =>
+            query.selectedDeviceSet.has(scopedDeviceKey(scoped.connectionId, scoped.device.id)) ||
+            bareTargets.has(scopedDeviceKey(scoped.connectionId, scoped.device.id)),
+        )
       : allowedScoped;
   const targetDevicePairs = targetDevices.map((scoped) => ({
     connectionId: scoped.connectionId,

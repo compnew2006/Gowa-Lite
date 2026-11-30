@@ -361,6 +361,7 @@ export default function MiscPage() {
               <AccountListSelect
                 devices={deviceState.devices}
                 selectedDeviceId={deviceId}
+                selectedConnectionId={deviceState.selectedConnectionId}
                 onSelectDevice={(id) => {
                   deviceState.setSelectedDeviceId(id);
                   setSelectedStatusGroupKey(null);

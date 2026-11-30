@@ -528,6 +528,15 @@ describe('Chat Row Context Menu (HTTP Integration)', () => {
     assert.equal(setupRes.status, 201);
     const adminToken = (setupRes.body?.results as {token: string}).token;
 
+    // Stage 6 (F3): chat-state writes land under the setup connection's
+    // real id, so muted_keys carry it — read it once for the assertions
+    // below instead of pinning the transitional '' scope.
+    const gatewaysRes = await api('/api/settings/gateways', {token: adminToken});
+    assert.equal(gatewaysRes.status, 200);
+    const gateways = (gatewaysRes.body?.results as Array<{id: string}>) || [];
+    assert.equal(gateways.length, 1);
+    const connectionId = gateways[0].id;
+
     const rolesRes = await api('/api/roles', {token: adminToken});
     const roles = (rolesRes.body?.results as Array<{id: number; slug: string}>) || [];
     const agentRoleId = roles.find((r) => r.slug === 'agent')!.id;
@@ -634,7 +643,7 @@ describe('Chat Row Context Menu (HTTP Integration)', () => {
     assert.deepEqual(listBody.data[0].list_ids, [listId]);
     assert.equal(listBody.data[1].jid, jidB);
     assert.equal(listBody.data[1].archived, true);
-    assert.deepEqual(listBody.muted_keys, [`::dev-1::${jidA}`]);
+    assert.deepEqual(listBody.muted_keys, [`${connectionId}::dev-1::${jidA}`]);
     assert.equal(listBody.chat_lists[0]?.name, 'Priority Leads');
 
     // 4. Block chatA -> sending returns 403 CHAT_BLOCKED; unblock -> send succeeds

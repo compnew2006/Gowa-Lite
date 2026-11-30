@@ -45,6 +45,7 @@ import {
   hasPermissionKey,
   isAdminSubject,
   normalizeDeviceIdsInput,
+  parseDeviceAccessEntry,
 } from '../rbac.ts';
 import {AuthRateLimiter, canReuseSavedGowaCredentials, getClientIp} from '../security.ts';
 import type {AuthedRequest} from '../types.ts';
@@ -60,6 +61,41 @@ import {
   updateUserSchema,
 } from '../validation/schemas.ts';
 import {issueWsTicket, type GowaWsBridge} from '../ws-bridge.ts';
+import type {PublicUser} from '../db.ts';
+
+/**
+ * Stage 6 convergence (3c): a non-admin grant of device access is
+ * pair-based. A bare device id would be stamped to the FIRST connection
+ * by createUser/updateUser, so a granter holding (B,d1) only could hand
+ * out (A,d1) — an escalation across connections. Every granted id must
+ * therefore carry its connection (`connection::device`, else 400), and
+ * a device-restricted granter must hold the exact pair (else 403).
+ * Unrestricted granters pass the hold check by construction
+ * (hasDeviceAccess is true for them) — only the pair requirement bites.
+ */
+function nonAdminDeviceGrantError(
+  granter: PublicUser,
+  deviceIds: string[],
+): {status: number; code: string; message: string} | null {
+  for (const id of deviceIds) {
+    const pair = parseDeviceAccessEntry(id);
+    if (!pair.connectionId) {
+      return {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'حدد الاتصال لكل حساب واتساب (بصيغة connection::device)',
+      };
+    }
+    if (!hasDeviceAccess(granter, pair.deviceId, pair.connectionId)) {
+      return {
+        status: 403,
+        code: 'DEVICE_FORBIDDEN',
+        message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
+      };
+    }
+  }
+  return null;
+}
 
 export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
   const router = createApiRouter();
@@ -349,17 +385,19 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
           });
           return;
         }
-        if (req.user!.allowed_device_ids.length > 0) {
-          if (
-            allowedDeviceIds.length === 0 ||
-            allowedDeviceIds.some((id) => !hasDeviceAccess(req.user!, id))
-          ) {
-            res.status(403).json({
-              code: 'DEVICE_FORBIDDEN',
-              message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
-            });
+        if (allowedDeviceIds.length > 0) {
+          const grantError = nonAdminDeviceGrantError(req.user!, allowedDeviceIds);
+          if (grantError) {
+            res.status(grantError.status).json({code: grantError.code, message: grantError.message});
             return;
           }
+        }
+        if (req.user!.allowed_device_ids.length > 0 && allowedDeviceIds.length === 0) {
+          res.status(403).json({
+            code: 'DEVICE_FORBIDDEN',
+            message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
+          });
+          return;
         }
       }
 
@@ -472,10 +510,17 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
           handleRouteError(res, err);
           return;
         }
-        if (!isAdminSubject(req.user!) && req.user!.allowed_device_ids.length > 0) {
+        if (!isAdminSubject(req.user!)) {
+          if (nextAllowedDeviceIds.length > 0) {
+            const grantError = nonAdminDeviceGrantError(req.user!, nextAllowedDeviceIds);
+            if (grantError) {
+              res.status(grantError.status).json({code: grantError.code, message: grantError.message});
+              return;
+            }
+          }
           if (
-            nextAllowedDeviceIds.length === 0 ||
-            nextAllowedDeviceIds.some((id) => !hasDeviceAccess(req.user!, id))
+            req.user!.allowed_device_ids.length > 0 &&
+            nextAllowedDeviceIds.length === 0
           ) {
             res.status(403).json({
               code: 'DEVICE_FORBIDDEN',

@@ -42,6 +42,9 @@ export interface BusinessHoursSettingsInput {
 
 export interface PendingAwayReply {
   id: number;
+  // Stage 6 (F1): the connection the inbound message arrived on — the
+  // fire path sends, caches and logs under this scope.
+  connection_id: string;
   device_id: string;
   jid: string;
   scheduled_at: number;
@@ -120,17 +123,28 @@ function toWindowRow(row: WindowRow): BusinessWindowRow {
 }
 
 export function getBusinessHoursSettings(deviceId: string, connectionId = ''): BusinessHoursSettings {
-  const row = queryOne<SettingsRow>(
-    `SELECT device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min
-     FROM device_business_settings WHERE connection_id = ? AND device_id = ?`,
-    connectionId,
-    deviceId,
-  );
+  // Stage 6 (F1): exact scope first, then the pre-migration '' scope —
+  // settings are still written '' by the settings route (single-gateway
+  // admin config), and the fire path must find them from the real
+  // connection too.
+  const read = (scope: string): SettingsRow | undefined =>
+    queryOne<SettingsRow>(
+      `SELECT device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min
+       FROM device_business_settings WHERE connection_id = ? AND device_id = ?`,
+      scope,
+      deviceId,
+    );
+  const exactRow = read(connectionId);
+  const row = exactRow ?? (connectionId ? read('') : undefined);
   if (!row) return defaultBusinessHoursSettings(deviceId);
+  // The windows live under the SAME scope the settings row was found in —
+  // reading them under the requested connection when the row came from ''
+  // would return an empty list (broken config reads as inside hours).
+  const effectiveScope = exactRow ? connectionId : '';
   const windows = queryAll<WindowRow>(
     `SELECT id, days, start_time, end_time FROM business_hour_windows
      WHERE connection_id = ? AND device_id = ? ORDER BY id ASC`,
-    connectionId,
+    effectiveScope,
     deviceId,
   ).map(toWindowRow);
   return {
@@ -232,6 +246,7 @@ export function claimPendingAwayReply(
     ).run(connectionId, deviceId, jid, nowMs);
     return {
       id: Number(info.lastInsertRowid),
+      connection_id: connectionId,
       device_id: deviceId,
       jid,
       scheduled_at: scheduledAtMs,
@@ -242,14 +257,14 @@ export function claimPendingAwayReply(
 
 export function listPendingAwayReplies(): PendingAwayReply[] {
   return queryAll<PendingAwayReply>(
-    `SELECT id, device_id, jid, scheduled_at, created_at
+    `SELECT id, connection_id, device_id, jid, scheduled_at, created_at
      FROM pending_away_replies ORDER BY scheduled_at ASC`,
   );
 }
 
 export function getPendingAwayReply(id: number): PendingAwayReply | undefined {
   return queryOne<PendingAwayReply>(
-    `SELECT id, device_id, jid, scheduled_at, created_at
+    `SELECT id, connection_id, device_id, jid, scheduled_at, created_at
      FROM pending_away_replies WHERE id = ?`,
     id,
   );

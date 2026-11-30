@@ -173,7 +173,17 @@ export function listEnabledConnectionTargets(): Array<{id: string; name: string}
  *   the routes, and phase 4 gives the relay a live per-connection
  *   device index; either can tighten this fallback to a live probe.
  */
-export function resolveRoutingConnectionId(deviceId: string, connectionId?: string): string {
+export function resolveRoutingConnectionId(
+  deviceId: string,
+  connectionId?: string,
+  // Stage 6 (F7): when supplied, the relay's live device index is
+  // consulted before the default fallback — a device live on exactly
+  // one connection routes there; live on several is ambiguous; live
+  // nowhere falls through to the default (the gateway is the authority
+  // for a first-use device). Send paths use resolveSendConnectionId
+  // instead, which fails closed when the index says "nowhere".
+  liveIndex?: LiveDeviceIndex,
+): string {
   const cleanDevice = deviceId.trim();
   if (connectionId !== undefined && connectionId.trim() !== '') {
     return resolveDeviceConnection(cleanDevice, connectionId);
@@ -181,22 +191,159 @@ export function resolveRoutingConnectionId(deviceId: string, connectionId?: stri
   const known = listDeviceConnections(cleanDevice);
   if (known.length === 1) return known[0];
   if (known.length > 1) return resolveDeviceConnection(cleanDevice);
+  if (liveIndex) {
+    const live = liveConnectionsForDevice(cleanDevice, liveIndex);
+    if (live.length === 1) return live[0];
+    if (live.length > 1) return resolveDeviceConnection(cleanDevice);
+  }
   return resolveDefaultConnectionId();
 }
 
 /**
- * Phase 5 (multi-gateway) — the connection a device-scoped LOCAL DB
- * write goes to. The chat-state routes (clear/delete/pin/archive/block/
- * favourite/mute/read/unread) carry no connection in the URL, but their
- * writers stamp rows under a connection id and the scoped readers only
- * match that id (or the '' fallback): writing under '' while the live
- * row sits under a real connection id silently misses it (clear left
- * `has_messages=1` in the empty-conversation regression).
+ * Stage 6 (F7) — the relay's live per-connection device index: which
+ * device ids each connection currently has a live upstream socket for.
+ * Built from `wsBridge.listUpstreamConnections()` (no DB, no gateway
+ * call). A device the relay sees live is real even when it has no local
+ * rows yet; a device on no live connection and with no local rows is
+ * unknown, and send paths must fail closed on it.
+ */
+export type LiveDeviceIndex = Map<string, Set<string>>;
+
+export function buildLiveDeviceIndex(
+  connections: Array<{connection_id: string; upstream_devices: string[]}>,
+): LiveDeviceIndex {
+  const index: LiveDeviceIndex = new Map();
+  for (const conn of connections) {
+    if (!conn.connection_id) continue;
+    index.set(conn.connection_id, new Set(conn.upstream_devices.filter(Boolean)));
+  }
+  return index;
+}
+
+/**
+ * Stage 6 (F7 follow-up): an index that lists NO device on any connection
+ * carries no information at all — the upstream WS has not announced any
+ * device yet (or the mock never does) — so it must NOT fail closed. Only a
+ * populated index (at least one device listed somewhere) can say "this
+ * device is nowhere".
+ */
+export function liveIndexHasAnyDevice(liveIndex?: LiveDeviceIndex): boolean {
+  if (!liveIndex) return false;
+  for (const devices of liveIndex.values()) {
+    if (devices.size > 0) return true;
+  }
+  return false;
+}
+
+/** Connections in the live index that currently carry this device. */
+export function liveConnectionsForDevice(deviceId: string, liveIndex?: LiveDeviceIndex): string[] {
+  if (!liveIndex) return [];
+  const clean = deviceId.trim();
+  if (!clean) return [];
+  const found: string[] = [];
+  for (const [connectionId, devices] of liveIndex) {
+    if (devices.has(clean)) found.push(connectionId);
+  }
+  return found.sort();
+}
+
+/**
+ * Stage 6 (F7) — fail-closed routing for SEND paths (and other
+ * device-scoped writes that must never guess a gateway).
  *
- * Unlike `resolveRoutingConnectionId`, this NEVER throws: a write must
- * not fail the request when the device is ambiguous (known on two
- * connections) — it falls back to '' (the transitional scope), which
- * the readers treat as the fallback for every connection.
+ * - Explicit connectionId: strict (`resolveDeviceConnection`).
+ * - Exactly one locally-known connection: it.
+ * - Several locally-known without one specified: 400 AMBIGUOUS.
+ * - Zero locally-known: consult the live index — exactly one live
+ *   connection carries it → that one; several → 400 AMBIGUOUS;
+ *   none → 404 DEVICE_CONNECTION_UNKNOWN (never the default gateway).
+ *   With NO live index available — or an index that lists no device at
+ *   all (no information yet) — the caller cannot distinguish "unknown"
+ *   from "not yet seen", so it falls back to the legacy default — BUT
+ *   only when the registry holds fewer than two enabled connections.
+ *   With two or more enabled connections an empty index fails closed
+ *   (404): guessing the default gateway would send on the wrong
+ *   gateway. The gateway itself is then the authority (see
+ *   resolveRoutingConnectionId) only in the single-connection case.
+ */
+export function resolveSendConnectionId(
+  deviceId: string,
+  connectionId?: string,
+  liveIndex?: LiveDeviceIndex,
+): string {
+  const cleanDevice = deviceId.trim();
+  if (connectionId !== undefined && connectionId.trim() !== '') {
+    return resolveDeviceConnection(cleanDevice, connectionId);
+  }
+  const known = listDeviceConnections(cleanDevice);
+  if (known.length === 1) return known[0];
+  if (known.length > 1) return resolveDeviceConnection(cleanDevice);
+  if (!liveIndexHasAnyDevice(liveIndex)) {
+    // Stage 6 convergence (F7): an empty live index carries no
+    // information — but with two or more enabled connections the
+    // default gateway is a GUESS, not a fallback. Fail closed.
+    const enabledCount = listGowaConnections().filter((c) => c.enabled).length;
+    if (enabledCount >= 2) {
+      throw new GowaError(
+        404,
+        'DEVICE_CONNECTION_UNKNOWN',
+        `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+      );
+    }
+    return resolveDefaultConnectionId();
+  }
+  const live = liveConnectionsForDevice(cleanDevice, liveIndex);
+  if (live.length === 1) return live[0];
+  if (live.length > 1) {
+    throw new GowaError(
+      400,
+      'DEVICE_CONNECTION_AMBIGUOUS',
+      `الجهاز ${cleanDevice} معروف على أكثر من اتصال — حدد الاتصال`,
+      {connections: live},
+    );
+  }
+  throw new GowaError(
+    404,
+    'DEVICE_CONNECTION_UNKNOWN',
+    `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+  );
+}
+
+/**
+ * Stage 6 (F3) — the connection a device-scoped LOCAL DB write goes to,
+ * STRICT: unlike `resolveWriteConnectionId` (phase 5, never throws) this
+ * throws 400 DEVICE_CONNECTION_AMBIGUOUS when the device is known on
+ * several connections and none was given — a state write must never land
+ * under a guessed scope. Explicit connectionId is strict (404 when the
+ * device is unknown on it); a device known only on '' (or not at all)
+ * writes under '' (the transitional scope), as before.
+ */
+export function resolveWriteConnectionIdStrict(
+  deviceId: string,
+  connectionId?: string,
+): string {
+  const cleanDevice = deviceId.trim();
+  if (connectionId !== undefined && connectionId.trim() !== '') {
+    return resolveDeviceConnection(cleanDevice, connectionId);
+  }
+  const known = listDeviceConnections(cleanDevice);
+  const real = known.filter((id) => id !== '');
+  if (real.length === 1) return real[0];
+  if (real.length > 1) {
+    throw new GowaError(
+      400,
+      'DEVICE_CONNECTION_AMBIGUOUS',
+      `الجهاز ${cleanDevice} معروف على أكثر من اتصال — حدد الاتصال`,
+      {connections: real},
+    );
+  }
+  return known[0] ?? '';
+}
+/**
+ * Phase 5 (multi-gateway) — the lenient write resolver, kept for
+ * callers that cannot fail the request on ambiguity (it never throws:
+ * ambiguous → '' transitional scope). New state routes use
+ * `resolveWriteConnectionIdStrict` instead.
  */
 export function resolveWriteConnectionId(deviceId: string): string {
   try {
@@ -240,28 +387,56 @@ export function assertConnectionReachable(connectionId: string): void {
 }
 
 /**
- * Phase 2 (multi-gateway, transitional) — which connection's local rows
- * to clean when a device is deleted through DELETE /api/devices/:id,
- * which still carries no connection_id (phase 6 adds it).
+ * Stage 6 convergence — which connection's local rows to clean when a
+ * device is deleted through DELETE /api/devices/:id.
  *
  * - Unknown device → null: no local rows exist by construction
  *   ("known" is derived from exactly those sources), so there is
  *   nothing to clean and the gateway delete still succeeds.
  * - Exactly one known connection → it.
- * - Several → the earliest-created one. The gateway client is still
- *   single-config in phase 2 (i.e. the first/migrated connection), so
- *   the device being deleted from the gateway is that connection's
- *   device. This is a documented transitional guess, NOT the strict
- *   rule of resolveDeviceConnection (which throws on ambiguity) — the
- *   strict rule returns in phase 6 when the route takes connection_id.
+ * - Several, with no explicit connection → 400
+ *   DEVICE_CONNECTION_AMBIGUOUS. The phase-2 earliest-created guess is
+ *   gone: deleting the wrong connection's copy is not a transitional
+ *   behaviour, it is data loss. The route takes ?connection_id=.
+ * - An explicit connection is strict (404 when the device is unknown
+ *   on it); the live index is consulted before any local guess, and a
+ *   device on no live connection and with no local rows is unknown
+ *   (null) — the route then 404s instead of deleting from the default
+ *   gateway.
  */
-export function resolveConnectionForDeviceDelete(deviceId: string): string | null {
-  const known = listDeviceConnections(deviceId.trim());
-  if (known.length === 0) return null;
+export function resolveConnectionForDeviceDelete(
+  deviceId: string,
+  connectionId?: string,
+  liveIndex?: LiveDeviceIndex,
+): string | null {
+  const cleanDevice = deviceId.trim();
+  // Stage 6 (F7): an explicit connection is strict; otherwise the live
+  // index is consulted before any local guess, and a device on no live
+  // connection and with no local rows is unknown (null) — the route
+  // then 404s instead of deleting from the default gateway.
+  if (connectionId !== undefined && connectionId.trim() !== '') {
+    return resolveDeviceConnection(cleanDevice, connectionId);
+  }
+  const known = listDeviceConnections(cleanDevice);
+  if (known.length === 0) {
+    if (!liveIndex) return null;
+    const live = liveConnectionsForDevice(cleanDevice, liveIndex);
+    if (live.length === 1) return live[0];
+    if (live.length > 1) {
+      throw new GowaError(
+        400,
+        'DEVICE_CONNECTION_AMBIGUOUS',
+        `الجهاز ${cleanDevice} معروف على أكثر من اتصال — حدد الاتصال`,
+        {connections: live},
+      );
+    }
+    return null;
+  }
   if (known.length === 1) return known[0];
-  const createdAt = new Map(listGowaConnections().map((c) => [c.id, c.created_at]));
-  const sorted = [...known].sort((a, b) =>
-    (createdAt.get(a) ?? '').localeCompare(createdAt.get(b) ?? ''),
+  throw new GowaError(
+    400,
+    'DEVICE_CONNECTION_AMBIGUOUS',
+    `الجهاز ${cleanDevice} معروف على أكثر من اتصال — حدد الاتصال`,
+    {connections: [...known].sort()},
   );
-  return sorted[0] ?? known[0];
 }

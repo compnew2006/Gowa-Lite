@@ -45,6 +45,21 @@ import type {GowaWsBridge} from '../ws-bridge.ts';
 
 type ProbeResult = Awaited<ReturnType<typeof probeGowa>>;
 
+/**
+ * Stage 6 (F8): every registry mutation is audit-logged with the acting
+ * user, the connection and the operation — never any credential. The
+ * no-id test probe has no connection yet, so it logs connection_id=-.
+ */
+function logGatewayAudit(
+  userId: number | undefined,
+  connectionId: string | null,
+  operation: 'create' | 'update' | 'delete' | 'enable' | 'disable' | 'test',
+): void {
+  console.log(
+    `[gateway-audit] user_id=${userId ?? '-'} connection_id=${connectionId ?? '-'} operation=${operation}`,
+  );
+}
+
 function loadConnectionOr404(id: string): GowaConnection {
   const connection = getGowaConnection(id);
   if (!connection) {
@@ -73,7 +88,9 @@ function probeStatusFor(result: ProbeResult): 'connected' | 'auth_failed' | 'unr
 }
 
 export function registerGatewayConnectionRoutes(
-  wsBridge: Pick<GowaWsBridge, 'resetAndReconnect'>,
+  // Stage 6 (F4): resetConnection(id) scopes a socket reset to one
+  // connection; the global resetAndReconnect stays only for DELETE.
+  wsBridge: Pick<GowaWsBridge, 'resetAndReconnect' | 'resetConnection'>,
 ): Router {
   const router = createApiRouter();
 
@@ -101,7 +118,10 @@ export function registerGatewayConnectionRoutes(
             `اسم الاتصال «${body.name.trim()}» مستخدم بالفعل`,
           );
         }
-        await probeOrReject({url, username: body.username, password: body.password});
+        const enabled = body.enabled !== false;
+        if (enabled) {
+          await probeOrReject({url, username: body.username, password: body.password});
+        }
         const created = createGowaConnection({
           name: body.name,
           url,
@@ -110,12 +130,18 @@ export function registerGatewayConnectionRoutes(
           webhook_secret: body.webhook_secret,
           enabled: body.enabled,
         });
-        const connected = setGowaConnectionStatus(created.id, 'connected', '');
-        wsBridge.resetAndReconnect();
+        // Stage 6 (F9): a disabled connection is stored 'disabled' and has
+        // no sockets to reset; an enabled one is 'connected' after its
+        // successful probe and resets only its own sockets (F4).
+        const stored = enabled
+          ? setGowaConnectionStatus(created.id, 'connected', '')
+          : setGowaConnectionStatus(created.id, 'disabled', '');
+        if (enabled) wsBridge.resetConnection(created.id);
+        logGatewayAudit(req.user?.id, created.id, 'create');
         res.status(201).json({
           code: 'SUCCESS',
           message: 'تم إنشاء الاتصال بنجاح',
-          results: connected ?? created,
+          results: stored ?? created,
         });
       } catch (err) {
         handleRouteError(res, err);
@@ -129,7 +155,7 @@ export function registerGatewayConnectionRoutes(
     '/api/settings/gateways/test',
     requireAuth,
     requirePermission('settings', 'write'),
-    async (req, res) => {
+    async (req: AuthedRequest, res) => {
       try {
         const body = parseSchema(testGatewayConnectionSchema, req.body ?? {});
         const url = validateGowaUrl(body.url ?? '');
@@ -138,6 +164,7 @@ export function registerGatewayConnectionRoutes(
           username: body.username ?? '',
           password: body.password ?? '',
         });
+        logGatewayAudit(req.user?.id, null, 'test');
         res.json({
           code: result.ok ? 'SUCCESS' : result.code || 'FAILED',
           message: result.ok
@@ -204,13 +231,19 @@ export function registerGatewayConnectionRoutes(
         if (enabled !== undefined) {
           updated = setGowaConnectionEnabled(id, enabled);
         }
-        if (credentialsChanged) {
+        if (credentialsChanged && (updated?.enabled ?? saved.enabled)) {
           updated = setGowaConnectionStatus(id, 'connected', '');
         }
         if (updated) {
           console.log(`[gateway-connections] update id=${id} name=${updated.name}`);
         }
-        wsBridge.resetAndReconnect();
+        // Stage 6 (F4): only a credential or enabled change can affect the
+        // sockets — reset that connection only. A name-only (or
+        // webhook-secret-only) patch touches no socket at all.
+        if (credentialsChanged || enabled !== undefined) {
+          wsBridge.resetConnection(id);
+        }
+        logGatewayAudit(req.user?.id, id, 'update');
         res.json({
           code: 'SUCCESS',
           message: 'تم تحديث الاتصال بنجاح',
@@ -247,6 +280,7 @@ export function registerGatewayConnectionRoutes(
         }
         deleteGowaConnection(id);
         wsBridge.resetAndReconnect();
+        logGatewayAudit(req.user?.id, id, 'delete');
         res.json({code: 'SUCCESS', message: 'تم حذف الاتصال', results: {id}});
       } catch (err) {
         handleRouteError(res, err);
@@ -258,7 +292,7 @@ export function registerGatewayConnectionRoutes(
     '/api/settings/gateways/:id/test',
     requireAuth,
     requirePermission('settings', 'write'),
-    async (req, res) => {
+    async (req: AuthedRequest, res) => {
       try {
         const id = decodeRouteParam(req.params.id);
         const saved = getGowaConnectionWithCredentials(id);
@@ -278,6 +312,7 @@ export function registerGatewayConnectionRoutes(
             : saved.password;
         const result = await probeGowa({url, username, password});
         setGowaConnectionStatus(id, probeStatusFor(result), result.ok ? '' : result.error ?? '');
+        logGatewayAudit(req.user?.id, id, 'test');
         res.json({
           code: result.ok ? 'SUCCESS' : result.code || 'FAILED',
           message: result.ok
@@ -300,7 +335,8 @@ export function registerGatewayConnectionRoutes(
         const id = decodeRouteParam(req.params.id);
         loadConnectionOr404(id);
         const updated = setGowaConnectionEnabled(id, true);
-        wsBridge.resetAndReconnect();
+        wsBridge.resetConnection(id);
+        logGatewayAudit(req.user?.id, id, 'enable');
         res.json({code: 'SUCCESS', message: 'تم تفعيل الاتصال', results: updated});
       } catch (err) {
         handleRouteError(res, err);
@@ -317,7 +353,8 @@ export function registerGatewayConnectionRoutes(
         const id = decodeRouteParam(req.params.id);
         loadConnectionOr404(id);
         const updated = setGowaConnectionEnabled(id, false);
-        wsBridge.resetAndReconnect();
+        wsBridge.resetConnection(id);
+        logGatewayAudit(req.user?.id, id, 'disable');
         res.json({code: 'SUCCESS', message: 'تم تعطيل الاتصال', results: updated});
       } catch (err) {
         handleRouteError(res, err);

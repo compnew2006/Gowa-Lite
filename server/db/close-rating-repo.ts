@@ -2,11 +2,16 @@ import {db} from './connection.ts';
 
 type RatingTarget = {connection_id: string; device_id: string; chat_jid: string};
 
-export function getAccountRatingRows(deviceId: string, connectionId = '') {
+// Stage 6 (F1): account-level rating report aggregates ALL scopes for
+// the device — ratings are queued/recorded under the connection that
+// closed the chat, and pre-migration rows live under ''. Filtering on one
+// scope would hide the others (same as the per-user summaries below,
+// which carry no connection filter).
+export function getAccountRatingRows(deviceId: string) {
   const summary = db.prepare(
     `SELECT COUNT(score) AS count, AVG(score) AS average
-     FROM chat_close_ratings WHERE connection_id = ? AND device_id = ? AND status = 'rated'`,
-  ).get(connectionId, deviceId) as {count: number; average: number | null};
+     FROM chat_close_ratings WHERE device_id = ? AND status = 'rated'`,
+  ).get(deviceId) as {count: number; average: number | null};
 
   const recent = db.prepare(
     `SELECT r.closed_event_id AS id,
@@ -17,9 +22,9 @@ export function getAccountRatingRows(deviceId: string, connectionId = '') {
             COALESCE(u.display_name, NULLIF(r.rated_user_name, ''), '') AS user_name
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.connection_id = ? AND r.device_id = ? AND r.status = 'rated'
+     WHERE r.device_id = ? AND r.status = 'rated'
      ORDER BY r.rated_at DESC, r.closed_event_id DESC LIMIT 10`,
-  ).all(connectionId, deviceId) as {
+  ).all(deviceId) as {
     id: number;
     score: number;
     rated_at: string;
@@ -35,10 +40,10 @@ export function getAccountRatingRows(deviceId: string, connectionId = '') {
             AVG(r.score) AS average
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.connection_id = ? AND r.device_id = ? AND r.status = 'rated'
+     WHERE r.device_id = ? AND r.status = 'rated'
      GROUP BY r.rated_user_id, user_name
      ORDER BY count DESC, average DESC`,
-  ).all(connectionId, deviceId) as {
+  ).all(deviceId) as {
     user_id: number | null;
     user_name: string;
     count: number;
@@ -168,18 +173,26 @@ export function listQueuedRatingEvents(nowMs: number): {closed_event_id: number}
 }
 
 export function hasPendingChatCloseRating(chatJid: string, deviceId?: string, connectionId?: string): boolean {
+  // Stage 6 (F3): a given connection matches that scope OR the
+  // pre-migration '' scope (a rating queued before the connection was
+  // known must still be found); null still means any connection.
   return Boolean(db.prepare(
     `SELECT 1 FROM chat_close_ratings r
      JOIN chat_assignments a ON a.connection_id = r.connection_id AND a.device_id = r.device_id AND a.chat_jid = r.chat_jid
      WHERE r.chat_jid = ? AND r.status = 'pending' AND r.expires_at > ?
-       AND a.status = 'closed' AND (? IS NULL OR r.device_id = ?) AND (? IS NULL OR r.connection_id = ?) LIMIT 1`,
+       AND a.status = 'closed' AND (? IS NULL OR r.device_id = ?) AND (? IS NULL OR r.connection_id = ? OR r.connection_id = '') LIMIT 1`,
   ).get(chatJid, Date.now(), deviceId ?? null, deviceId ?? null, connectionId ?? null, connectionId ?? null));
 }
 
 export function hasRecordedRatingReply(deviceId: string, chatJid: string, messageId: string, connectionId = ''): boolean {
-  return Boolean(db.prepare(
+  // Stage 6 (F1): exact scope first, then the pre-migration '' scope.
+  const row = db.prepare(
     `SELECT 1 FROM chat_close_ratings WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND reply_message_id = ?`,
-  ).get(connectionId, deviceId, chatJid, messageId));
+  ).get(connectionId, deviceId, chatJid, messageId);
+  if (row || !connectionId) return Boolean(row);
+  return Boolean(db.prepare(
+    `SELECT 1 FROM chat_close_ratings WHERE connection_id = '' AND device_id = ? AND chat_jid = ? AND reply_message_id = ?`,
+  ).get(deviceId, chatJid, messageId));
 }
 
 export function recordPendingRating(options: {
@@ -194,6 +207,9 @@ export function recordPendingRating(options: {
 }): boolean {
   const {score, messageId, deviceId, chatJid, now, timestampMs, quote} = options;
   const connectionId = options.connectionId ?? '';
+  // Stage 6 (F1): record against the pending row's own scope — the exact
+  // connection first, then the pre-migration '' scope (a rating queued
+  // before its connection was known must still be recordable).
   const update = db.prepare(
     `UPDATE chat_close_ratings
      SET status = 'rated', score = ?, reply_message_id = ?, rated_at = ?
@@ -206,10 +222,14 @@ export function recordPendingRating(options: {
            AND a.chat_jid = chat_close_ratings.chat_jid AND a.status = 'closed'
        )
        AND (? IS NULL OR prompt_message_id = ?)`,
-  ).run(
-    score, messageId, new Date(now).toISOString(),
-    connectionId, deviceId, chatJid, now, timestampMs, timestampMs,
-    quote, quote,
   );
-  return Number(update.changes) > 0;
+  const runFor = (scope: string): number =>
+    Number(update.run(
+      score, messageId, new Date(now).toISOString(),
+      scope, deviceId, chatJid, now, timestampMs, timestampMs,
+      quote, quote,
+    ).changes);
+  if (runFor(connectionId) > 0) return true;
+  if (connectionId) return runFor('') > 0;
+  return false;
 }
