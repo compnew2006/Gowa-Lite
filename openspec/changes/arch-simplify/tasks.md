@@ -112,12 +112,24 @@
 
 ## المرحلة 6 — الشاشات الإدارية والمراجعة النهائية ‏(spec: admin-screens)
 
-- [ ] 6.1 فصل حوارات `src/pages/users.tsx` ‏(359 سطراً) إلى ملفات حوار مستقلة.
-- [ ] 6.2 تبسيط `src/pages/account.tsx` ‏(693) و`src/pages/scheduled.tsx`
-      ‏(759) و`src/pages/misc.tsx` ‏(725) باستخراج الألواح والمحددات المشتركة.
-- [ ] 6.3 تبسيط `src/features/groups/group-workspace-panel.tsx` ‏(891 سطراً).
-- [ ] 6.4 تطبيق impeccable (Operate + craft-floor) على أي تعديل واجهة هنا.
-- [ ] 6.5 تسليم قائمة فحص التحقق البصري الحي (24 حالة، عربي/إنجليزي،
+- [x] 6.1 فصل حوارات `src/pages/users.tsx` ‏(359 سطراً) إلى ملفات حوار مستقلة.
+      (الحوارات كانت مفصولة أصلاً في `src/features/users/user-dialogs.tsx`
+      ‏(629) — فُصل هو إلى 5 ملفات حوار + ملف أنواع + واجهة 35 سطراً؛
+      `users.tsx` لم يُلمس؛ `roles.tsx` لم يُلمس.)
+- [x] 6.2 تبسيط `src/pages/account.tsx` ‏(693 ← 260) و`src/pages/scheduled.tsx`
+      ‏(759 ← 379) و`src/pages/misc.tsx` ‏(725 ← 533) باستخراج الألواح والمحددات المشتركة.
+      (لوحات المجدولات في `src/features/schedules/` ولوحات المتنوعات في
+      `src/features/misc/` — بيوتهما القائمة — ولوحات الحساب في
+      `src/features/accounts/`؛ نموذج الاكتشاف بقي في `misc.tsx` لشرط
+      الـ`<select>` الوحيد في الحارس.)
+- [x] 6.3 تبسيط `src/features/groups/group-workspace-panel.tsx` ‏(891 ← 533).
+      (3 لوحات: نظرة عامة/مشاركون/إعدادات؛ الطفرات والـtoasts بقيت في المنسّق.)
+- [x] 6.4 تطبيق impeccable (Operate + craft-floor) على أي تعديل واجهة هنا.
+      (نقل حرفي بلا تغيير بصري؛ الكاشف `[]`؛ فحص صفر-بصري 273/273 سلسلة className.)
+- [x] 6.5 تسليم قائمة فحص التحقق البصري الحي (24 حالة، عربي/إنجليزي،
       390px/1440px، تركيز/أسهم/`Escape`/مقسّم/`prefers-reduced-motion`) —
+      `docs/superpowers/plans/2026-11-30-arch-simplify-visual-checklist.md`؛
       التنفيذ الحي من الوكيل الأب؛ الحالة «جاهز للتحقق الحي» حتى يتم.
-- [ ] 6.6 بوابة المرحلة 6 كاملة + تحديث `ARCH-PHASES.md` وإغلاق المبادرة.
+- [x] 6.6 بوابة المرحلة 6 كاملة + تحديث `ARCH-PHASES.md` وإغلاق المبادرة.
+      (lint ✅ / build ✅ 2.37s / test ✅ 597/597 من التشغيل الأول؛ دخول
+      58.39 / 16.78 kB؛ المبادرة مغلقة — المراحل 0–6 مكتملة.)

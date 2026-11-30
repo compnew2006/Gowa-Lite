@@ -329,7 +329,12 @@ const fullyGeneralised: string[] = [
   'src/features/accounts/reject-call-panel.tsx',
   'src/features/settings/gowa-settings-form.tsx',
   'src/features/settings/inbox-policy-form.tsx',
-  'src/features/users/user-dialogs.tsx',
+  // Phase 6.1: the user dialogs moved out of user-dialogs.tsx (now a thin
+  // facade) into per-dialog files; the guard follows the moved code.
+  'src/features/users/create-user-dialog.tsx',
+  'src/features/users/edit-user-dialog.tsx',
+  'src/features/users/user-accounts-dialog.tsx',
+  'src/features/users/delete-user-dialog.tsx',
 ];
 
 describe('P2-10 toast generalisation (source wiring)', () => {
@@ -481,10 +486,19 @@ describe('P2-10 toast generalisation (source wiring)', () => {
       readSource('src/features/settings/inbox-policy-form.tsx').includes("'/settings'"),
       'inbox policy links to /settings',
     );
-    assert.ok(
-      readSource('src/features/users/user-dialogs.tsx').includes("'/settings/users'"),
-      'user toasts link to /settings/users',
-    );
+    // Phase 6.1: the user toasts moved with the dialogs out of
+    // user-dialogs.tsx into the per-dialog files.
+    for (const rel of [
+      'src/features/users/create-user-dialog.tsx',
+      'src/features/users/edit-user-dialog.tsx',
+      'src/features/users/user-accounts-dialog.tsx',
+      'src/features/users/delete-user-dialog.tsx',
+    ]) {
+      assert.ok(
+        readSource(rel).includes("'/settings/users'"),
+        `${rel} links to /settings/users`,
+      );
+    }
     assert.ok(
       readSource('src/pages/roles.tsx').includes("'/settings/roles'"),
       'role toasts link to /settings/roles',

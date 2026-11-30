@@ -1,11 +1,8 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
-  ArrowLeft,
-  ArrowRight,
   CircleDashed,
   Compass,
-  Loader2,
   PhoneOff,
   Radio,
   RefreshCw,
@@ -31,27 +28,22 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
 import {AccountListSelect} from '@/features/accounts/account-list-select';
-import {RejectCallPanel} from '@/features/accounts/reject-call-panel';
-import {
-  NewsletterAvatar,
-  NewsletterWorkspacePanel,
-} from '@/features/groups/newsletter-workspace-panel';
+import {NewsletterWorkspacePanel} from '@/features/groups/newsletter-workspace-panel';
+import {MiscCallsDetail} from '@/features/misc/misc-calls-detail';
+import {MiscSidebarForms, type MiscSidebarMode} from '@/features/misc/misc-sidebar-forms';
+import {MiscSidebarList} from '@/features/misc/misc-sidebar-list';
 import {filterStatusGroups, groupStatusesByContact} from '@/features/misc/status-helpers';
-import {StatusDetailPanel, StatusGroupList} from '@/features/misc/status-workspace';
+import {StatusDetailPanel} from '@/features/misc/status-workspace';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {matchesNormalizedQuery} from '@/lib/phone';
 import {cn} from '@/lib/utils';
 import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
 
-type MiscSidebarMode = 'status' | 'following' | 'discover' | 'lookup' | 'calls';
-
 const SIDEBAR_STORAGE_KEY = 'gowa-lite:misc-sidebar-width';
 
 export default function MiscPage() {
   const {lang, t} = useI18n();
-  const isRtl = lang === 'ar';
-  const BackIcon = isRtl ? ArrowRight : ArrowLeft;
   const user = useAuthStore((s) => s.user);
   const canViewStatuses = hasUserPermission(user, 'misc:status.read');
   const canManageChannels = hasUserPermission(user, 'misc:channels.manage');
@@ -252,54 +244,6 @@ export default function MiscPage() {
     );
   }
 
-  const renderChannelRow = (channel: NewsletterMetadata) => {
-    const title = channel.thread_metadata?.name?.text?.trim() || channel.id;
-    const subs = channel.thread_metadata?.subscribers_count ?? 0;
-    const pictureUrl = channel.thread_metadata?.picture?.url || channel.thread_metadata?.preview?.url;
-    const isSelected = selectedChannel?.id === channel.id;
-    const isLive = liveJidSet.has(channel.id);
-
-    return (
-      <li key={channel.id}>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedChannel(channel);
-            setMobileShowDetail(true);
-          }}
-          className={cn(
-            'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-start transition-colors',
-            isSelected ? 'bg-secondary' : 'hover:bg-secondary/60',
-          )}
-        >
-          <NewsletterAvatar name={title} pictureUrl={pictureUrl} sizeClass="size-11" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-[14.5px] font-medium text-foreground">{title}</span>
-              <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
-                {t.misc.subscribersCount(subs)}
-              </span>
-            </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              {isLive && (
-                <>
-                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-live" />
-                    <span>{t.misc.liveActiveBadge}</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                </>
-              )}
-              <span dir="ltr" className="truncate font-mono">
-                {channel.id}
-              </span>
-            </div>
-          </div>
-        </button>
-      </li>
-    );
-  };
-
   const showDetailOnMobile =
     mobileShowDetail &&
     (mode === 'calls' ||
@@ -315,36 +259,11 @@ export default function MiscPage() {
         />
       ) : null
     ) : mode === 'calls' && deviceId ? (
-      <div className="flex h-full min-h-0 flex-col bg-background">
-        <header className="flex h-[58px] shrink-0 items-center gap-2.5 border-b border-border bg-card px-3">
-          <button
-            type="button"
-            onClick={() => setMobileShowDetail(false)}
-            title={t.misc.backToChannels}
-            aria-label={t.misc.backToChannels}
-            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground lg:hidden"
-          >
-            <BackIcon className="size-4" />
-          </button>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-            <PhoneOff className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">
-              {t.misc.callRejectTitle}
-            </h2>
-            <p className="truncate text-[11px] text-muted-foreground">
-              {activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
-            </p>
-          </div>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-          <div className="mx-auto max-w-2xl">
-            <RejectCallPanel deviceId={deviceId} />
-          </div>
-        </div>
-      </div>
+      <MiscCallsDetail
+        deviceId={deviceId}
+        deviceName={activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
+        onBack={() => setMobileShowDetail(false)}
+      />
     ) : workspaceItem ? (
       <NewsletterWorkspacePanel
         key={`${workspaceItem.device_id}::${workspaceItem.jid}`}
@@ -483,31 +402,18 @@ export default function MiscPage() {
               })}
             </div>
 
-            {mode === 'status' && (
-              <div className="relative">
-                <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  type="search"
-                  value={statusSearch}
-                  onChange={(e) => setStatusSearch(e.target.value)}
-                  placeholder={t.misc.statusSearchPlaceholder}
-                  className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                />
-              </div>
-            )}
-
-            {mode === 'following' && (
-              <div className="relative">
-                <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  type="search"
-                  value={followingSearch}
-                  onChange={(e) => setFollowingSearch(e.target.value)}
-                  placeholder={t.misc.directorySearchPlaceholder}
-                  className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                />
-              </div>
-            )}
+            <MiscSidebarForms
+              mode={mode}
+              statusSearch={statusSearch}
+              onStatusSearchChange={setStatusSearch}
+              followingSearch={followingSearch}
+              onFollowingSearchChange={setFollowingSearch}
+              lookupInput={lookupInput}
+              onLookupInputChange={setLookupInput}
+              onLookupSubmit={() => lookupChannelMutation.mutate()}
+              isLookupPending={lookupChannelMutation.isPending}
+              deviceId={deviceId}
+            />
 
             {mode === 'discover' && (
               <form
@@ -568,140 +474,42 @@ export default function MiscPage() {
               </form>
             )}
 
-            {mode === 'lookup' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!deviceId || !lookupInput.trim()) return;
-                  lookupChannelMutation.mutate();
-                }}
-                className="flex items-center gap-1.5 pt-0.5"
-              >
-                <Input
-                  dir="ltr"
-                  className="h-8 min-w-0 flex-1 text-xs"
-                  value={lookupInput}
-                  onChange={(e) => setLookupInput(e.target.value)}
-                  placeholder={t.misc.lookupChannelPlaceholder}
-                  required
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!deviceId || lookupChannelMutation.isPending || !lookupInput.trim()}
-                >
-                  <Search className="size-3.5" />
-                  <span>{t.misc.lookupChannelBtn}</span>
-                </Button>
-              </form>
-            )}
           </div>
 
-          {/* Channel / Status / Tool List Body */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {mode === 'status' ? (
-              !deviceId && !deviceState.isLoading ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">{t.deviceSelector.noDevicesTitle}</p>
-                  <p className="mt-1">{t.deviceSelector.noDevicesDesc}</p>
-                </div>
-              ) : (
-                <StatusGroupList
-                  groups={visibleStatusGroups}
-                  totalGroupsCount={statusGroups.length}
-                  isLoading={statusesQuery.isLoading || deviceState.isLoading}
-                  error={statusesQuery.error}
-                  deviceErrors={statusesQuery.data?.device_errors ?? []}
-                  selectedGroupKey={selectedStatusGroupKey}
-                  onSelectGroup={(key) => {
-                    setSelectedStatusGroupKey(key);
-                    setMobileShowDetail(true);
-                  }}
-                />
-              )
-            ) : deviceState.isLoading ? (
-              <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                <span>{t.loading}</span>
-              </div>
-            ) : !deviceId ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                <p className="font-medium text-foreground">{t.deviceSelector.noDevicesTitle}</p>
-                <p className="mt-1">{t.deviceSelector.noDevicesDesc}</p>
-              </div>
-            ) : mode === 'following' ? (
-              followingQuery.isLoading ? (
-                <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>{t.loading}</span>
-                </div>
-              ) : followingQuery.error ? (
-                <div className="p-6 text-center text-xs text-destructive">
-                  {toApiError(followingQuery.error).message}
-                </div>
-              ) : visibleFollowed.length === 0 ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">
-                  {t.misc.followingEmpty}
-                </div>
-              ) : (
-                <ul className="space-y-0.5">{visibleFollowed.map(renderChannelRow)}</ul>
-              )
-            ) : mode === 'discover' ? (
-              dirResults.length === 0 ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">
-                  {t.misc.discoverEmptyHint}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <ul className="space-y-0.5">{dirResults.map(renderChannelRow)}</ul>
-                  {dirHasNext && dirNextCursor && (
-                    <div className="flex justify-center pt-1">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={directoryMutation.isPending}
-                        onClick={() =>
-                          directoryMutation.mutate({cursor: dirNextCursor, append: true})
-                        }
-                      >
-                        {t.misc.loadMoreDirectory}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )
-            ) : mode === 'lookup' ? (
-              lookupResult ? (
-                <ul className="space-y-0.5">{renderChannelRow(lookupResult)}</ul>
-              ) : (
-                <div className="p-6 text-center text-xs text-muted-foreground">
-                  {t.misc.lookupEmptyHint}
-                </div>
-              )
-            ) : (
-              <ul className="space-y-0.5">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setMobileShowDetail(true)}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-xl bg-secondary px-3 py-2.5 text-start"
-                  >
-                    <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-                      <PhoneOff className="size-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[14.5px] font-medium text-foreground">
-                        {t.misc.callRejectTitle}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
-                      </p>
-                    </div>
-                  </button>
-                </li>
-              </ul>
-            )}
-          </div>
+          <MiscSidebarList
+            mode={mode}
+            deviceId={deviceId}
+            deviceIsLoading={deviceState.isLoading}
+            visibleStatusGroups={visibleStatusGroups}
+            totalStatusGroupsCount={statusGroups.length}
+            statusesIsLoading={statusesQuery.isLoading || deviceState.isLoading}
+            statusesError={statusesQuery.error}
+            statusDeviceErrors={statusesQuery.data?.device_errors ?? []}
+            selectedStatusGroupKey={selectedStatusGroupKey}
+            onSelectStatusGroup={(key) => {
+              setSelectedStatusGroupKey(key);
+              setMobileShowDetail(true);
+            }}
+            followingIsLoading={followingQuery.isLoading}
+            followingError={followingQuery.error}
+            visibleFollowed={visibleFollowed}
+            dirResults={dirResults}
+            dirHasNext={dirHasNext}
+            dirNextCursor={dirNextCursor}
+            isDirectoryPending={directoryMutation.isPending}
+            onLoadMoreDirectory={() =>
+              directoryMutation.mutate({cursor: dirNextCursor, append: true})
+            }
+            lookupResult={lookupResult}
+            selectedChannel={selectedChannel}
+            liveJidSet={liveJidSet}
+            onSelectChannel={(channel) => {
+              setSelectedChannel(channel);
+              setMobileShowDetail(true);
+            }}
+            activeDeviceName={activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
+            onShowCallsDetail={() => setMobileShowDetail(true)}
+          />
         </div>
       }
       detail={detailNode}
