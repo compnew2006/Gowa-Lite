@@ -1,6 +1,6 @@
 # migration — دلتا المواصفة: ترحيل البوابة الواحدة إلى الاتصال الأول
 
-الأساس: `getGowaConfig`/`setGowaConfig` (`server/db/config-repo.ts:36–64`)؛ مفاتيح `settings`: `gowa_url`/`gowa_username`/`gowa_password`؛ بديل بيئي `GOWA_URL`/`GOWA_USERNAME`/`GOWA_PASSWORD` (`.env.example`)؛ الإقلاع الأولي `server/db/bootstrap-repo.ts:24–25` و`src/pages/setup.tsx:49–57`؛ الجداول الستة ذات PK الجهازي (`server/db/schema.ts`).
+الأساس: `getGowaConfig`/`setGowaConfig` (`server/db/config-repo.ts:36–64`)؛ مفاتيح `settings`: `gowa_url`/`gowa_username`/`gowa_password`؛ بديل بيئي `GOWA_URL`/`GOWA_USERNAME`/`GOWA_PASSWORD` (`.env.example`)؛ الإقلاع الأولي `server/db/bootstrap-repo.ts:24–25` و`src/pages/setup.tsx:49–57`؛ الجداول الجهازية الـ 21 (`server/db/schema.ts` — الجرد الكامل بفئاته أ/ب/ج في `specs/binding.md`).
 
 ## ADDED
 
@@ -9,8 +9,8 @@
 - SHALL تُنفَّذ خطوة ترحيل واحدة `migrateSingleGatewayToFirstConnection()` (في `server/db/migrate-multi-gateway.ts` جديد، تُستدعى من بدء التشغيل قبل فتح الـ WS bridge) تقوم بالآتي **داخل معاملة SQLite واحدة**، وتكون idempotent (إعادة تشغيلها بعد نجاحها = لا شيء):
   1. تقرأ الإعداد الحالي عبر `getGowaConfig()` (DB أولاً ثم بيئة)؛ إن لم يوجد URL، لا تنشئ اتصالاً وتتوقف صامتة (تثبيت جديد — يُنشأ الاتصال من `setup.tsx`).
   2. تنشئ اتصالاً واحداً: `name` = hostname من URL (أو `'الخادم الرئيسي'` إن تعذر الاشتقاق)، و`url`/`username`/`password` كما هي (كلمة السر تُعاد تشفيرها بـ `encryptSettingSecret` إن كانت نصية — نفس ترقية `config-repo.ts:47–50`)، و`webhook_secret_enc` من `GOWA_WEBHOOK_SECRET` إن وُجد (مشفراً)، و`enabled=1`، و`status='unknown'`.
-  3. تضيف عمود `connection_id` لكل جدول جهازي (انظر `specs/binding/spec.md`) وتملؤه بمعرّف الاتصال الجديد في **كل** صف موجود؛ تعيد كتابة مفاتيح `account_aliases` بصيغة `connectionId::deviceId`.
-  4. تتحقق: عدّ الصفوف في كل جدول قبل/بعد متطابق؛ لا صف بـ `connection_id` فارغ؛ ثم تحذف مفاتيح `gowa_url`/`gowa_username`/`gowa_password` من `settings` **فقط بعد نجاح التحقق**.
+  3. تضيف عمود `connection_id` لكل جدول جهازي من الـ 21 (انظر `specs/binding.md`) وتملؤه بمعرّف الاتصال الجديد في **كل** صف موجود؛ تعيد كتابة مفاتيح `account_aliases` بصيغة `connectionId::deviceId`. **آلية التغيير (الترحيل وحده يغيّر قاعدة حية — `schema.ts` لا يفعل):** جداول الفئة أ والفئة ج تُعاد بناؤها (`CREATE TABLE new … → INSERT SELECT → DROP old → RENAME → إعادة إنشاء الفهارس`، مع `PRAGMA foreign_keys=OFF` أثناء إعادة البناء حيث توجد FKs ثم `ON` + `foreign_key_check`)؛ جداول الفئة ب بـ `ALTER TABLE ADD COLUMN` + تعبئة فورية (مفتاحها لا يتغير، ويبقى `DEFAULT ''` في تعريفها — انظر `specs/binding.md`). لا يوجد `PRAGMA user_version` في الكود أصلاً (تحقّق `grep` 2026-11-30) فلا ترقيم مخطط به؛ مفتاح `multi_gateway_migrated_v1` هو آلية عدم التكرار الوحيدة.
+  4. تتحقق: عدّ الصفوف في كل جدول قبل/بعد متطابق؛ لا صف بـ `connection_id` فارغ؛ مخطط ما بعد الترحيل يطابق `schema.ts` (`PRAGMA table_info` + `PRAGMA index_list` للـ 21 جدولاً)؛ ثم تحذف مفاتيح `gowa_url`/`gowa_username`/`gowa_password` من `settings` **فقط بعد نجاح التحقق**.
   5. تسجّل نسخة احتياطية: تنسخ ملف DB إلى `<db>.pre-multi-gateway-<timestamp>.bak` قبل المعاملة (نفس مجلد DB، وضع `0600`)، وتسجّل مسارها في السجل.
 - SHALL تُسجَّل نتيجة الترحيل في جدول `settings` بمفتاح `multi_gateway_migrated_v1` = `{"connection_id": "<uuid>", "migrated_at": "<ISO>", "rows": {<table>: <count>, …}}`؛ SHALL تتخطى إعادة التشغيل إن وُجد المفتاح وصار جدول `gowa_connections` غير فارغ.
 

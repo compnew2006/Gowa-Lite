@@ -658,7 +658,7 @@ gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.1
 
 ## Multi-Gateway — المواصفة
 
-- **الحالة:** المواصفة مكتملة 2026-11-30 ~03:00 EET — **التنفيذ لم يبدأ** (لا كود إنتاجي كُتب في هذه المرحلة).
+- **الحالة:** المواصفة مكتملة 2026-11-30 ~03:00 EET — **ثم صُحّحت بعد فحص البنّاء 2026-11-30 ~04:30 EET وباتت جاهزة للتنفيذ** (5 تصحيحات + ثانويات — انظر «تصحيح ما بعد فحص البنّاء» أدناه). التنفيذ لم يبدأ (لا كود إنتاجي كُتب في هذه المرحلة).
 - **المواصفة:** `openspec/changes/multi-gateway/proposal.md` (الحقول السبعة + استكشاف البوابة الواحدة بالأدلة + مراجعة Expert Council + 12 قراراً افتراضياً + مسائل تحتاج قراراً بشرياً)
 - **الدلتا:** `openspec/changes/multi-gateway/specs/registry.md` (سجل الاتصالات) + `binding.md` (الهوية المركبة) + `client.md` (عميل GOWA) + `ws.md` (البث والويب هوك) + `ui.md` (الصندوق والواجهة) + `migration.md` (الترحيل) + `permissions.md` (الصلاحيات والعزل)
 - **المهام:** `openspec/changes/multi-gateway/tasks.md` (المراحل 0–7 ببواباتها)
@@ -667,8 +667,8 @@ gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.1
 
 ### أهم اكتشافات الاستكشاف [مؤكد]
 
-- `device_id` عارٍ مفتاحاً في كل طبقة (PKs في `server/db/schema.ts`، مفاتيح React Query في `src/features/chat/message-query-keys.ts`، `upstreamSockets` في `server/ws-bridge/upstream-relay.ts:60`، `findEventDevice` في `server/ws-bridge/event-routing.ts:24`) — تصادم حتمي عبر سيرفرين؛ الحل المعتمد مفتاح مركّب `(connection_id, device_id)`.
-- `gowaFetch` يقبل `configOverride` أصلاً (`server/gowa-client.ts:268`) لكن `gowaFetchRaw`/`gowaFetchBinary` لا يقبلانه (`:379,410`) — موضعا النقص الوحيدان في العميل.
+- `device_id` عارٍ مفتاحاً في كل طبقة (PKs في `server/db/schema.ts`، مفاتيح React Query في `src/features/chat/message-query-keys.ts`، `upstreamSockets` في `server/ws-bridge/upstream-relay.ts:41`، `findEventDevice` في `server/ws-bridge/event-routing.ts:24`) — تصادم حتمي عبر سيرفرين؛ الحل المعتمد مفتاح مركّب `(connection_id, device_id)`.
+- `gowaFetch` يقبل `configOverride` أصلاً (`server/gowa-client.ts:242`) لكن `gowaFetchRaw`/`gowaFetchBinary` لا يقبلانه (`:338,381`) — موضعا النقص الوحيدان في العميل.
 - عزل الأعطال على مستوى الجهاز موجود فعلاً (`fetchRemoteChatsForDevices` ‏`try/catch` → `deviceErrors[]`) ويُعمَّم على مستوى الاتصال بـ `Promise.allSettled` + `connection_errors[]`.
 - إدارة البوابات تبقى تحت `settings:write` القائمة (admin فقط) — لا مفتاح صلاحية جديد.
 - الويب هوك سر واحد ومسار واحد (`server/routes/gowa-webhook.ts`) — الحل مسار + سر لكل اتصال، والقديم يبقى للاتصال الأول (deprecated).
@@ -678,6 +678,19 @@ gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.1
 1. إعداد جانب GOWA للسيرفر الثاني: `WHATSAPP_WEBHOOK_SECRET` + callback `/api/webhooks/gowa/:connectionId` — عمل يدوي خارج Lite، قبل التحقق الحي (المرحلة 7) لا قبل الكود.
 2. هل يوجد جهاز WhatsApp واحد (نفس الرقم) مربوط على سيرفرين في نفس الوقت؟ — سؤال واحد للمالك؛ التنفيذ يمضي بالافتراض الآمن (التصادم ممكن).
 3. نطاق الوكلاء عبر البوابات: الافتراض أن `user_device_access` يصبح لكل `(connection_id, device_id)` — يُؤكَّد قبل المرحلة 6.
+
+### تصحيح ما بعد فحص البنّاء (2026-11-30 ~04:30 EET) — المواصفة جاهزة للتنفيذ [مؤكد]
+
+طبّق وكيل التصحيح حكم فحص البنّاء الخمسة + الثانويات، وكل ادعاء جديد فيه مُتحقق منه ضد الكود بالـ `grep`/القراءة المباشرة:
+
+1. **الجداول الجهازية (`specs/binding.md`):** الجرد الكامل 21 جدولاً بفئاته (أ: PK يحمل `device_id` — 14؛ ب: PK ‏`AUTOINCREMENT` عالمي — 6، مفتاحها يبقى وتُضاف `connection_id` + فهارس مسبوقة؛ ج: `schedule_ownership` — PK يصبح `(connection_id, schedule_id)`)؛ أثر تصادم مثبت لكل جدول منسي (أفاتار/تقييم — فهرسا UNIQUE الجزئيان يفشلان الإدراج الثاني/تفضيلات/ساعات عمل/مكالمات/دورة حياة)؛ `chat_lists` لا تحمل `device_id` أصلاً فلا تُمس والمقصود `chat_list_items` فقط؛ آلية إعادة بناء المفتاح في SQLite (`CREATE new → INSERT SELECT → DROP → RENAME → فهارس` + `PRAGMA foreign_keys=OFF` حيث توجد FKs)؛ `schema.ts` للتثبيتات الجديدة فقط والتغيير الحي في `migrate-multi-gateway.ts` وحده؛ بوابة تحقق: `grep` كل `device_id = ?` في `*-repo.ts` (68 موضعاً) + اختبار تصادم لكل عائلة (مهمة 1.6 جديدة).
+2. **إنفاذ «اختبار قبل الحفظ» (`specs/registry.md`):** القرار المحسوم: فحص ضمني بـ `probeGowa` في POST/PATCH (يرفض الفاشل بـ `400 CONNECTION_PROBE_FAILED`)؛ `/:id/test` تفاعلي فقط؛ `TEST_REQUIRED` **يُحذف** (لم يكن في الكود أصلاً)؛ مسار جديد `POST /api/settings/gateways/test` بلا معرّف بقيم مرشحة (زر الاختبار قبل الإنشاء — بلا دمج مع قيم محفوظة).
+3. **تنظيف حذف الجهاز (`specs/registry.md` + `specs/migration.md`):** ثبت أن حذف الجهاز اليوم لا يحذف أي صف محلي (`devices.ts:216–228` — بوابة + مسح اسم مستعار فقط) فكان شرط `CONNECTION_HAS_DEVICES` غير قابل للتحقق أصلاً؛ الحد الأدنى الجديد: الاسم المستعار + `user_device_access` + `chat_assignments` + `chat_sync_state` (مصادر `listKnownDeviceIds` الثلاثة)؛ باقي الصفوف تُحفظ عند حذف الجهاز وتُطهَّر عند حذف الاتصال (الصفوف اليتيمة تُحذف كلها — جملة «لا صفوف أجهزة» المتناقضة صُحّحت)؛ «له أجهزة» = المخزّن محلياً لا الحي فقط (قرار معلل).
+4. **دورة حياة الحالة (`specs/registry.md` + `specs/ws.md`):** الكاتب الوحيد `setGowaConnectionStatus`؛ جدول كتّاب كامل (فحص ضمني/تفاعلي/تعطيل/تمكين/مصالحة/ترحيل)؛ المصالحة تكتب DB عند الانتقال فقط (لا اهتزاز كل 15 ثانية)؛ `connecting` ذاكرة عابرة؛ **مصدر الحقيقة للواجهة هو `BRIDGE_STATUS` الحي، والحالة المحفوظة تشخيصية لآخر فحص فقط** — صراحةً كما طُلب.
+5. **توجيه العميل (`specs/client.md` + `tasks.md` + خطة التنفيذ):** الجرد الكامل 99 استدعاء `gowaFetch` + 1 ‏Raw + 3 ‏Binary في 21 ملفاً (أكبرها `group-operations.ts` بـ 16+1)؛ `live-query-sync.ts` (إزاحة `queryKey[2]` → `[3]` + المفتاح المؤجل العاري) و`group-directory.ts` (الكاشان بمفاتيح عارية + خرائط إزالة التكرار) و`getDeviceOwnJid` و`resolveWebhookDevice` في `binding.md`/`ws.md`؛ بوابتا `grep` في 1.4 و3.2 ممددتان لـ `device_id = ?` في SQL و`${deviceId}::` في الكود.
+- **ثانويات طُبّقت:** كل أرقام الأسطر المنزاحة صُحّحت ضد الكود الحالي (أبرزها كل مراجع `gowa-client.ts` في `client.md` والاقتراح: `validateGowaUrl :144`، `resolveSafeGowaConfig :181`، `gowaFetch :242`، `Raw :338`، `Binary :381`، `probeGowa :440`؛ ومراجع `upstream-relay.ts` و`config-repo.ts` و`crypto.ts` و`auth.ts`)؛ كل إحالات `specs/*/spec.md` الخاطئة صُحّحت إلى `specs/*.md`؛ عنصر تنظيف حقل `upstream_devices` القديم سُجّل في مهمة 4.2 نفسها؛ `GATEWAY_STATUS_UPDATED` استُبدل بإعادة بث `BRIDGE_STATUS` كاملاً (الحدث لم يكن موجوداً في الكود أصلاً)؛ «الجداول الستة» صُحّحت إلى 21 في الاقتراح والترحيل؛ لا `PRAGMA user_version` في الكود فلا ترقيم مخطط به.
+- **ادعاءان من فحص البنّاء ثبت خطؤهما عند التحقق:** ‏(أ) «‏`group-operations.ts` ‏(17 استدعاءً)» — الصحيح 16 ‏`gowaFetch` + 1 ‏`gowaFetchRaw` = 17 من عائلة `gowaFetch*` (سُجّل بدقة في `client.md`)؛ ‏(ب) «‏`routes/inbox-messages.ts` ضمن ملفات التوجيه» (خطة التنفيذ 3.5) — الملف فيه **صفر** استدعاء `gowaFetch` (حُذف من القائمة)؛ ‏(ج) إحالة خطة التنفيذ 3.10 لحارسي الإرسال إلى `gowa-guards.ts` — تعريفهما في `server/middleware/inbox-guard.ts:99–119` (صُحّحت).
+- **الحكم: المواصفة جاهزة للتنفيذ.** لا ثغرة معروفة متبقية في نطاق التصحيح؛ ما تبقى خارج النطاق: التحقق الحي بسيرفرين حقيقيين (المرحلة 7 — بيد المالك) وسؤال المالك الوحيد عن جهاز واحد على سيرفرين (مسألة بشرية مسجلة أصلاً).
 
 ### حالة التنفيذ
 

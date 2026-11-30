@@ -6,8 +6,8 @@
 
 ### Requirement: الوصول للجهاز يصبح بمفتاح مركّب
 
-- SHALL تصبح `user_device_access` بمفتاح `(user_id, connection_id, device_id)` (انظر `specs/binding/spec.md`)؛ SHALL تقبل `hasDeviceAccess(user, deviceId, connectionId?)` و`filterAllowedDevices(user, devices)` حيث يحمل كل جهاز `connection_id`؛ SHALL يكون السلوك: قائمة فارغة = كل الأجهزة على **كل** الاتصالات (كما اليوم)؛ قائمة غير فارغة = الأزواج المسماة فقط — جهاز بنفس الـ ID على اتصال غير مسمى **لا** يُسمح به.
-- SHALL تُحدَّث واجهة إدارة المستخدمين (تعيين الأجهزة المسموحة) لتعرض الأجهزة مجمّعةً حسب الاتصال (اسم الاتصال عنوان مجموعة)، ولتحفظ الأزواج؛ SHALL تُرحَّل الصفوف القائمة ببادئة اتصال الترحيل (انظر `specs/migration/spec.md`).
+- SHALL تصبح `user_device_access` بمفتاح `(user_id, connection_id, device_id)` (انظر `specs/binding.md`)؛ SHALL تقبل `hasDeviceAccess(user, deviceId, connectionId?)` و`filterAllowedDevices(user, devices)` حيث يحمل كل جهاز `connection_id`؛ SHALL يكون السلوك: قائمة فارغة = كل الأجهزة على **كل** الاتصالات (كما اليوم)؛ قائمة غير فارغة = الأزواج المسماة فقط — جهاز بنفس الـ ID على اتصال غير مسمى **لا** يُسمح به.
+- SHALL تُحدَّث واجهة إدارة المستخدمين (تعيين الأجهزة المسموحة) لتعرض الأجهزة مجمّعةً حسب الاتصال (اسم الاتصال عنوان مجموعة)، ولتحفظ الأزواج؛ SHALL تُرحَّل الصفوف القائمة ببادئة اتصال الترحيل (انظر `specs/migration.md`).
 
 #### Scenario: وكيل مقيد بجهاز على اتصال واحد
 
@@ -19,7 +19,7 @@
 
 - SHALL يتحقق كل مسار يستقبل `device_id` (إرسال، سجل، تعيين، إغلاق، ملاحظات، جدولة، حالة، QR) من `hasDeviceAccess` بالمفتاح المركّب **قبل** أي استدعاء GOWA؛ SHALL يرفض الوصول غير المسموح بـ `403 DEVICE_FORBIDDEN` كما اليوم (`server/routes/devices.ts:150–154` نمطاً).
 - SHALL يتحقق `shouldDeliverWsEventToUser` من المفتاح المركّب لكل حدث يحمل `connection_id`؛ SHALL يُسقَط حدث بلا `connection_id` يمكن تمييزه (لا يُبث بتخمين) مع تحذير سجل.
-- SHALL يتحقق `getChatContentAccessState` (دورة الحياة) بالمفتاح المركّب؛ SHALL تُعزل قوائم المحادثات الخاصة (`chat_lists`) والتفضيلات لكل اتصال.
+- SHALL يتحقق `getChatContentAccessState` (دورة الحياة) بالمفتاح المركّب؛ SHALL تُعزل عضوية قوائم المحادثات الخاصة (`chat_list_items` — لا القائمة نفسها: `chat_lists` بلا `device_id` أصلاً وتبقى لكل مستخدم) والتفضيلات لكل اتصال.
 
 #### Scenario: محاولة وصول متقاطعة
 

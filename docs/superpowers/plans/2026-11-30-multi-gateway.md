@@ -29,13 +29,16 @@
 | 1.1 | أضف `connection_id TEXT NOT NULL DEFAULT ''` + مفاتيح أساسية مركبة `(connection_id, …)` + فهارس في المخطط | `server/db/schema.ts` |
 | 1.2 | أنشئ حلّال الاتصال: `resolveDeviceConnection(deviceId, connectionId?)` + `scopedDeviceKey()` + الأخطاء الثلاثة | `server/services/gateway-binding.ts` (جديد) |
 | 1.3 | اختبارات وحدة للحلّال: اتصال واحد → يُحل؛ صفر → 404؛ اثنان بلا تحديد → 400؛ تحديد صريح → يُحل | `tests/gateway-binding.test.ts` (جديد) |
-| 1.4 | الأسماء المستعارة مركبة: `getAccountAliases`/`setAccountAlias` بمعامل `connectionId` + مفاتيح `connectionId::deviceId` | `server/db/config-repo.ts:78–96` |
-| 1.5 | `listKnownDeviceIds()` تعيد أزواجاً؛ حدّث مستدعيها الوحيد في `server/routes/devices.ts:66` | `server/db/config-repo.ts:111–128`، `server/routes/devices.ts` |
+| 1.4 | الأسماء المستعارة مركبة: `getAccountAliases`/`setAccountAlias` بمعامل `connectionId` + مفاتيح `connectionId::deviceId` | `server/db/config-repo.ts:64–90` |
+| 1.5 | `listKnownDeviceIds()` تعيد أزواجاً؛ حدّث مستدعيها الوحيد في `server/routes/devices.ts:69` | `server/db/config-repo.ts:92–110`، `server/routes/devices.ts` |
 | 1.6 | مفاتيح React Query: أضف `connectionId` في `message-query-keys.ts` (`device/chat/history` + `chatLifecycleQueryKeys.chat`) | `src/features/chat/message-query-keys.ts` |
 | 1.7 | مفتاح الصندوق: `unifiedChatsQueryKey` يقبل أزواج `(connectionId, deviceId)` في `deviceIds`؛ ومفتاح الأجهزة `['devices', connectionId]` في `device-selector-bar.tsx` | `src/features/chat/inbox-query-keys.ts`، `src/components/device-selector-bar.tsx:21–22` |
-| 1.8 | إزالة التكرار الحي مركبة: مفاتيح `${connectionId}::${deviceId}::${chatJid}` في `live-coordinator.ts` | `src/lib/live-coordinator.ts:63,138,152` |
+| 1.8 | إزالة التكرار الحي مركبة: مفاتيح `${connectionId}::${deviceId}::${chatJid}` في `live-coordinator.ts` | `src/lib/live-coordinator.ts:63,113,126,138` |
 | 1.9 | لوحات الحساب: أضف `connectionId` لمفاتيح `account-business-hours` و`account-close-ratings` و`account-daily-reset` و`account-privacy` و`contact-avatar` | `src/features/accounts/account-*.tsx`، `src/components/contact-avatar.tsx:73` |
 | 1.10 | شغّل اختبار التصادم 0.2 — يجب أن ينجح الآن على مستوى الكاش؛ ثم `grep` صفر إنشاء مفاتيح بأجهزة عارية في الملفات المعدلة | أوامر فقط |
+| 1.11 | مزامنة الكاش الحي: إزاحة فهارس `live-query-sync.ts` (`queryKey[2]` → `[3]`، سطور 30 و59 و109 و167 و203) + `connectionId` في `extractWsEventTarget` ومفتاح `messageDevices` المؤجل + `invalidateChatQueries` بمعامل `connectionId` | `src/lib/live-query-sync.ts`، `src/lib/events.ts`، `src/lib/query-client.ts:3–11` |
+| 1.12 | كاشات دليل المجموعات: مفاتيح `groupMetaCache` ثلاثية + `UnifiedDirectoryAccountRef.connection_id` + خرائط إزالة التكرار بمفتاح `${connectionId}::${deviceId}` | `server/services/group-directory.ts:58–147,157–161,223,241–247` |
+| 1.13 | اختبارات تصادم لكل عائلة (لا للرسائل فقط): أفاتار + تقييم إغلاق معلّق + تفضيلات + ساعات عمل + سجل مكالمات + دورة حياة | `tests/multi-gateway-collision.test.ts` (موسّع) |
 
 **بوابة 1:** 0.2 أخضر؛ `npm run lint && npm run build`؛ اختبارات DB/كاش خضراء.
 
@@ -48,12 +51,14 @@
 | 2.3 | اختبارات المستودع + اختبار تسرب كلمة السر (قيمة marker لا تظهر في الردود ولا السجلات) | `tests/gateway-registry.test.ts` (جديد) |
 | 2.4 | مخططات Zod للاتصال (إنشاء/تعديل/اختبار) | `server/validation/schemas.ts` (بجوار `updateGowaSettingsSchema:68`) |
 | 2.5 | مسارات `/api/settings/gateways/*` (CRUD + test + enable/disable) بصلاحيات `settings:read/write` | `server/routes/gateway-connections.ts` (جديد) + تسجيله في `server/routes/unified-inbox.ts` أو مجمّع المسارات القائم |
-| 2.6 | قاعدة «اختبار قبل الحفظ»: POST بلا اختبار ناجح → 400؛ PATCH يغيّر URL/دخول يتطلب إعادة اختبار؛ الاسم/التفعيل لا يتطلبان | `server/routes/gateway-connections.ts` |
-| 2.7 | اختبارات API: 403 بلا `settings:write`؛ اسم مكرر → 400؛ حذف اتصال له أجهزة → 400 + العدد؛ حفظ بلا اختبار → 400 | `tests/gateway-connections-api.test.ts` (جديد) |
-| 2.8 | الترحيل: `migrateSingleGatewayToFirstConnection()` — معاملة + `.bak` + مفتاح `multi_gateway_migrated_v1` + عدّ الصفوف + idempotent | `server/db/migrate-multi-gateway.ts` (جديد) |
-| 2.9 | استدعاء الترحيل قبل إنشاء `GowaWsBridge` + تسجيل حالته في السجل | `server.ts` |
-| 2.10 | اختبار ترحيل على DB مولّدة/منسوخة: اتصال واحد + كل صف موسوم + عدّ متطابق + إعادة تشغيل = لا شيء + حقن خطأ = rollback | `tests/gateway-migration.test.ts` (جديد) |
-| 2.11 | `setup.tsx` + `bootstrap-repo.ts` ينشئان اتصالاً (اسم افتراضي = hostname)؛ تعليق `.env.example` «قيم إقلاع فقط»؛ وسم `getGowaConfig` بـ `@deprecated` | `src/pages/setup.tsx`، `server/db/bootstrap-repo.ts:24–25`، `.env.example`، `server/db/config-repo.ts` |
+| 2.6 | قاعدة «اختبار قبل الحفظ» **ضمنية** (القرار المحسوم في `specs/registry.md`): POST/PATCH يفحصان `probeGowa` على القيم الفعّالة ويرفضان الفاشل بـ `400 CONNECTION_PROBE_FAILED`؛ لا رمز `TEST_REQUIRED` (يُحذف)؛ `/:id/test` تفاعلي فقط | `server/routes/gateway-connections.ts` |
+| 2.7 | اختبارات API: 403 بلا `settings:write`؛ اسم مكرر → 400؛ حذف اتصال له أجهزة → 400 + العدد؛ POST بفحص ضمني فاشل → 400 `CONNECTION_PROBE_FAILED`؛ `grep TEST_REQUIRED` = صفر | `tests/gateway-connections-api.test.ts` (جديد) |
+| 2.8 | مسار اختبار بلا معرّف `POST /api/settings/gateways/test` بقيم مرشحة في الجسم (زر الاختبار قبل الإنشاء — بلا دمج مع أي قيم محفوظة) + اختباره | `server/routes/gateway-connections.ts` |
+| 2.9 | الترحيل: `migrateSingleGatewayToFirstConnection()` — معاملة + `.bak` + مفتاح `multi_gateway_migrated_v1` + عدّ الصفوف + idempotent + **إعادة بناء الفئة أ/ج** (`CREATE new → INSERT SELECT → DROP → RENAME → فهارس`، `PRAGMA foreign_keys=OFF` حيث توجد FKs) + تحقق مطابقة المخطط مع `schema.ts` | `server/db/migrate-multi-gateway.ts` (جديد) |
+| 2.10 | استدعاء الترحيل قبل إنشاء `GowaWsBridge` + تسجيل حالته في السجل | `server.ts` |
+| 2.11 | اختبار ترحيل على DB مولّدة/منسوخة: اتصال واحد + كل صف موسوم + عدّ متطابق + إعادة تشغيل = لا شيء + حقن خطأ = rollback | `tests/gateway-migration.test.ts` (جديد) |
+| 2.12 | `setup.tsx` + `bootstrap-repo.ts` ينشئان اتصالاً (اسم افتراضي = hostname)؛ تعليق `.env.example` «قيم إقلاع فقط»؛ وسم `getGowaConfig` بـ `@deprecated` | `src/pages/setup.tsx`، `server/db/bootstrap-repo.ts:24–25`، `.env.example`، `server/db/config-repo.ts` |
+| 2.13 | تنظيف حذف الجهاز محلياً (شرط بوابة `CONNECTION_HAS_DEVICES`): `DELETE /api/devices/:id` يحذف — كحد أدنى — الاسم المستعار + صفوف `user_device_access` و`chat_assignments` و`chat_sync_state` للـ `(connection_id, device_id)`؛ حذف الاتصال يطهّر كل صفوفه اليتيمة في الـ 21 جدولاً | `server/routes/devices.ts:216–228`، `server/db/config-repo.ts:92–110` |
 
 **بوابة 2:** ترحيل موثّق بعدّ الصفوف؛ API كامل بالاختبارات؛ `npm run lint && npm run build && npm test` أخضر.
 
@@ -61,27 +66,28 @@
 
 | # | المهمة | الملفات |
 |---|---|---|
-| 3.1 | `resolveConnectionConfig(connectionId)` + خيار `connectionId` في `gowaFetch` | `server/gowa-client.ts:206–275` |
-| 3.2 | معامل `configOverride` في `gowaFetchRaw` و`gowaFetchBinary` (يتحقق من origin اتصال الجهاز) | `server/gowa-client.ts:379,410` |
+| 3.1 | `resolveConnectionConfig(connectionId)` + خيار `connectionId` في `gowaFetch` | `server/gowa-client.ts:181,242` |
+| 3.2 | معامل `configOverride` في `gowaFetchRaw` و`gowaFetchBinary` (يتحقق من origin اتصال الجهاز) | `server/gowa-client.ts:338,381` |
 | 3.3 | مرّر `connectionId` في `routes/devices.ts` (كل `gowaFetch` — `:47,75,138,168,221,239,266,285,301,317`) | `server/routes/devices.ts` |
 | 3.4 | مرّر `connectionId` في `routes/account.ts` (`:138,154,176,200,229,258,280,302`) | `server/routes/account.ts` |
-| 3.5 | مرّر `connectionId` في `routes/inbox-messages.ts` و`routes/inbox-schedules.ts` و`routes/misc.ts` و`routes/schedules.ts` و`services/business-hours-service.ts` | الملفات الخمسة |
+| 3.5 | مرّر `connectionId` في `routes/inbox-schedules.ts` و`routes/misc.ts` و`routes/schedules.ts` و`services/business-hours-service.ts` (ملاحظة: `routes/inbox-messages.ts` فيه **صفر** استدعاء `gowaFetch` — تحقّق `grep` — فلا يُمس) | الملفات الأربعة |
 | 3.6 | مرّر `connectionId` في `services/unified-chats-fetch.ts` و`services/inbox-message-send.ts` و`services/inbox-message-fetch.ts` و`server/media-access.ts:68` | الملفات الأربعة |
-| 3.7 | مراجعة `grep -rn "gowaFetch" server` سطراً سطراً: صفر استدعاء بلا اتصال عدا مساري الاختبار/الترحيل — سجّل الاستثناءين في تعليق | أوامر + تعليق |
-| 3.8 | اختبار تكامل بخادمين وهميين: إرسال/سجل/QR/إعادة اتصال/حالة على B تصل إلى B فقط | `tests/multi-gateway-routing.test.ts` (جديد) |
-| 3.9 | `assertInboxSendContext`/`assertInboxDeviceConnected` تتحققان من حالة اتصال الجهاز قبل الإرسال | `server/services/gowa-guards.ts` + مستدعوها |
+| 3.7 | مرّر `connectionId` في المستدعين المنسيين: `services/group-operations.ts` (16 ‏`gowaFetch` + 1 ‏Raw) و`services/schedule-service.ts` (10) و`services/group-directory.ts` (6) و`services/inbox-media.ts` (3) و`services/gowa-guards.ts` (3) و`services/unified-chats-enrich.ts` (2) و`services/unified-chats-list.ts` (1) و`services/schedule-ownership.ts` (1) و`services/call-auto-reject.ts` (2) و`services/chat-close-rating.ts` (1) و`server/ws-bridge/upstream-relay.ts` (2 — لإعداد الاتصال الفرعي) | الملفات الـ 11 (الجرد الكامل في `specs/client.md`) |
+| 3.8 | مراجعة `grep -rn "gowaFetch" server` سطراً سطراً: صفر استدعاء بلا اتصال عدا مساري الاختبار/الترحيل — سجّل الاستثناءين في تعليق؛ **ممددة:** `grep -rn "device_id = ?" server/db/*-repo.ts` (68 موضعاً موسومة بـ `connection_id`) + `grep -rn '\${deviceId}::' src server` (مفاتيح عارية ثلاثية أو مسجلة) | أوامر + تعليق |
+| 3.9 | اختبار تكامل بخادمين وهميين: إرسال/سجل/QR/إعادة اتصال/حالة على B تصل إلى B فقط | `tests/multi-gateway-routing.test.ts` (جديد) |
+| 3.10 | `assertInboxSendContext`/`assertInboxDeviceConnected` تتحققان من حالة اتصال الجهاز قبل الإرسال (تعريفها في `server/middleware/inbox-guard.ts:99–119` — لا في `gowa-guards.ts`) | `server/middleware/inbox-guard.ts` + مستدعوها |
 
-**بوابة 3:** مراجعة grep موقعة؛ 3.8 أخضر؛ suite كامل أخضر.
+**بوابة 3:** مراجعة grep موقعة؛ 3.9 أخضر؛ suite كامل أخضر.
 
 ## المرحلة 4 — البث والويب هوك (~60 دقيقة)
 
 | # | المهمة | الملفات |
 |---|---|---|
-| 4.1 | `UpstreamRelay` → `Map<connectionId, PerConnectionRelay>` (sockets + devices + timers + recentMessages لكل اتصال) | `server/ws-bridge/upstream-relay.ts:60–64,188–236` |
-| 4.2 | `resetConnection(connectionId)` + `reconcileConnection(connectionId)`؛ احذف `getGowaConfig()` من المرحّل (`:191,252`) | `server/ws-bridge/upstream-relay.ts`، `server/ws-bridge.ts` |
+| 4.1 | `UpstreamRelay` → `Map<connectionId, PerConnectionRelay>` (sockets + devices + timers + recentMessages لكل اتصال) | `server/ws-bridge/upstream-relay.ts:41–45,191–236` |
+| 4.2 | `resetConnection(connectionId)` + `reconcileConnection(connectionId)`؛ احذف `getGowaConfig()` من المرحّل (`:200,257`) | `server/ws-bridge/upstream-relay.ts`، `server/ws-bridge.ts` |
 | 4.3 | `buildUpstreamWsTarget` بإعداد الاتصال؛ مصالحة 15 ثانية لكل اتصال مفعّل؛ tick الاتصال المعطّل يتوقف | `server/ws-bridge/event-routing.ts:225–261`، `server/ws-bridge/client-hub.ts:151–154` |
-| 4.4 | إسناد بسياق الاتصال: `connection_id` على كل بث + `findEventDevice(..., connectionId?)` + إزالة تكرار مركبة | `server/ws-bridge/event-routing.ts:24–32`، `server/ws-bridge/upstream-relay.ts:146–157` |
-| 4.5 | `BRIDGE_STATUS` يحمل `upstream_connections[]`؛ بث `GATEWAY_STATUS_UPDATED` عند تغيّر حالة اتصال | `server/ws-bridge/client-hub.ts:129–131` |
+| 4.4 | إسناد بسياق الاتصال: `connection_id` على كل بث + `findEventDevice(..., connectionId?)` + إزالة تكرار مركبة | `server/ws-bridge/event-routing.ts:24–32`، `server/ws-bridge/upstream-relay.ts:121–137` |
+| 4.5 | `BRIDGE_STATUS` يحمل `upstream_connections[]`؛ **إعادة بث `BRIDGE_STATUS` كاملاً عند كل انتقال حالة — لا حدث `GATEWAY_STATUS_UPDATED` جديد** (انظر `specs/ws.md`)؛ دورة حياة الحالة: كتابة DB عند الانتقال فقط | `server/ws-bridge/client-hub.ts:129–132` |
 | 4.6 | ويب هوك لكل اتصال: `POST /api/webhooks/gowa/:connectionId` + سر لكل اتصال؛ المسار القديم للاتصال الأول (deprecated) | `server/routes/gowa-webhook.ts:22–44` |
 | 4.7 | اختبارات: حقن متقاطع (حدث B لا يصحح كاش A) + توقيع B على مسار A → 401 + مسار قديم يعمل للأول | `tests/multi-gateway-ws.test.ts` (جديد) |
 | 4.8 | `resetConnection` المحصور في مستدعي `routes/auth.ts:613` و`routes/devices.ts:175,223`؛ اختبار: تعديل B يعيد sockets B فقط | `server/routes/auth.ts`، `server/routes/devices.ts` |
@@ -92,7 +98,7 @@
 
 | # | المهمة | الملفات |
 |---|---|---|
-| 5.1 | جلب `/devices` لكل اتصال مفعّل بـ `Promise.allSettled` في `listUnifiedChats` | `server/services/unified-chats-list.ts:60–64` |
+| 5.1 | جلب `/devices` لكل اتصال مفعّل بـ `Promise.allSettled` في `listUnifiedChats` | `server/services/unified-chats-list.ts:61–69` |
 | 5.2 | `RemoteUnifiedChat` يكتسب `connection_id` + `connection_name`؛ الرد يكتسب `connection_errors[]` | `server/services/unified-chats-fetch.ts:16–22,185–216` |
 | 5.3 | `/api/devices` و`/api/unified/accounts` و`/api/users/assignable-accounts` تدمج كل الاتصالات مع `source` و`connection_status` | `server/routes/devices.ts:40–130` |
 | 5.4 | اختبار: B واقع → قائمة A كاملة + `connection_errors=[B]`؛ `d1` على A/B يظهر مرتين موسومتين | `tests/multi-gateway-inbox.test.ts` (جديد) |

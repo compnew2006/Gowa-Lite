@@ -45,7 +45,7 @@
 
 ### Requirement: `GowaSettingsForm` يصبح نموذج اتصال واحد داخل المدير
 
-- SHALL يُعاد استخدام `gowa-settings-form.tsx` كمكوّن نموذج اتصال واحد (props: `connection?` + `onSaved`) داخل المدير الجديد، لا أن يُحذف ويُعاد بناؤه؛ SHALL تُحدَّث استدعاءات API فيه من `/settings/gowa` المفرد إلى مسارات `/api/settings/gateways/*` الجديدة (انظر `specs/registry/spec.md`)؛ SHALL يبقى مسار `/settings/gowa` القديم يعمل خلال مرحلة الترحيل ويُعاد توجيهه داخلياً للاتصال الأول، ثم يُزال في تنظيف لاحق مسجل.
+- SHALL يُعاد استخدام `gowa-settings-form.tsx` كمكوّن نموذج اتصال واحد (props: `connection?` + `onSaved`) داخل المدير الجديد، لا أن يُحذف ويُعاد بناؤه؛ SHALL تُحدَّث استدعاءات API فيه من `/settings/gowa` المفرد إلى مسارات `/api/settings/gateways/*` الجديدة (انظر `specs/registry.md`)؛ SHALL يبقى مسار `/settings/gowa` القديم يعمل خلال مرحلة الترحيل ويُعاد توجيهه داخلياً للاتصال الأول، ثم يُزال في تنظيف لاحق مسجل.
 - SHALL تبقى صفحة `src/pages/settings.tsx` بنفس الهيكل (تبويبات + عنوان + النماذج الثلاثة)، مع استبدال `<GowaSettingsForm canWrite/>` بـ `<GowaConnectionsManager canWrite/>`؛ SHALL يبقى `canWrite` من `settings:write` كما هو (`settings.tsx:10`).
 
 ## REMOVED

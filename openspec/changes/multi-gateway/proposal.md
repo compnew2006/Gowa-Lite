@@ -8,7 +8,7 @@
 
 ## الحقيقة غير المريحة أولاً (المايسترو)
 
-**[مؤكد] معرّف الجهاز وحده هو مفتاح الهوية في كل طبقة — وسيتصادم حتماً عبر سيرفرين.** كل جدول وكل مفتاح React Query وكل خريطة WS مفتاحها `device_id` العاري: `cached_messages` مفتاحه `(device_id, chat_jid, id)`، و`chat_sync_state` و`chat_assignments` مفتاحهما `(device_id, chat_jid)`، و`user_device_access` مفتاحه `(user_id, device_id)` (`server/db/schema.ts:99–135,209–239`)، ومفاتيح React Query `['devices']` و`messageQueryKeys.chat(deviceId, chatJid)` و`chatLifecycleQueryKeys.chat(deviceId, chatJid)` (`src/features/chat/message-query-keys.ts:3–21`)، و`upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId` (`server/ws-bridge/upstream-relay.ts:60`)، و`findEventDevice` يطابق بالـ `session_id` أو الـ JID فقط (`server/ws-bridge/event-routing.ts:24–32`). **أي جهازين بنفس الـ ID على سيرفرين مختلفين — وهو الواقع المتوقع لأن GOWA يولّد IDs محلية لكل سيرفر — سيكتب أحدهما فوق رسائل الآخر، ويستقبل وكيلٌ رسائل حسابٍ لا يملك الوصول إليه، وستُسند محادثة إلى الجهاز الخطأ.** القرار العملي: لا يُكتب سطر تنفيذ واحد قبل تثبيت المفتاح المركّب `(connection_id, device_id)` كهوية قانونية وحيدة في كل طبقة — وهذه هي المرحلة 1 من الخطة، وبوابتها اختبار تصادم يفشل قبل الإصلاح وينجح بعده.
+**[مؤكد] معرّف الجهاز وحده هو مفتاح الهوية في كل طبقة — وسيتصادم حتماً عبر سيرفرين.** كل جدول وكل مفتاح React Query وكل خريطة WS مفتاحها `device_id` العاري: `cached_messages` مفتاحه `(device_id, chat_jid, id)`، و`chat_sync_state` و`chat_assignments` مفتاحهما `(device_id, chat_jid)`، و`user_device_access` مفتاحه `(user_id, device_id)` (`server/db/schema.ts:99–145,209–238`)، ومفاتيح React Query `['devices']` و`messageQueryKeys.chat(deviceId, chatJid)` و`chatLifecycleQueryKeys.chat(deviceId, chatJid)` (`src/features/chat/message-query-keys.ts:1–18`)، و`upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId` (`server/ws-bridge/upstream-relay.ts:41`)، و`findEventDevice` يطابق بالـ `session_id` أو الـ JID فقط (`server/ws-bridge/event-routing.ts:24–32`). **أي جهازين بنفس الـ ID على سيرفرين مختلفين — وهو الواقع المتوقع لأن GOWA يولّد IDs محلية لكل سيرفر — سيكتب أحدهما فوق رسائل الآخر، ويستقبل وكيلٌ رسائل حسابٍ لا يملك الوصول إليه، وستُسند محادثة إلى الجهاز الخطأ.** القرار العملي: لا يُكتب سطر تنفيذ واحد قبل تثبيت المفتاح المركّب `(connection_id, device_id)` كهوية قانونية وحيدة في كل طبقة — وهذه هي المرحلة 1 من الخطة، وبوابتها اختبار تصادم يفشل قبل الإصلاح وينجح بعده.
 
 ## لماذا (سطران)
 
@@ -24,7 +24,7 @@
 |---|---|
 | الإعدادات ثلاثة مفاتيح نصية في جدول `settings` (KV: `key TEXT PRIMARY KEY, value TEXT`) | `server/db/schema.ts:31–35`؛ المفاتيح `gowa_url` و`gowa_username` و`gowa_password` |
 | القراءة/الكتابة: `getGowaConfig()` / `setGowaConfig()` | `server/db/config-repo.ts:36–64` |
-| كلمة السر مشفرة AES-256-GCM ببادئة `enc:v1:` (IV عشوائي 12 بايت + auth tag) | `server/db/crypto.ts:50–73` |
+| كلمة السر مشفرة AES-256-GCM ببادئة `enc:v1:` (IV عشوائي 12 بايت + auth tag) | `server/db/crypto.ts:47–81` |
 | مفتاح التشفير: `GOWA_SETTINGS_SECRET` من البيئة (مشتق SHA-256)، وإلا ملف `<db>.key` مولّد عشوائياً بوضع `0600` | `server/db/crypto.ts:6–49` |
 | كلمة سر نصية قديمة (بلا بادئة) تُرقّى تلقائياً إلى مشفرة عند أول قراءة | `server/db/config-repo.ts:47–50` (`decoded.wasPlaintext` → إعادة حفظ مشفرة) |
 | بديل بيئي: `GOWA_URL` / `GOWA_USERNAME` / `GOWA_PASSWORD` تُستخدم عند غياب إعدادات DB | `server/db/config-repo.ts:37–40`؛ `.env.example` |
@@ -35,47 +35,47 @@
 
 | النقطة | الدليل |
 |---|---|
-| `gowaFetch(route, {configOverride})` يقبل تجاوزاً كاملاً للإعدادات — البنية التحتية للتعدد موجودة أصلاً | `server/gowa-client.ts:268–275` (`resolveSafeGowaConfig(options?.configOverride)`) |
-| `gowaFetchRaw` و`gowaFetchBinary` (الوسائط والصور) يستدعيان `resolveSafeGowaConfig()` **بلا تجاوز** — لا يمكنهما استهداف سيرفر ثانٍ | `server/gowa-client.ts:379,410` |
-| التحقق من URL يمنع metadata/link-local، و`BLOCK_PRIVATE_GOWA_URL=true` يمنع الخاص اختيارياً | `server/gowa-client.ts:149–186` (`validateGowaUrl`) |
-| `probeGowa(override)` يختبر أي إعدادات دون حفظ — يضرب `/devices` ثم `/app/info` | `server/gowa-client.ts:558–585` |
-| مهلة افتراضية 15 ثانية للـ JSON، و16 MB حد الاستجابة، و64 MB للأصول | `server/gowa-client.ts:232,234` |
+| `gowaFetch(route, {configOverride})` يقبل تجاوزاً كاملاً للإعدادات — البنية التحتية للتعدد موجودة أصلاً | `server/gowa-client.ts:242` (`resolveSafeGowaConfig(options?.configOverride)`) |
+| `gowaFetchRaw` و`gowaFetchBinary` (الوسائط والصور) يستدعيان `resolveSafeGowaConfig()` **بلا تجاوز** — لا يمكنهما استهداف سيرفر ثانٍ | `server/gowa-client.ts:338,381` |
+| التحقق من URL يمنع metadata/link-local، و`BLOCK_PRIVATE_GOWA_URL=true` يمنع الخاص اختيارياً | `server/gowa-client.ts:144–173` (`validateGowaUrl`) |
+| `probeGowa(override)` يختبر أي إعدادات دون حفظ — يضرب `/devices` ثم `/app/info` | `server/gowa-client.ts:440` |
+| مهلة افتراضية 15 ثانية للـ JSON، و16 MB حد الاستجابة، و64 MB للأصول | `server/gowa-client.ts:195–196,283` |
 | **لا يوجد أي ربط جهاز↔بوابة**: كل استدعاء `gowaFetch` في `server/routes/devices.ts` و`server/routes/account.ts` و`server/routes/inbox-*.ts` و`server/services/*` يمرر `deviceId` فقط ويعتمد الإعداد العالمي | `grep getGowaConfig` = 8 مواضع فقط في 5 ملفات، كلها بلا معامل اتصال |
 
 ### 3. ربط الجهاز بالبوابة اليوم: ضمني — بوابة واحدة
 
-لا يوجد عمود أو جدول يربط جهازاً ببوابة. الجهاز يُعرف بسلسلة `device.id` القادمة من `/devices` على البوابة الوحيدة. الأسماء المستعارة `account_aliases` JSON مفتاحها `device.id` العاري (`server/db/config-repo.ts:78–96`؛ `resolveAccountDisplayName` في `server/services/chat-sync.ts:202–209`). قائمة الأجهزة المعروفة `listKnownDeviceIds()` تجمع من `user_device_access` و`chat_assignments` و`chat_sync_state` — كلها بلا بوابة (`server/db/config-repo.ts:111–128`).
+لا يوجد عمود أو جدول يربط جهازاً ببوابة. الجهاز يُعرف بسلسلة `device.id` القادمة من `/devices` على البوابة الوحيدة. الأسماء المستعارة `account_aliases` JSON مفتاحها `device.id` العاري (`server/db/config-repo.ts:64–90`؛ `resolveAccountDisplayName` في `server/services/chat-sync.ts:202–209`). قائمة الأجهزة المعروفة `listKnownDeviceIds()` تجمع من `user_device_access` و`chat_assignments` و`chat_sync_state` — كلها بلا بوابة (`server/db/config-repo.ts:92–110`).
 
 ### 4. الصندوق الموحد — التجميع موجود، وعزل الأعطال موجود جزئياً
 
 | النقطة | الدليل |
 |---|---|
-| `listUnifiedChats` يجلب `/devices` مرة واحدة ثم يوزع الجلب لكل جهاز بـ `Promise.all` | `server/services/unified-chats-list.ts:60–64`؛ `server/services/unified-chats-fetch.ts:197–216` |
+| `listUnifiedChats` يجلب `/devices` مرة واحدة ثم يوزع الجلب لكل جهاز بـ `Promise.all` | `server/services/unified-chats-list.ts:61–69`؛ `server/services/unified-chats-fetch.ts:197–216` |
 | فشل جهاز واحد لا يُسقط القائمة: `try/catch` لكل جهاز → `deviceErrors[]` تُعرض للمستخدم | `server/services/unified-chats-fetch.ts:208–214` — **هذا هو النمط الذي يُعمَّم على مستوى الاتصال** |
 | كل محادثة تحمل `device_id` و`device_display_name` و`device_state`، ولا تحمل أي حقل بوابة | `server/services/unified-chats-fetch.ts:16–22` (`RemoteUnifiedChat`) |
 | صف المحادثة يعرض شارة الحساب أصلاً (`shortAccountWidgetLabel(chat.device_display_name)`) — نمط الشارة موجود ويُمدَّد بشارة اتصال | `src/features/chat/chat-list-row.tsx:201–204,249–258` |
-| مفاتيح React Query: `['devices']` مشترك واحد؛ `unifiedChatsQueryKey` يصفّي بقائمة `deviceIds` عارية؛ `messageQueryKeys` و`chatLifecycleQueryKeys` بـ `(deviceId, chatJid)` عاريين | `src/features/chat/inbox-query-keys.ts:1–27`؛ `src/features/chat/message-query-keys.ts:3–21` |
+| مفاتيح React Query: `['devices']` مشترك واحد؛ `unifiedChatsQueryKey` يصفّي بقائمة `deviceIds` عارية؛ `messageQueryKeys` و`chatLifecycleQueryKeys` بـ `(deviceId, chatJid)` عاريين | `src/features/chat/inbox-query-keys.ts:1–27`؛ `src/features/chat/message-query-keys.ts:1–18` |
 | المنسق الحي الوحيد `live-coordinator.ts` يزيل التكرار بمفتاح `${deviceId}::${chatJid}` — سيتصادم عبر السيرفرات | `src/lib/live-coordinator.ts:63,138,152` |
 
 ### 5. البث المباشر WS — جسر واحد، خريطة واحدة، مصدر واحد
 
 | النقطة | الدليل |
 |---|---|
-| `UpstreamRelay` يحمل `upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId`، و`upstreamDevices: GowaDevice[]` بلا بوابة | `server/ws-bridge/upstream-relay.ts:60–64` |
-| المصالحة كل 15 ثانية (tick في `ClientHub`) تجلب `/devices` من البوابة الوحيدة وتفتح socket لكل جهاز | `server/ws-bridge/client-hub.ts:151–154`؛ `server/ws-bridge/upstream-relay.ts:188–236` |
+| `UpstreamRelay` يحمل `upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId`، و`upstreamDevices: GowaDevice[]` بلا بوابة | `server/ws-bridge/upstream-relay.ts:41–64` |
+| المصالحة كل 15 ثانية (tick في `ClientHub`) تجلب `/devices` من البوابة الوحيدة وتفتح socket لكل جهاز | `server/ws-bridge/client-hub.ts:151–154`؛ `server/ws-bridge/upstream-relay.ts:191–236` |
 | هدف الـ socket يُبنى من الإعداد العالمي (`buildUpstreamWsTarget(config, deviceId)`) مع Basic Auth في الترويسة (أو `?authorization=` عند `GOWA_WS_QUERY_AUTH=true`) | `server/ws-bridge/event-routing.ts:225–261` |
 | إسناد الحدث لجهاز: `findEventDevice` بالـ `session_id` أولاً ثم JID — غامض عبر سيرفرين (مرشحان متطابقان → `undefined` → الحدث يُسقَط بصمت) | `server/ws-bridge/event-routing.ts:24–32`؛ الإسقاط في `upstream-relay.ts:293–296` |
 | الويب هوك: سر HMAC واحد من البيئة `GOWA_WEBHOOK_SECRET`، مسار واحد `/api/webhooks/gowa`، والتحقق قبل أي معالجة | `server/routes/gowa-webhook.ts:22–44` |
-| حل الجهاز للويب هوك يمر عبر نفس `findEventDevice` الغامض | `server/ws-bridge/upstream-relay.ts:70–73` |
-| حفظ الإعدادات يستدعي `resetAndReconnect()` **العالمي** — يغلق كل sockets ويعيد المصالحة (سيُستبدل بإعادة اتصال محصورة بالاتصال المعدَّل) | `server/routes/auth.ts:613`؛ أيضاً `:149,175,223` في `devices.ts` |
-| حالة الجسر للواجهة: `BRIDGE_STATUS` يحمل `upstream_devices` (IDs عارية) | `server/ws-bridge/client-hub.ts:129–131` |
+| حل الجهاز للويب هوك يمر عبر نفس `findEventDevice` الغامض | `server/ws-bridge/upstream-relay.ts:64–67` |
+| حفظ الإعدادات يستدعي `resetAndReconnect()` **العالمي** — يغلق كل sockets ويعيد المصالحة (سيُستبدل بإعادة اتصال محصورة بالاتصال المعدَّل) | `server/routes/auth.ts:149,613` و`server/routes/devices.ts:175,223 |
+| حالة الجسر للواجهة: `BRIDGE_STATUS` يحمل `upstream_devices` (IDs عارية) | `server/ws-bridge/client-hub.ts:129–132` |
 | فلترة الأحداث لكل مستخدم تتم بـ `deviceId` العاري (`hasDeviceAccess`) — انظر §الصلاحيات | `server/ws-bridge/event-routing.ts:59–66` |
 
 ### 6. الصلاحيات اليوم — من يحكم إعدادات GOWA
 
 | النقطة | الدليل |
 |---|---|
-| مسارات الإعدادات: GET تتطلب `settings:read`، وPUT/POST-test تتطلبان `settings:write` | `server/routes/auth.ts:579,593,625` |
+| مسارات الإعدادات: GET تتطلب `settings:read`، وPUT/POST-test تتطلبان `settings:write` | `server/routes/auth.ts:579,593,631` |
 | `settings:write` موجود فقط في دور `admin` (`ALL_PERMISSION_KEYS`)؛ `manager` لديه `settings:read` فقط؛ `agent` لا هذا ولا ذاك | `server/rbac.ts:106–109,130–161` |
 | صفحة الإعدادات تحسب `canWrite` من `settings:write` وتحوّل النموذج للقراءة فقط بدونه | `src/pages/settings.tsx:10`؛ `src/features/settings/gowa-settings-form.tsx:20,82–86` |
 | الوصول للأجهزة: `user_device_access (user_id, device_id)` — قائمة بيضاء عارية؛ فارغة = كل الأجهزة | `server/db/schema.ts:209–212`؛ `server/rbac.ts:264–278` (`hasDeviceAccess` / `filterAllowedDevices`) |
@@ -103,7 +103,7 @@
 ### التحدي 2 — تضاعف اتصالات WS وغموض إسناد الأحداث [مؤكد] (P0)
 
 - **المشكلة:** جسر واحد × مصالحة واحدة × خريطة sockets واحدة مفتاحها `deviceId`. مع N اتصالات يلزم N×M socket (M أجهزة لكل اتصال) بمصالحة مستقلة لكل اتصال، وإلا فإما أن تُفتح sockets على البوابة الخطأ أو يُسند حدث لجهاز خطأ عبر `findEventDevice` الغامض.
-- **الحل (المعتمد):** `UpstreamRelay` يصبح سجلاً لكل اتصال: `Map<connectionId, PerConnectionRelay>`، كل واحد بمصالحة 15 ثانية مستقلة، وbackoff إعادة اتصال مستقل (10 ثوانٍ كما اليوم، `upstream-relay.ts:331–339`)، وحالة مستقلة (`connected / connecting / unreachable / auth_failed / disabled`). إسناد الحدث يأخذ سياق الاتصال دائماً: أحداث الـ socket تحمل `connection_id` من المصدر (الـ socket نفسه يعرف اتصاله — لا يُستدل من الحمولة)؛ أحداث الويب هوك تُسند بالمسار `/api/webhooks/gowa/:connectionId` (انظر التحدي 3). `resetAndReconnect` يصبح محصوراً: `resetConnection(connectionId)` فقط؛ إعادة عالمية تبقى فقط عند بدء التشغيل.
+- **الحل (المعتمد):** `UpstreamRelay` يصبح سجلاً لكل اتصال: `Map<connectionId, PerConnectionRelay>`، كل واحد بمصالحة 15 ثانية مستقلة، وbackoff إعادة اتصال مستقل (10 ثوانٍ كما اليوم، `upstream-relay.ts:341–349`)، وحالة مستقلة (`connected / connecting / unreachable / auth_failed / disabled`). إسناد الحدث يأخذ سياق الاتصال دائماً: أحداث الـ socket تحمل `connection_id` من المصدر (الـ socket نفسه يعرف اتصاله — لا يُستدل من الحمولة)؛ أحداث الويب هوك تُسند بالمسار `/api/webhooks/gowa/:connectionId` (انظر التحدي 3). `resetAndReconnect` يصبح محصوراً: `resetConnection(connectionId)` فقط؛ إعادة عالمية تبقى فقط عند بدء التشغيل.
 - **البديل المرفوض:** socket واحد multiplexed لكل اتصالات GOWA — GOWA لا يقدم مثل هذا البروتوكول [تخمين — يحتاج تحققاً من توثيق GOWA]، والـ socket لكل جهاز هو عقد GOWA القائم (`/ws?device_id=`).
 - **معيار القبول:** اتصال واقع لا يغلق sockets الاتصال الآخر ولا يمنع مصالحته؛ حدث وارد على اتصال B لا يظهر أبداً في سياق جهاز من اتصال A (اختبار حقن متقاطع).
 
@@ -111,7 +111,7 @@
 
 - **المشكلة (أ):** الويب هوك اليوم سر HMAC واحد (`GOWA_WEBHOOK_SECRET`) ومسار واحد. مع سيرفرين لا يمكن تمييز مصدر حدث وارد من الحمولة وحدها — `envelope.device_id`/`session_id` غامضان عبر السيرفرات (نفس سبب التحدي 1).
 - **الحل (المعتمد):** مسار لكل اتصال `/api/webhooks/gowa/:connectionId` + سر HMAC لكل اتصال يُحفظ مشفراً بنفس آلية `encryptSettingSecret`. المسار القديم `/api/webhooks/gowa` يبقى ويُسند للاتصال المُرحَّل الأول (توافق)، ويُوسم deprecated في الكود والتوثيق. كل اتصال جديد يتطلب إدخال سره (أو تركه فارغاً = الويب هوك معطّل لذلك الاتصال، مع تحذير واضح في الواجهة).
-- **المشكلة (ب):** «ترحيل الجلسات» — جلسات WhatsApp نفسها تعيش **في GOWA** لا في Lite، فلا شيء يُرحَّل على مستوى الجلسة؛ ما يُرحَّل هو **الربط المحلي فقط**: الإعدادات (`gowa_*`) → الاتصال الأول؛ كل صف في الجداول الستة يكتسب `connection_id` = معرّف الاتصال الأول؛ `account_aliases` تُعاد مفاتيحها بصيغة مركبة؛ `user_device_access` كذلك. الترحيل معاملة واحدة، وقابل لإعادة التشغيل (idempotent)، ويُتحقق منه بعدّ الصفوف قبل/بعد.
+- **المشكلة (ب):** «ترحيل الجلسات» — جلسات WhatsApp نفسها تعيش **في GOWA** لا في Lite، فلا شيء يُرحَّل على مستوى الجلسة؛ ما يُرحَّل هو **الربط المحلي فقط**: الإعدادات (`gowa_*`) → الاتصال الأول؛ كل صف في الجداول الجهازية الـ 21 يكتسب `connection_id` = معرّف الاتصال الأول؛ `account_aliases` تُعاد مفاتيحها بصيغة مركبة؛ `user_device_access` كذلك. الترحيل معاملة واحدة، وقابل لإعادة التشغيل (idempotent)، ويُتحقق منه بعدّ الصفوف قبل/بعد.
 - **المشكلة (ج):** مفتاح التشفير `<db>.key` الحالي يبقى مفتاحاً لكل أسرار الاتصالات — لا مفتاح لكل اتصال (تعقيد بلا مكسب أمني: المهاجم الذي يقرأ ملف DB يقرأ ملف المفتاح المجاور أصلاً).
 - **ما يحتاج قراراً بشرياً لا يمكن تأجيله:** إعداد سر الويب هوك على **جانب GOWA** لكل سيرفر إضافي (`WHATSAPP_WEBHOOK_SECRET` في GOWA + عنوان callback الجديد) — عمل يدوي خارج Lite، لا يمكن للتنفيذ إتمامه. يُسجَّل كخطوة تشغيل في الخطة، لا كمهمة كود.
 - **معيار القبول:** حدث ويب هوك على مسار اتصال B بسر B يصل لجهاز B فقط؛ سر خاطئ → 401؛ المسار القديم ما زال يعمل للاتصال الأول.

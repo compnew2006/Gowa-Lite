@@ -1,6 +1,6 @@
 # ws — دلتا المواصفة: البث المباشر والويب هوك لكل اتصال
 
-الأساس: `server/ws-bridge.ts` (واجهة 131 سطراً) + `server/ws-bridge/upstream-relay.ts` (356 سطراً: `upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId`، مصالحة كل 15 ثانية عبر tick في `server/ws-bridge/client-hub.ts:151–154`، backoff إعادة اتصال 10 ثوانٍ `:331–339`) + `server/ws-bridge/event-routing.ts` (`findEventDevice` بالـ `session_id`/JID `:24–32`، `buildUpstreamWsTarget` من إعداد عالمي `:225–261`) + `server/routes/gowa-webhook.ts` (سر HMAC واحد `GOWA_WEBHOOK_SECRET`، مسار واحد، تحقق قبل المعالجة `:22–44`).
+الأساس: `server/ws-bridge.ts` (واجهة 131 سطراً) + `server/ws-bridge/upstream-relay.ts` (356 سطراً: `upstreamSockets: Map<string, WebSocket>` مفتاحها `deviceId` — الإعلان سطر 41، وقارئها `listUpstreamDeviceIds` سطر 60 — مصالحة كل 15 ثانية عبر tick في `server/ws-bridge/client-hub.ts:151–154`، backoff إعادة اتصال 10 ثوانٍ في `scheduleReconnect` ‏`:341–349`) + `server/ws-bridge/event-routing.ts` (`findEventDevice` بالـ `session_id`/JID `:24–32`، `buildUpstreamWsTarget` من إعداد عالمي `:225–261`) + `server/routes/gowa-webhook.ts` (سر HMAC واحد `GOWA_WEBHOOK_SECRET`، مسار واحد، تحقق قبل المعالجة `:22–44`).
 
 ## ADDED
 
@@ -9,7 +9,7 @@
 - SHALL يصبح `UpstreamRelay` سجلاً: `Map<connectionId, PerConnectionRelay>`، كل مرحّل فرعي يملك `upstreamSockets: Map<deviceId, WebSocket>` و`upstreamDevices: GowaDevice[]` و`reconnectTimers` و`recentMessages` الخاصة به؛ SHALL تبقى الواجهة العامة `GowaWsBridge` (`reconcileUpstreams`/`resetAndReconnect`/`relayScopedEvent`/`resolveWebhookDevice`/`getDeviceOwnJid`) كما هي للمستدعين، مع إضافة `resetConnection(connectionId)` و`reconcileConnection(connectionId)`.
 - SHALL تُصالح كل مرحّل فرعي اتصاله مستقلاً كل 15 ثانية (نفس Tick الحالي، يُستدعى لكل اتصال مفعّل)؛ SHALL يتوقف tick اتصال معطّل أو محذوف تماماً (لا sockets ولا طلبات `/devices` له).
 - SHALL يُبنى هدف كل socket من إعداد **اتصاله** (`buildUpstreamWsTarget(connectionConfig, deviceId)`)؛ SHALL تُفتح sockets بعدد الأجهزة × الاتصالات المفعّلة فقط.
-- SHALL يصبح مفتاح إزالة التكرار `${connectionId}::${deviceId}::${chatJid}::${messageId}` بدل `${deviceId}::${chatJid}::${id}` (`upstream-relay.ts:146–157` نمطاً).
+- SHALL يصبح مفتاح إزالة التكرار `${connectionId}::${deviceId}::${chatJid}::${messageId}` بدل المفتاح الحالي `JSON.stringify([deviceId, chatJid, id])` (`upstream-relay.ts:126`، في `relayScopedEvent` ‏`:121–137`).
 
 #### Scenario: سقوط اتصال لا يمس الآخر
 
@@ -41,10 +41,16 @@
 - When يُستدعى `/api/webhooks/gowa/A`
 - Then `401 INVALID_SIGNATURE` ولا يُبث أي حدث
 
-### Requirement: حالة الجسر لكل اتصال
+### Requirement: حالة الجسر لكل اتصال — ودورة حياة الحالة
 
-- SHALL يحمل إطار `BRIDGE_STATUS` (`server/ws-bridge/client-hub.ts:129–131`) قائمة `upstream_connections: [{connection_id, connection_name, status, upstream_devices: string[]}]` بدل `upstream_devices` العارية وحدها؛ SHALL يبقى حقل `upstream_devices` القديم للتوافق خلال مرحلة واحدة ثم يُزال في تنظيف لاحق مسجل.
-- SHALL تُبث حالة اتصال جديد (`GATEWAY_STATUS_UPDATED`، بنفس عقد البث القائم) عند تغيّر حالة أي اتصال، لتحدّث الواجهة دون إعادة تحميل.
+- SHALL يحمل إطار `BRIDGE_STATUS` (`server/ws-bridge/client-hub.ts:129–132`) قائمة `upstream_connections: [{connection_id, connection_name, status, upstream_devices: string[]}]` بدل `upstream_devices` العارية وحدها؛ SHALL يبقى حقل `upstream_devices` القديم للتوافق خلال مرحلة واحدة ثم يُزال في تنظيف لاحق مسجل — **عنصر التنظيف مسجل في `tasks.md` مهمة 4.2 نفسها** (لا ملف تنظيف منفصل).
+- SHALL يُعاد بث إطار `BRIDGE_STATUS` **كاملاً** (لكل العملاء المتصلين) عند كل انتقال حالة لأي اتصال؛ SHALL **لا** يُخترع حدث `GATEWAY_STATUS_UPDATED` جديد: الاسم لم يكن موجوداً في الكود أصلاً (صفر ظهور في `grep` 2026-11-30)، والواجهة تقرأ `BRIDGE_STATUS` أصلاً عند الاتصال — إعادة بث الإطار نفسه تُبقي عقداً واحداً للحالة بدل عقدين. الاستثناء الوحيد: إن احتاجت الواجهة فعلاً حدثاً منفصلاً (يثبت ذلك اختبار واجهة فاشل على إعادة البث)، يُضاف `GATEWAY_STATUS_UPDATED` حينها كاسم جديد موثق — لا استباقاً.
+- **دورة حياة الحالة (المصدر الحاكم `specs/registry.md` — هذا التلخيص للبث فقط):** الحالة المحفوظة في `gowa_connections` سجل تشخيصي لآخر فحص/مصالحة؛ مصدر الحقيقة الحي للواجهة هو `BRIDGE_STATUS` من ذاكرة المرحّل الفرعي. الكاتب الوحيد لـ DB هو `setGowaConnectionStatus`؛ المصالحة (tick ‏15 ثانية لكل اتصال مفعّل) تُحدَّث ذاكرة المرحّل عند كل دورة وتكتب إلى DB **عند الانتقال فقط** (مصالحة ناجحة → `connected`؛ فشل شبكة/مهلة → `unreachable`؛ 401/403 → `auth_failed`؛ معطّل → `disabled` تُكتب متزامنةً عند التعطيل؛ `connecting` ذاكرة عابرة لا تُحفظ؛ `unknown` = لم يُفحص بعد). SHALL يُعاد بث `BRIDGE_STATUS` عند كل انتقال من هذه الانتقالات — لا بث دوري بلا تغيّر.
+
+### Requirement: حلّالا الهوية في المرحّل `getDeviceOwnJid` و`resolveWebhookDevice`
+
+- SHALL يقبل `getDeviceOwnJid(deviceId, connectionId?)` (`server/ws-bridge.ts:111–113`؛ `upstream-relay.ts:74–82`) اتصالاً ويبحث داخل `upstreamDevices` لذلك الاتصال فقط؛ SHALL يعيد `''` عند استدعائه بلا اتصال وجهازٍ على اتصالين (لا تخمين)؛ SHALL يُحدَّث مستدعيه الوحيد `server/services/inbox-message-fetch.ts:98` ليمرر اتصال الجهاز.
+- SHALL يقبل `resolveWebhookDevice(source, sessionId, connectionId?)` (`server/ws-bridge.ts:107–109`؛ `upstream-relay.ts:64–67`) اتصالاً ويمرره لـ `findEventDevice`؛ SHALL يُلزم مسار الويب هوك الجديد بالاتصال من المسار فلا يُستدعى بلا اتصال بعد المرحلة 4؛ SHALL يبقى الاحتياط الحي (استدعاء `/devices` عند غياب الجهاز عن القائمة المخزنة — `upstream-relay.ts:66`) موسوماً باتصال المرحّل الفرعي لا بالإعداد العالمي.
 
 ## MODIFIED
 
@@ -57,4 +63,4 @@
 
 ### Requirement: لا مصالحة عالمية واحدة
 
-- SHALL لا تبقى مصالحة واحدة تجلب `/devices` من إعداد عالمي بعد المرحلة 4؛ SHALL يُحذف استدعاء `getGowaConfig()` من `server/ws-bridge/upstream-relay.ts` (`:191,252`) ويُستبدل بقراءة إعداد الاتصال الفرعي.
+- SHALL لا تبقى مصالحة واحدة تجلب `/devices` من إعداد عالمي بعد المرحلة 4؛ SHALL يُحذف استدعاء `getGowaConfig()` من `server/ws-bridge/upstream-relay.ts` (`:200` في `reconcileUpstreams` و`:257` في `connectUpstream`) ويُستبدل بقراءة إعداد الاتصال الفرعي.

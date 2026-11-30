@@ -1,6 +1,6 @@
 # client — دلتا المواصفة: عميل GOWA لكل اتصال
 
-الأساس: `server/gowa-client.ts` (680 سطراً) — `gowaFetch` يقبل `configOverride` (`:268–275`)، بينما `gowaFetchRaw` (`:379`) و`gowaFetchBinary` (`:410`) يستدعيان `resolveSafeGowaConfig()` بلا تجاوز؛ `resolveSafeGowaConfig` يقرأ الإعداد العالمي (`:206–219`)؛ `validateGowaUrl` (`:149–186`)؛ `probeGowa` (`:558–585`)؛ مهلة 15 ثانية و16 MB للـ JSON و64 MB للأصول (`:232,234`).
+الأساس: `server/gowa-client.ts` (680 سطراً) — `gowaFetch` يقبل `configOverride` (`:242`، ويمرره لـ `resolveSafeGowaConfig` في `:254`)، بينما `gowaFetchRaw` (`:338`) و`gowaFetchBinary` (`:381`) يستدعيان `resolveSafeGowaConfig()` بلا تجاوز؛ `resolveSafeGowaConfig` يقرأ الإعداد العالمي (`:181`)؛ `validateGowaUrl` (`:144–173`)؛ `probeGowa` (`:440` — يضرب `/devices` ثم `/app/info`)؛ مهلة 15 ثانية افتراضية (`:283` و`:363`) و16 MB للـ JSON و64 MB للأصول (`:195–196`).
 
 ## ADDED
 
@@ -28,7 +28,33 @@
 
 ### Requirement: توجيه كل استدعاء `gowaFetch` عبر حلّال الاتصال
 
-- SHALL يُحدَّث كل موضع يستدعي `gowaFetch` بلا `configOverride` في `server/routes/devices.ts` و`server/routes/account.ts` و`server/routes/inbox-*.ts` و`server/routes/misc.ts` و`server/routes/schedules.ts` و`server/services/business-hours-service.ts` و`server/services/unified-chats-fetch.ts` و`server/services/inbox-message-*.ts` ليمرر `configOverride` من `resolveDeviceConnection` (انظر `specs/binding/spec.md`)؛ SHALL يُستثنى فقط مسار اختبار اتصال مرشح (يستخدم قيمه المرشحة مباشرة) ومسار الترحيل.
+- SHALL يُحدَّث كل موضع يستدعي `gowaFetch`/`gowaFetchRaw`/`gowaFetchBinary` بلا `configOverride`/`connectionId` في الملفات التالية ليمرر الاتصال من `resolveDeviceConnection` (انظر `specs/binding.md`)؛ الجرد الكامل (تحقّق `grep` 2026-11-30 — العدد = استدعاءات `gowaFetch` عدا سطور الاستيراد والتعليقات):
+  | الملف | `gowaFetch` | `Raw`/`Binary` | ملاحظة |
+  |---|---|---|---|
+  | `server/routes/devices.ts` | 10 (`:47,75,138,168,221,239,266,285,301,317`) | — | كلها بأجهزة من المسار |
+  | `server/routes/account.ts` | 8 (`:138,154,176,200,229,258,280,302`) | — | كلها بـ `deviceId` من الجسم/المسار |
+  | `server/routes/misc.ts` | 15 | — | — |
+  | `server/routes/schedules.ts` | 1 | — | — |
+  | `server/routes/inbox-schedules.ts` | 2 | — | — |
+  | `server/services/group-operations.ts` | 16 | 1 ‏Raw (`:177` تصدير مشاركين) | **أكبر مستدعٍ — كان غائباً عن القائمة** |
+  | `server/services/schedule-service.ts` | 10 | — | كان غائباً |
+  | `server/services/group-directory.ts` | 6 | — | كان غائباً؛ كاشاته بمفاتيح عارية (انظر `specs/binding.md`) |
+  | `server/services/inbox-message-send.ts` | 7 | 2 ‏Binary | — |
+  | `server/services/inbox-message-fetch.ts` | 3 | — | — |
+  | `server/services/unified-chats-fetch.ts` | 4 | — | — |
+  | `server/services/unified-chats-enrich.ts` | 2 | — | كان غائباً |
+  | `server/services/unified-chats-list.ts` | 1 (`:69` جلب `/devices`) | — | كان غائباً |
+  | `server/services/inbox-media.ts` | 3 | — | كان غائباً |
+  | `server/services/gowa-guards.ts` | 3 | — | كان غائباً (وحارسا الإرسال فيه — انظر مهمة 3.4 في `tasks.md`) |
+  | `server/services/schedule-ownership.ts` | 1 | — | كان غائباً |
+  | `server/services/call-auto-reject.ts` | 2 | — | كان غائباً |
+  | `server/services/chat-close-rating.ts` | 1 | — | كان غائباً |
+  | `server/services/business-hours-service.ts` | 2 | — | — |
+  | `server/services/media-access.ts` | — | 1 ‏Binary (`:68`) | — |
+  | `server/ws-bridge/upstream-relay.ts` | 2 | — | مصالحة `/devices` + احتياط `resolveWebhookDevice` — يوجَّهان لإعداد الاتصال الفرعي لا لحلّال جهاز (التفصيل في `specs/ws.md`) |
+  | **المجموع (خارج `gowa-client.ts`)** | **99** | **1 Raw + 3 Binary** | |
+  | `server/gowa-client.ts` (داخلي) | — | — | تعريف الدوال + استدعاءا `probeGowa` الداخليان (`/devices` و`/app/info`) — **مستثنى**: الفحص يستخدم قيمه المرشحة مباشرة |
+- SHALL يُستثنى فقط مسار اختبار اتصال مرشح (يستخدم قيمه المرشحة مباشرة) ومسار الترحيل.
 - SHALL يقبل `gowaFetch` خيار `connectionId?: string` اختيارياً كبديل مريح عن `configOverride` الخام، يحلّه داخلياً عبر `resolveConnectionConfig`؛ SHALL يُفضَّل هذا الخيار في الكود الجديد لئلا تتسرب كلمات سر مفكوكة في الاستدعاءات.
 
 #### Scenario: إرسال متقاطع
@@ -48,4 +74,4 @@
 
 ### Requirement: لا استدعاء GOWA بلا اتصال بعد المرحلة 3
 
-- SHALL لا يبقى أي استدعاء `gowaFetch`/`gowaFetchRaw`/`gowaFetchBinary` في `server/` يعتمد الإعداد العالمي ضمنياً بعد المرحلة 3، عدا مساري الاختبار والترحيل المسميين؛ SHALL يثبت ذلك `grep` في بوابة المرحلة 3 (`grep -rn "gowaFetch" server --include="*.ts"` يُراجع يدوياً سطراً سطراً).
+- SHALL لا يبقى أي استدعاء `gowaFetch`/`gowaFetchRaw`/`gowaFetchBinary` في `server/` يعتمد الإعداد العالمي ضمنياً بعد المرحلة 3، عدا مساري الاختبار والترحيل المسميين؛ SHALL يثبت ذلك `grep` في بوابة المرحلة 3 (`grep -rn "gowaFetch" server --include="*.ts"` يُراجع يدوياً سطراً سطراً — الجرد الأساسي 99 استدعاء `gowaFetch` + 1 ‏Raw + 3 ‏Binary في 21 ملفاً، انظر Requirement التوجيه أعلاه) **ممدداً** بـ `grep -rn "device_id = ?" server/db/*-repo.ts` (68 موضعاً — كلها موسومة بـ `connection_id` أو مسجلة كاستثناء) وبـ `grep -rn '\${deviceId}::' src server` (كل مفتاح مركب عارٍ ثلاثي أو مسجل كاستثناء) — لا `gowaFetch` ومفاتيح React Query فقط.
