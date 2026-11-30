@@ -1,4 +1,4 @@
-import {Suspense, lazy, useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
   Columns2,
@@ -16,7 +16,7 @@ import {
 } from '@/components/layout/split-workspace';
 import {Button} from '@/components/ui/button';
 import {useDevicesQuery} from '@/components/device-selector-bar';
-import {ChatList} from '@/features/chat/chat-list';
+import {InboxChatListPanel} from '@/features/chat/inbox-chat-list-panel';
 import {DeferredMessageView} from '@/features/chat/deferred-message-view';
 import {chatDisplayName} from '@/features/chat/display-name';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
@@ -38,9 +38,6 @@ import {toWhatsAppJid} from '@/lib/phone';
 import {cn} from '@/lib/utils';
 import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
 
-const NewChatDialog = lazy(() =>
-  import('@/features/chat/new-chat-dialog').then((m) => ({default: m.NewChatDialog})),
-);
 type WorkspaceMode = 'unified' | 'split';
 
 interface SplitPaneConfig {
@@ -72,15 +69,9 @@ function SplitWorkspacePane({
   onRemove: () => void;
 }) {
   const {t} = useI18n();
-  const user = useAuthStore((s) => s.user);
-  const canWriteChats = hasUserPermission(user, 'chats:write');
-  const {
-    search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
-    assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey, chatOpenNonce,
-    paginated, query, chats, accounts, deviceErrors, apiErr, selectedChat,
-    handleBulkLifecycle, selectChat, openChat, clearSelection, forgetChat,
-  } = useInboxController(pane.deviceIds, canViewAll);
-  const [newChatOpen, setNewChatOpen] = useState(false);
+  const controller = useInboxController(pane.deviceIds, canViewAll);
+  const {accounts, selectedChat, chatOpenNonce, selectChat, openChat, clearSelection, forgetChat} =
+    controller;
 
   const paneLabel = useMemo(() => {
     if (pane.deviceIds.length === 0) return t.chats.columnTitle(index + 1);
@@ -134,66 +125,30 @@ function SplitWorkspacePane({
             onBack={clearSelection}
           />
         ) : (
-          <ChatList
-            chats={chats}
-            chatLists={paginated.chatLists}
-            accounts={accounts}
+          <InboxChatListPanel
+            controller={controller}
+            deviceIds={pane.deviceIds}
             jidAccountsMap={globalJidAccountsMap}
-            deviceErrors={deviceErrors}
-            selectedKey={selectedKey}
-            selectedDeviceIds={pane.deviceIds}
-            search={search}
-            hasMedia={hasMedia}
-            activeTab={activeTab}
-            tabCounts={paginated.tabCounts}
             canViewAll={canViewAll}
             canAssign={canAssign}
             canClose={canClose}
-            assignedToFilter={assignedToFilter}
-            isBulkPending={isBulkPending}
-            totalChatsCount={paginated.totalCount}
-            hasMore={paginated.hasMore}
-            isLoadingMore={paginated.isLoadingMore}
-            isLoading={query.isLoading}
-            isFetching={query.isFetching}
-            errorMessage={apiErr ? apiErr.message : null}
-            onTabChange={setActiveTab}
-            onAssignedToFilterChange={setAssignedToFilter}
-            onBulkLifecycle={handleBulkLifecycle}
             onSelectedDeviceIdsChange={(ids) => {
               onDeviceIdsChange(ids);
               clearSelection();
             }}
-            onSearchChange={setSearch}
-            onHasMediaChange={setHasMedia}
-            onRefresh={() => void paginated.refresh()}
-            onLoadMore={() => void paginated.loadMore()}
-            onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}
             onChatDeleted={forgetChat}
             onSelect={selectChat}
+            onStartChat={openChat}
           />
         )}
       </div>
 
-      {newChatOpen && (
-        <Suspense fallback={null}>
-          <NewChatDialog
-            open={newChatOpen}
-            onOpenChange={setNewChatOpen}
-            accounts={accounts}
-            defaultDeviceId={pane.deviceIds[0]}
-            onStartChat={openChat}
-          />
-        </Suspense>
-      )}
     </section>
   );
 }
-
 export default function ChatsPage() {
   const {t} = useI18n();
   const user = useAuthStore((s) => s.user);
-  const canWriteChats = hasUserPermission(user, 'chats:write');
   const canViewAll = hasUserPermission(user, 'chats:view_all');
   const canAssign = hasUserPermission(user, 'chats:assign');
   const canClose = hasUserPermission(user, 'chats:close');
@@ -208,14 +163,11 @@ export default function ChatsPage() {
   // "all accounts". Restored ids are pruned once accounts load (below).
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>(() =>
     readSavedChatDeviceIds(),
-  );
+  );  const controller = useInboxController(selectedDeviceIds, canViewAll);
   const {
-    search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
-    assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey, chatOpenNonce,
-    paginated, query, chats, accounts, deviceErrors, apiErr, selectedChat,
-    handleBulkLifecycle, selectChat, openChat, clearSelection, forgetChat,
-  } = useInboxController(selectedDeviceIds, canViewAll);
-  const [newChatOpen, setNewChatOpen] = useState(false);
+    search, hasMedia, chats, accounts, apiErr, query, selectedChat, chatOpenNonce,
+    openChat, clearSelection, forgetChat, selectChat,
+  } = controller;
   const [mobileShowMessages, setMobileShowMessages] = useState(false);
   const [splitPanes, setSplitPanes] = useState<SplitPaneConfig[]>([]);
 
@@ -415,46 +367,25 @@ export default function ChatsPage() {
         storageKey={SIDEBAR_STORAGE_KEY}
         showDetailOnMobile={mobileShowMessages}
         sidebar={
-          <ChatList
-            headerTitle={t.chats.pageTitle}
-            headerActions={modeSwitcher}
-            chats={chats}
-            chatLists={paginated.chatLists}
-            accounts={accounts}
+          <InboxChatListPanel
+            controller={controller}
+            deviceIds={selectedDeviceIds}
             jidAccountsMap={jidAccountsMap}
-            deviceErrors={deviceErrors}
-            selectedKey={selectedKey}
-            selectedDeviceIds={selectedDeviceIds}
-            search={search}
-            hasMedia={hasMedia}
-            activeTab={activeTab}
-            tabCounts={paginated.tabCounts}
             canViewAll={canViewAll}
             canAssign={canAssign}
             canClose={canClose}
-            assignedToFilter={assignedToFilter}
-            isBulkPending={isBulkPending}
-            totalChatsCount={paginated.totalCount}
-            hasMore={paginated.hasMore}
-            isLoadingMore={paginated.isLoadingMore}
-            isLoading={query.isLoading}
-            isFetching={query.isFetching}
-            errorMessage={apiErr ? apiErr.message : null}
-            onTabChange={setActiveTab}
-            onAssignedToFilterChange={setAssignedToFilter}
-            onBulkLifecycle={handleBulkLifecycle}
+            headerTitle={t.chats.pageTitle}
+            headerActions={modeSwitcher}
             onSelectedDeviceIdsChange={setSelectedDeviceIds}
-            onSearchChange={setSearch}
-            onHasMediaChange={setHasMedia}
-            onRefresh={() => void paginated.refresh()}
-            onLoadMore={() => void paginated.loadMore()}
-            onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}
             onChatDeleted={(deleted) => {
               if (forgetChat(deleted)) setMobileShowMessages(false);
             }}
             onSelect={(chat) => {
               selectChat(chat);
               setMobileShowMessages(true);
+            }}
+            onStartChat={(deviceId, jid) => {
+              if (openChat(deviceId, jid)) setMobileShowMessages(true);
             }}
           />
         }
@@ -484,19 +415,6 @@ export default function ChatsPage() {
           />
         }
       />
-      {newChatOpen && (
-        <Suspense fallback={null}>
-          <NewChatDialog
-            open={newChatOpen}
-            onOpenChange={setNewChatOpen}
-            accounts={accounts}
-            defaultDeviceId={selectedDeviceIds[0]}
-            onStartChat={(deviceId, jid) => {
-              if (openChat(deviceId, jid)) setMobileShowMessages(true);
-            }}
-          />
-        </Suspense>
-      )}
     </>
   );
 }

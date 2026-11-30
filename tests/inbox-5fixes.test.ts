@@ -53,6 +53,13 @@ describe('Gowa Lite 5 Targeted Fixes Verification', () => {
       path.resolve(process.cwd(), 'src/features/chat/message-view.tsx'),
       'utf8',
     );
+    // Phase 5: the empty state moved to message-view-states.tsx (rendered by
+    // MessageView as MessageEmptyState); the strings it must render are
+    // checked there, the history hookup stays in message-view.tsx.
+    const viewStatesSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/message-view-states.tsx'),
+      'utf8',
+    );
     const historySrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/features/chat/use-message-history.ts'),
       'utf8',
@@ -60,18 +67,14 @@ describe('Gowa Lite 5 Targeted Fixes Verification', () => {
 
     const headerBtnCount = (headerSrc.match(/fetchOlderFromPhone/g) ?? []).length;
     assert.ok(headerBtnCount >= 2, 'Header button should use fetchOlderFromPhone label/title');
-    assert.equal(viewSrc.includes('fetchOlderFromPhone'), true, 'MessageView empty state must keep manual fetchOlderFromPhone action');
+    assert.equal(viewStatesSrc.includes('fetchOlderFromPhone'), true, 'MessageView empty state must keep manual fetchOlderFromPhone action');
     assert.match(viewSrc, /useMessageHistory\(\{chat, openNonce/);
     assert.match(historySrc, /shouldTriggerAutoHistoryFetch\([\s\S]+requestEmptyChatHistory\('auto'\)/);
-    assert.equal(viewSrc.includes('fetchingHistoryFromPhone'), true, 'MessageView must render loading state while fetching history');
-    assert.equal(viewSrc.includes('noHistoryOnPhone'), true, 'MessageView must show explicit no-history-on-phone state when phone has no history');
+    assert.equal(viewStatesSrc.includes('fetchingHistoryFromPhone'), true, 'MessageView must render loading state while fetching history');
+    assert.equal(viewStatesSrc.includes('noHistoryOnPhone'), true, 'MessageView must show explicit no-history-on-phone state when phone has no history');
   });
 
   it('Issue 2: separates secondaryPhone onto its own line, guards green unread badge to >0, and clears on chat open', () => {
-    const chatListSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/features/chat/chat-list.tsx'),
-      'utf8',
-    );
     const controllerSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/features/chat/use-inbox-controller.ts'),
       'utf8',
@@ -81,9 +84,16 @@ describe('Gowa Lite 5 Targeted Fixes Verification', () => {
       'utf8',
     );
 
+    // Phase 5: the row (secondary phone line + unread badge) moved to
+    // chat-list-row.tsx; the layout invariants are checked there.
+    const chatListRowSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/chat-list-row.tsx'),
+      'utf8',
+    );
+
     // secondaryPhone is rendered in its own <p dir="ltr" ...> block outside row 2's flex container
-    assert.equal(chatListSrc.includes('{secondaryPhone && (\n              <p\n                dir="ltr"'), true);
-    assert.equal(chatListSrc.includes('hasUnread && (\n                    <span'), true);
+    assert.equal(chatListRowSrc.includes('{secondaryPhone && (\n              <p\n                dir="ltr"'), true);
+    assert.equal(chatListRowSrc.includes('hasUnread && (\n                    <span'), true);
     assert.match(
       controllerSrc,
       /if \(!redacted\) \{[\s\S]*?markPrivateChatReadInInboxCache\(/,

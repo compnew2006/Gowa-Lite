@@ -301,9 +301,12 @@ describe('P2-10 toastWithView kind (DOM)', () => {
 // Files whose success/warning toasts are ALL generalised: no bare
 // toast.success / toast.warning may remain (toast.error stays — failures
 // have no viewable item).
+// Phase 5: chat-list.tsx / message-view.tsx no longer emit toasts — their
+// calls moved verbatim to use-chat-row-actions.ts /
+// use-chat-lifecycle-actions.ts, which take their place in this list.
 const fullyGeneralised: string[] = [
-  'src/features/chat/message-view.tsx',
-  'src/features/chat/chat-list.tsx',
+  'src/features/chat/use-chat-row-actions.ts',
+  'src/features/chat/use-chat-lifecycle-actions.ts',
   'src/features/chat/drawer-notes-panel.tsx',
   'src/features/chat/forward-message-dialog.tsx',
   'src/features/chat/assign-chat-dialog.tsx',
@@ -387,9 +390,13 @@ describe('P2-10 toast generalisation (source wiring)', () => {
   });
 
   it('chat toasts deep-link to the conversation (chat or group page by JID)', () => {
+    // Phase 5: the toast calls moved verbatim out of message-view.tsx /
+    // chat-list.tsx into use-chat-lifecycle-actions.ts /
+    // use-chat-row-actions.ts; the deep-link invariant is checked where the
+    // calls now live.
     for (const rel of [
-      'src/features/chat/message-view.tsx',
-      'src/features/chat/chat-list.tsx',
+      'src/features/chat/use-chat-lifecycle-actions.ts',
+      'src/features/chat/use-chat-row-actions.ts',
       'src/features/chat/drawer-notes-panel.tsx',
       'src/features/chat/forward-message-dialog.tsx',
       'src/features/chat/assign-chat-dialog.tsx',
@@ -490,7 +497,8 @@ describe('P2-10 toast generalisation (source wiring)', () => {
   });
 
   it('the deleted-chat toast links to /chats (the list, since the chat itself is gone)', () => {
-    const src = readSource('src/features/chat/chat-list.tsx');
+    // Phase 5: the deleted-chat toast moved verbatim to use-chat-row-actions.ts.
+    const src = readSource('src/features/chat/use-chat-row-actions.ts');
     assert.ok(src.includes("toastWithView(t.chats.deletedToast"), 'deleted toast is generalised');
     assert.ok(src.includes("'/chats'"), 'deleted toast links to the /chats page');
   });

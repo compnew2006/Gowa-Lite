@@ -150,6 +150,12 @@ describe('Virtualized chat & message lists (P1 virtualization + memoization)', (
       path.resolve(process.cwd(), 'src/features/chat/chat-list.tsx'),
       'utf8',
     );
+    // Phase 5: the memoised row lives in chat-list-row.tsx; the virtualizer
+    // wiring stays in chat-list.tsx.
+    const chatListRowSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/chat-list-row.tsx'),
+      'utf8',
+    );
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'),
     ) as {dependencies?: Record<string, string>};
@@ -160,7 +166,7 @@ describe('Virtualized chat & message lists (P1 virtualization + memoization)', (
     assert.match(chatListSrc, /measureElement/);
     assert.match(chatListSrc, /getTotalSize\(\)/);
     // Rows stay memoised and the unstable parent callbacks are stabilised by ref
-    assert.match(chatListSrc, /const ChatListRow = memo\(function ChatListRow/);
+    assert.match(chatListRowSrc, /const ChatListRow = memo\(function ChatListRow/);
     assert.match(chatListSrc, /onSelectRef/);
     // Manual load-more path is preserved alongside the virtualized auto trigger
     assert.match(chatListSrc, /shouldAutoLoadMore/);
@@ -172,16 +178,23 @@ describe('Virtualized chat & message lists (P1 virtualization + memoization)', (
       path.resolve(process.cwd(), 'src/features/chat/message-view.tsx'),
       'utf8',
     );
-    assert.match(viewSrc, /from '@tanstack\/react-virtual'/);
-    assert.match(viewSrc, /useVirtualizer</);
-    assert.match(viewSrc, /getVirtualItems\(\)/);
-    assert.match(viewSrc, /measureElement/);
+    // Phase 5: the virtualized rows live in message-timeline-list.tsx; the
+    // scroll container (fetch-older trigger) and the handler hand-off stay
+    // in message-view.tsx.
+    const listSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/message-timeline-list.tsx'),
+      'utf8',
+    );
+    assert.match(listSrc, /from '@tanstack\/react-virtual'/);
+    assert.match(listSrc, /useVirtualizer</);
+    assert.match(listSrc, /getVirtualItems\(\)/);
+    assert.match(listSrc, /measureElement/);
     // Fetch-older stays driven by the scroll container, reactions/read states untouched
     assert.match(viewSrc, /onScroll=\{maybeLoadOlder\}/);
-    assert.match(viewSrc, /data-message-id/);
+    assert.match(listSrc, /data-message-id/);
     assert.match(viewSrc, /onReact=\{handleReact\}/);
     // Jump-to-quoted-message goes through the virtualizer so off-screen targets render first
-    assert.match(viewSrc, /scrollToIndex/);
+    assert.match(listSrc, /scrollToIndex/);
   });
 
   it('keeps MessageBubble memoised so only the changed message re-renders', () => {

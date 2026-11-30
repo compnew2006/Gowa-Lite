@@ -154,12 +154,22 @@ describe('Phase 3 Path B — revoke button visibility (MessageBubble)', () => {
       'message-view references the new chats:revoke_own key',
     );
     assert.ok(
-      src.includes('onRevoke={canRevokeOwnChats ? handleRevokeRequest : undefined}'),
-      'message-view passes onRevoke only when the agent may revoke own messages',
+      src.includes('onRevoke={handleRevokeRequest}'),
+      'message-view passes its revoke handler down to the timeline list',
+    );
+    // Phase 5: the MessageBubble wiring moved to message-timeline-list.tsx;
+    // the gate (own messages only) is checked where the prop is applied.
+    const listSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/message-timeline-list.tsx'),
+      'utf8',
     );
     assert.ok(
-      !src.includes('onRevoke={canRevokeChats ? handleRevokeRequest : undefined}'),
-      'message-view no longer gates the revoke button on full chats:revoke',
+      listSrc.includes('onRevoke={canRevokeOwnChats ? onRevoke : undefined}'),
+      'timeline list passes onRevoke only when the agent may revoke own messages',
+    );
+    assert.ok(
+      !listSrc.includes('onRevoke={canRevokeChats ?'),
+      'timeline list no longer gates the revoke button on full chats:revoke',
     );
   });
 });
