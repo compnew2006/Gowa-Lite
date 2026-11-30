@@ -26,6 +26,7 @@ import {
   type PendingAwayReply,
 } from '../db.ts';
 import {gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 
 // Re-export the pure rules so the service is the single server-side surface
 // for business-hours logic (the pure functions live in shared/).
@@ -87,6 +88,7 @@ function resolveDeps(deps?: BusinessHoursDeps): ResolvedDeps {
         gowaFetch<{message_id?: string}>('/send/message', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           timeoutMs: 5_000,
           body: {phone: jid, message: text},
         })),

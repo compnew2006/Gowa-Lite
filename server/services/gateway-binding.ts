@@ -1,5 +1,5 @@
 import {listKnownDeviceIds} from '../db/config-repo.ts';
-import {listGowaConnections} from '../db/gateway-registry-repo.ts';
+import {getFirstEnabledConnectionId, getGowaConnection, listGowaConnections} from '../db/gateway-registry-repo.ts';
 import {GowaError} from '../errors.ts';
 // The scoped-key shape is defined once in shared/gateway-identity.ts
 // (importable by the frontend too); this module re-exports it.
@@ -34,7 +34,19 @@ export function listDeviceConnections(deviceId: string): string[] {
   for (const pair of listKnownDeviceIds()) {
     if (pair.deviceId === clean) found.add(pair.connectionId);
   }
-  return Array.from(found).sort();
+  // Phase 3: '' is TRANSITIONAL_CONNECTION_ID — "connection
+  // unrecorded", not a real gateway. Runtime writers that have not
+  // been migrated yet (lifecycle auto-claim, sync state) still stamp
+  // '' rows, so a device routinely ends up known on '' AND on its real
+  // connection (the send flow itself does this: the guard resolves the
+  // real connection, then the policy auto-claim writes a '' assignment
+  // row, then the send fetch re-resolves). A '' row carries no
+  // information about WHICH gateway the device is on, so it must never
+  // make the device ambiguous against — or shadow — a real connection.
+  // It only counts when it is the ONLY thing known (the legacy
+  // single-gateway case, which routes through the legacy config).
+  const real = Array.from(found).filter((id) => id !== '');
+  return (real.length > 0 ? real : Array.from(found)).sort();
 }
 
 /**
@@ -78,6 +90,91 @@ export function resolveDeviceConnection(deviceId: string, connectionId?: string)
     );
   }
   return known[0];
+}
+
+/**
+ * Phase 3 (multi-gateway) — the default connection for device-less
+ * calls (device lists, directory scans, the WS relay's reconcile):
+ * the first ENABLED connection in insertion order, or '' (the
+ * transitional/legacy id) when the registry holds no enabled
+ * connection. '' routes through the legacy `getGowaConfig()` read,
+ * which is exactly the pre-phase-3 behaviour.
+ *
+ * TRANSITIONAL until phase 5: the unified inbox / device lists merge
+ * every enabled connection there (Promise.allSettled); until then a
+ * list call reads the default connection only, by explicit choice —
+ * never by an implicit global config.
+ */
+export function resolveDefaultConnectionId(): string {
+  return getFirstEnabledConnectionId() ?? '';
+}
+
+/**
+ * Phase 3 (multi-gateway) — which connection a device-scoped gateway
+ * call goes to. Every device-scoped `gowaFetch` call site resolves
+ * through this helper (or the strict `resolveDeviceConnection` when it
+ * already holds an explicit connection id).
+ *
+ * - Explicit connectionId: strict — the device must be known on it
+ *   (`resolveDeviceConnection`, 404/400 as pinned in phase 1).
+ * - Exactly one locally-known connection: it (a '' result is the
+ *   transitional id and routes to the legacy/first-enabled config).
+ * - Known on several without one specified: 400
+ *   DEVICE_CONNECTION_AMBIGUOUS — never a silent pick.
+ * - Not known locally at all: '' (the default/legacy connection).
+ *   DEVIATION from specs/binding.md (recorded in ARCH-PHASES.md):
+ *   the spec says zero known → 404 DEVICE_CONNECTION_UNKNOWN, but a
+ *   strict 404 here would break every first-use flow — a fresh device
+ *   has no local rows (no alias, assignment or sync state) until it is
+ *   used, so QR/login/status/send on it would 404 before the gateway
+ *   is ever asked. The gateway itself is the authority for an
+ *   unbound device: it answers 404 when the id does not exist there.
+ *   Phase 6 makes connection_id explicit on device creation and on
+ *   the routes, and phase 4 gives the relay a live per-connection
+ *   device index; either can tighten this fallback to a live probe.
+ */
+export function resolveRoutingConnectionId(deviceId: string, connectionId?: string): string {
+  const cleanDevice = deviceId.trim();
+  if (connectionId !== undefined && connectionId.trim() !== '') {
+    return resolveDeviceConnection(cleanDevice, connectionId);
+  }
+  const known = listDeviceConnections(cleanDevice);
+  if (known.length === 1) return known[0];
+  if (known.length > 1) return resolveDeviceConnection(cleanDevice);
+  return resolveDefaultConnectionId();
+}
+
+/**
+ * Phase 3.4 — fail fast on a connection that is already known to be
+ * down, WITHOUT any network call to it. The registry status is the
+ * diagnostic record of the last probe/reconciliation
+ * (specs/registry.md lifecycle): a connection only becomes
+ * 'unreachable'/'auth_failed' after a real failed check, and returns
+ * to 'connected'/'unknown' on the next successful probe or on
+ * re-enable — a user can clear a stale status by re-testing the
+ * connection from Settings. '' (legacy/transitional) has no registry
+ * row to consult, so it never blocks here; the live check that
+ * follows is the authority for it.
+ */
+export function assertConnectionReachable(connectionId: string): void {
+  const clean = connectionId.trim();
+  if (!clean) return;
+  const conn = getGowaConnection(clean);
+  if (!conn) {
+    throw new GowaError(404, 'CONNECTION_NOT_FOUND', `الاتصال ${clean} غير موجود`, undefined, clean);
+  }
+  if (!conn.enabled) {
+    throw new GowaError(503, 'CONNECTION_DISABLED', `الاتصال «${conn.name}» معطّل`, undefined, clean);
+  }
+  if (conn.status === 'unreachable' || conn.status === 'auth_failed') {
+    throw new GowaError(
+      502,
+      'CONNECTION_UNREACHABLE',
+      `الاتصال «${conn.name}» غير متاح حالياً${conn.last_error ? ` — ${conn.last_error}` : ''}؛ أعد اختبار الاتصال من الإعدادات`,
+      undefined,
+      clean,
+    );
+  }
 }
 
 /**

@@ -196,6 +196,18 @@ export function getConnectionByName(name: string): GowaConnection | null {
   return row ? toPublicConnection(row) : null;
 }
 
+/**
+ * First ENABLED connection in insertion order (same order
+ * `getGowaConfig()` uses for its legacy read-through). Null when no
+ * enabled connection exists — callers fall back to the legacy config.
+ */
+export function getFirstEnabledConnectionId(): string | null {
+  const row = queryOne<{id: string}>(
+    'SELECT id FROM gowa_connections WHERE enabled = 1 ORDER BY rowid ASC LIMIT 1',
+  );
+  return row?.id ?? null;
+}
+
 function assertNameAvailable(name: string, exceptId?: string): void {
   const existing = getConnectionByName(name);
   if (existing && existing.id !== exceptId) {

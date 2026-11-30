@@ -5,6 +5,7 @@ import {
   type PublicUser,
 } from '../db.ts';
 import {gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {resolveDefaultConnectionId} from './gateway-binding.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {listAssignmentsForDevices, type ChatAssignmentInfo} from './chat-lifecycle.ts';
 import {resolveAccountDisplayName} from './chat-sync.ts';
@@ -66,7 +67,10 @@ export async function listUnifiedChats(params: {
   const {user, queryParams, wsBridge} = params;
   const query = parseUnifiedChatsQuery(queryParams, user);
   const aliases = getAccountAliases();
-  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {timeoutMs: UNIFIED_LIST_DEVICES_TIMEOUT_MS})) ?? [];
+  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+    connectionId: resolveDefaultConnectionId(),
+    timeoutMs: UNIFIED_LIST_DEVICES_TIMEOUT_MS,
+  })) ?? [];
   const devices = filterAllowedDevices(user, allDevices);
   const deviceInfoMap = new Map<string, {device: GowaDevice; displayName: string}>();
   for (const dev of devices) {

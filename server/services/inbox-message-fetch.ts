@@ -11,6 +11,7 @@ import {
   type GowaMessageInfo,
   type GowaPagination,
 } from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {
   assertInboxChatContentAccess,
   assertInboxChatReadAccess,
@@ -40,6 +41,10 @@ export async function fetchChatMessages(params: {
   const {user, deviceId, chatJid, limit, offset, search, mediaOnly, wsBridge} = params;
   assertInboxChatReadAccess(user, deviceId, chatJid);
   const access = getChatContentAccessState(user, deviceId, chatJid);
+  // Phase 3: every gateway call for this chat goes to the device's
+  // connection (resolved once — the probe below and the main fetch
+  // share it, as does the own-JID lookup).
+  const connectionId = resolveRoutingConnectionId(deviceId);
   if (!access.allowed) {
     let safeChatInfo: GowaChatInfo = {
       jid: chatJid,
@@ -57,6 +62,7 @@ export async function fetchChatMessages(params: {
         chat_info: GowaChatInfo;
       }>(`/chat/${encodeURIComponent(chatJid)}/messages`, {
         deviceId,
+        connectionId,
         query: {limit: 1, offset: 0},
       });
       if (probe?.chat_info) {
@@ -84,6 +90,7 @@ export async function fetchChatMessages(params: {
     chat_info: GowaChatInfo;
   }>(`/chat/${encodeURIComponent(chatJid)}/messages`, {
     deviceId,
+    connectionId,
     query: {
       limit,
       offset,
@@ -95,7 +102,7 @@ export async function fetchChatMessages(params: {
   // `is_from_me` is derived on the server from sender_jid == device
   // JID (decision 19): the gateway omits (or misreports) the flag on
   // some paths, which made quoted own messages render as incoming.
-  const deviceOwnJid = wsBridge.getDeviceOwnJid(deviceId);
+  const deviceOwnJid = wsBridge.getDeviceOwnJid(deviceId, connectionId);
   const snapshot = (data?.data ?? []).map((message) => ({
     ...message,
     is_from_me: resolveIsFromMe(message.sender_jid, deviceOwnJid, message.is_from_me),
@@ -166,6 +173,7 @@ export async function requestChatHistory(params: {
   return gowaFetch(`/chat/${encodeURIComponent(chatJid)}/history`, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     body: {count},
   });
 }

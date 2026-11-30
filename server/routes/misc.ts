@@ -18,6 +18,7 @@ import {
 } from '../middleware/auth.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
+import {resolveDefaultConnectionId, resolveRoutingConnectionId} from '../services/gateway-binding.ts';
 import {
   getCallAutoRejectSettings,
   updateCallAutoRejectSettings,
@@ -51,7 +52,11 @@ export function registerMiscRoutes(): Router {
           assertDeviceAccess(req.user, requestedId);
         }
         const aliases = getAccountAliases();
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices')) ?? [];
+        // Phase 3: device-less list — the default connection only
+        // (the multi-connection merge lands in phase 5).
+        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+        })) ?? [];
         const devices = filterAllowedDevices(req.user!, allDevices);
         const targetDevices =
           selectedDeviceSet.size > 0
@@ -77,11 +82,13 @@ export function registerMiscRoutes(): Router {
             return;
           }
           try {
+            const connectionId = resolveRoutingConnectionId(dev.id);
             const [msgRes, contactsRes] = await Promise.all([
               gowaFetch<{data?: GowaMessageInfo[]; pagination?: GowaPagination} | null>(
                 '/chat/status@broadcast/messages',
                 {
                   deviceId: dev.id,
+                  connectionId,
                   query: {limit: 50, offset: 0},
                   timeoutMs: 12_000,
                 },
@@ -95,6 +102,7 @@ export function registerMiscRoutes(): Router {
                 '/user/my/contacts',
                 {
                   deviceId: dev.id,
+                  connectionId,
                   timeoutMs: 3_500,
                 },
               ).catch(() => null),
@@ -178,7 +186,10 @@ export function registerMiscRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       try {
         assertDeviceAccess(req.user, deviceId);
-        const data = await gowaFetch<{data?: unknown[]} | null>('/user/my/newsletters', {deviceId});
+        const data = await gowaFetch<{data?: unknown[]} | null>('/user/my/newsletters', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: data?.data ?? []});
       } catch (err) {
         handleRouteError(res, err);
@@ -203,6 +214,7 @@ export function registerMiscRoutes(): Router {
         await gowaFetch('/newsletter/follow', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           body: {newsletter_id: newsletterId},
         });
         res.json({code: 'SUCCESS', message: 'تمت متابعة القناة'});
@@ -229,6 +241,7 @@ export function registerMiscRoutes(): Router {
         await gowaFetch('/newsletter/unfollow', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           body: {newsletter_id: newsletterId},
         });
         res.json({code: 'SUCCESS', message: 'تم إلغاء متابعة القناة'});
@@ -255,6 +268,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/newsletter/info', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {newsletter_id: newsletterId, invite},
         });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
@@ -284,6 +298,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/newsletter/directory', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {
             view,
             search_text: searchText,
@@ -318,6 +333,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/newsletter/messages', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {
             newsletter_id: newsletterId,
             count: Number.isFinite(count) ? Math.min(Math.max(count, 1), 100) : 20,
@@ -349,6 +365,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/newsletter/message-updates', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {
             newsletter_id: newsletterId,
             after: Number.isFinite(after) ? after : 1,
@@ -379,6 +396,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch<GowaDownloadedMedia>(`/newsletter/messages/${serverId}/download`, {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {newsletter_id: newsletterId},
         });
         const channelJid = newsletterId.endsWith('@newsletter') ? newsletterId : `${newsletterId}@newsletter`;
@@ -402,6 +420,7 @@ export function registerMiscRoutes(): Router {
         assertDeviceAccess(req.user, deviceId);
         const data = await gowaFetch<{data?: unknown[]} | null>('/newsletter/live-updates', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
         });
         res.json({code: 'SUCCESS', message: 'ok', results: data?.data ?? []});
       } catch (err) {
@@ -427,6 +446,7 @@ export function registerMiscRoutes(): Router {
         const result = await gowaFetch('/newsletter/live-updates', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           body: {newsletter_id: newsletterId},
         });
         res.json({code: 'SUCCESS', message: 'تم تفعيل التحديث المباشر', results: result});
@@ -453,6 +473,7 @@ export function registerMiscRoutes(): Router {
         await gowaFetch('/newsletter/live-updates', {
           method: 'DELETE',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {newsletter_id: newsletterId},
         });
         res.json({code: 'SUCCESS', message: 'تم إيقاف التحديث المباشر'});
@@ -512,6 +533,7 @@ export function registerMiscRoutes(): Router {
         const result = await gowaFetch('/call/reject', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           body: {caller_jid: callerJid, call_id: callId},
         });
         res.json({code: 'SUCCESS', message: 'تم رفض المكالمة', results: result});

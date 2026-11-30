@@ -6,6 +6,7 @@ import {
   type ScheduleCreator,
 } from '../db.ts';
 import {gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {hasPermission, isAdminSubject, type RbacSubject} from '../rbac.ts';
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
 
@@ -119,6 +120,7 @@ export async function findCreatedScheduleByListMatch(
   try {
     list = await gowaFetch<{data?: Array<Record<string, unknown>>}>('/send/schedules', {
       deviceId,
+      connectionId: resolveRoutingConnectionId(deviceId),
       query: {search: phoneDigits, limit: 100, offset: 0},
     });
   } catch {

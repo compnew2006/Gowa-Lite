@@ -21,6 +21,7 @@ import {
   upsertCachedMessages,
 } from '../db.ts';
 import {GowaError, gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 
 const RATING_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -145,6 +146,7 @@ export async function sendChatCloseRatingPrompt(closedEventId: number): Promise<
     const sent = await gowaFetch<{message_id: string}>('/send/message', {
       method: 'POST',
       deviceId,
+      connectionId: resolveRoutingConnectionId(deviceId),
       timeoutMs: 5_000,
       body: {phone: chatJid, message: prompt},
     });

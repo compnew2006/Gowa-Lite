@@ -12,6 +12,7 @@ import {
   gowaFetchBinary,
   type GowaDownloadedMedia,
 } from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {
   assertCanRevokeMessage,
   assertInboxChatContentAccess,
@@ -65,6 +66,7 @@ export async function sendTextMessage(params: {
   const sent = await gowaFetch<{message_id: string; status: string}>('/send/message', {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     body: payload,
   });
 
@@ -141,6 +143,7 @@ export async function sendMediaMessage(params: {
   const sent = await gowaFetch<{message_id: string; status: string}>(target.endpoint, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     formData,
     timeoutMs: 45_000,
   });
@@ -188,6 +191,7 @@ export async function reactToMessage(params: {
   const result = await gowaFetch(`/message/${encodeURIComponent(messageId)}/reaction`, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     body: {
       phone: chatJid,
       emoji,
@@ -227,6 +231,7 @@ export async function revokeMessage(params: {
   const result = await gowaFetch(`/message/${encodeURIComponent(messageId)}/revoke`, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     body: {phone: chatJid},
   });
 
@@ -313,6 +318,12 @@ export async function forwardMessage(params: {
     'الحساب الهدف غير متصل حاليًا بواتساب. يرجى اختيار حساب متصل.',
   );
 
+  // Phase 3: source and target may sit on different connections — the
+  // download reads from the source's gateway, the send writes to the
+  // target's.
+  const sourceConnectionId = resolveRoutingConnectionId(sourceDeviceId);
+  const targetConnectionId = resolveRoutingConnectionId(targetDeviceId);
+
   let sent: {message_id: string; status: string} | undefined;
   let resolvedFilename = filename;
   let resolvedMediaType = mediaType;
@@ -325,6 +336,7 @@ export async function forwardMessage(params: {
         `/message/${encodeURIComponent(messageId)}/download`,
         {
           deviceId: sourceDeviceId,
+          connectionId: sourceConnectionId,
           query: {phone: sourceChatJid},
           timeoutMs: 25_000,
         },
@@ -353,7 +365,10 @@ export async function forwardMessage(params: {
       throw new GowaError(404, 'MEDIA_NOT_AVAILABLE', 'ملف الوسائط غير متوفر على الخادم لإعادة توجيهه');
     }
 
-    const asset = await gowaFetchBinary(assetPath, {deviceId: sourceDeviceId});
+    const asset = await gowaFetchBinary(assetPath, {
+      deviceId: sourceDeviceId,
+      connectionId: sourceConnectionId,
+    });
     const candidateName =
       filename || downloaded?.filename || asset.filename || 'forwarded-file';
     const mimeType = inferForwardMimeType(mediaType, candidateName, asset.contentType);
@@ -374,6 +389,7 @@ export async function forwardMessage(params: {
     sent = await gowaFetch<{message_id: string; status: string}>(target.endpoint, {
       method: 'POST',
       deviceId: targetDeviceId,
+      connectionId: targetConnectionId,
       formData,
       timeoutMs: 45_000,
     });
@@ -384,6 +400,7 @@ export async function forwardMessage(params: {
     sent = await gowaFetch<{message_id: string; status: string}>('/send/message', {
       method: 'POST',
       deviceId: targetDeviceId,
+      connectionId: targetConnectionId,
       body: {
         phone: targetJid,
         message: content,

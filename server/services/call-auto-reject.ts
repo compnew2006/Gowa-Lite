@@ -14,6 +14,7 @@ import {
   upsertCachedMessages,
 } from '../db.ts';
 import {gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 
 export const DEFAULT_CALL_AUTO_REJECT_MESSAGE =
   'مرحبًا، هذا الحساب لا يستقبل المكالمات الصوتية أو المرئية. يرجى إرسال رسالتك نصيًا وسنقوم بالرد عليك في أقرب وقت.';
@@ -189,9 +190,13 @@ export async function handleIncomingCallOffer(
       ? details.rawCaller
       : details.callerJid;
     try {
+      // Phase 3: resolved inside this try — an unroutable device fails
+      // this rejection exactly like a gateway failure (status 'failed'),
+      // never an unhandled throw into the webhook/WS event loop.
       await gowaFetch('/call/reject', {
         method: 'POST',
         deviceId,
+        connectionId: resolveRoutingConnectionId(deviceId),
         timeoutMs: 5_000,
         body: {
           caller_jid: gatewayCallerJid,
@@ -221,6 +226,7 @@ export async function handleIncomingCallOffer(
         const sent = await gowaFetch<{message_id?: string}>('/send/message', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           timeoutMs: 5_000,
           body: {
             phone: details.callerJid,

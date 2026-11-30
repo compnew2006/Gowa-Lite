@@ -1,5 +1,6 @@
 import {parseTimestampMs} from '../db.ts';
 import {GowaError, gowaFetch, type GowaPagination} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
 import {recipientMatchesChatJid, resolveGowaMediaTarget} from './chat-sync.ts';
@@ -150,6 +151,7 @@ export async function createScheduleViaGowa(
   const result = await gowaFetch('/send/message', {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     body: payload,
   });
   if (wsBridge && broadcastChatJid) {
@@ -248,6 +250,7 @@ export async function createMediaScheduleViaGowa(
   const result = await gowaFetch(endpoint, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     formData,
     timeoutMs: 45_000,
   });
@@ -271,6 +274,9 @@ export async function rescheduleChatSchedule(
 ): Promise<unknown> {
   const {scheduledAt} = validateScheduleTimestamp(input.scheduled_at);
   const message = typeof input.message === 'string' ? input.message.trim() : undefined;
+  // Phase 3: every gateway call in this reschedule (PATCH, list scan,
+  // recreate, pause/cancel) goes to the schedule's own connection.
+  const connectionId = resolveRoutingConnectionId(deviceId);
 
   // P2-9: a text change must actually change the text. A gateway PATCH may
   // silently ignore an unsupported `message` field while returning 200, so
@@ -282,6 +288,7 @@ export async function rescheduleChatSchedule(
       const patched = await gowaFetch(`/send/schedules/${encodeURIComponent(scheduleId)}`, {
         method: 'PATCH',
         deviceId,
+        connectionId,
         body: {
           scheduled_at: scheduledAt,
           ...(message ? {message} : {}),
@@ -312,6 +319,7 @@ export async function rescheduleChatSchedule(
       pagination?: GowaPagination;
     }>('/send/schedules', {
       deviceId,
+      connectionId,
       query: {search: searchKey, limit: 100, offset: pageOffset},
     });
     const items = listRes?.data ?? [];
@@ -366,6 +374,7 @@ export async function rescheduleChatSchedule(
   const created = await gowaFetch<{id?: string; schedule_id?: string}>('/send/message', {
     method: 'POST',
     deviceId,
+    connectionId,
     body: recreateBody,
   });
   const newScheduleId = String(created?.id || created?.schedule_id || '').trim();
@@ -388,6 +397,7 @@ export async function rescheduleChatSchedule(
     await gowaFetch(`/send/schedules/${encodeURIComponent(resolvedNewId)}/pause`, {
       method: 'POST',
       deviceId,
+      connectionId,
     }).catch(() => undefined);
   }
 
@@ -395,6 +405,7 @@ export async function rescheduleChatSchedule(
     await gowaFetch(`/send/schedules/${encodeURIComponent(scheduleId)}/cancel`, {
       method: 'POST',
       deviceId,
+      connectionId,
     });
   } catch {
     // P2-9: the old schedule could not be cancelled, so roll the new one
@@ -409,6 +420,7 @@ export async function rescheduleChatSchedule(
         await gowaFetch(`/send/schedules/${encodeURIComponent(resolvedNewId)}/cancel`, {
           method: 'POST',
           deviceId,
+          connectionId,
         });
       } catch {
         rollbackOk = false;
@@ -461,7 +473,7 @@ async function findScheduleChatJidById(
     try {
       listRes = await gowaFetch<{data?: Array<Record<string, unknown>>; pagination?: GowaPagination}>(
         '/send/schedules',
-        {deviceId, query: {limit: 100, offset: pageOffset}},
+        {deviceId, connectionId: resolveRoutingConnectionId(deviceId), query: {limit: 100, offset: pageOffset}},
       );
     } catch {
       return null;
@@ -529,6 +541,7 @@ export async function executeScheduleAction(
   await gowaFetch(`/send/schedules/${encodeURIComponent(scheduleId)}/${action}`, {
     method: 'POST',
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
   });
   if (wsBridge && broadcastChatJid) {
     wsBridge.broadcast({

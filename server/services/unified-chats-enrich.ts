@@ -14,6 +14,7 @@ import {
 } from '../db.ts';
 import {listClosedChatsWithNewerCachedCustomerMessage} from '../db/lifecycle-repo.ts';
 import {gowaFetch, type GowaDevice, type GowaMessageInfo, type GowaPagination} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {hasDeviceAccess} from '../rbac.ts';
 import {
   buildCloseRatingUpdatedEvent,
@@ -88,7 +89,12 @@ export async function runInitialUnreadCatchup(params: {
       try {
         const latest = await gowaFetch<{data: GowaMessageInfo[]}>(
           `/chat/${encodeURIComponent(changed.chat_jid)}/messages`,
-          {deviceId: changed.device_id, query: {limit: 15, offset: 0}, timeoutMs: 3_500},
+          {
+            deviceId: changed.device_id,
+            connectionId: resolveRoutingConnectionId(changed.device_id),
+            query: {limit: 15, offset: 0},
+            timeoutMs: 3_500,
+          },
         );
         if (latest?.data?.length) {
           const {device_id: deviceId, chat_jid: chatJid} = changed;
@@ -189,7 +195,12 @@ export async function resolveMissingChatMessagePresence(params: {
         try {
           const probe = await gowaFetch<{data?: GowaMessageInfo[]; pagination?: GowaPagination}>(
             `/chat/${encodeURIComponent(chat.jid)}/messages`,
-            {deviceId: chat.device_id, query: {limit: 1, offset: 0}, timeoutMs: 2_500},
+            {
+              deviceId: chat.device_id,
+              connectionId: resolveRoutingConnectionId(chat.device_id),
+              query: {limit: 1, offset: 0},
+              timeoutMs: 2_500,
+            },
           );
           const hasMessages =
             (probe?.data?.length ?? 0) > 0 || (probe?.pagination?.total ?? 0) > 0;

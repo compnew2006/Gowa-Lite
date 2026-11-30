@@ -10,6 +10,7 @@ import {
   requirePermission,
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
+import {resolveRoutingConnectionId} from '../services/gateway-binding.ts';
 import {
   getAccountCloseRatings,
   updateAccountCloseRatingSettings,
@@ -135,7 +136,10 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       try {
         assertDeviceAccess(req.user, deviceId);
-        const data = await gowaFetch('/user/my/privacy', {deviceId});
+        const data = await gowaFetch('/user/my/privacy', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: data});
       } catch (err) {
         handleRouteError(res, err);
@@ -151,7 +155,10 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       try {
         assertDeviceAccess(req.user, deviceId);
-        const data = await gowaFetch<{data?: unknown[]} | null>('/user/my/contacts', {deviceId});
+        const data = await gowaFetch<{data?: unknown[]} | null>('/user/my/contacts', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: data?.data ?? []});
       } catch (err) {
         handleRouteError(res, err);
@@ -176,6 +183,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         await gowaFetch('/user/pushname', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           body: {push_name: pushName},
         });
         res.json({code: 'SUCCESS', message: 'تم تحديث اسم الحساب'});
@@ -200,6 +208,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         await gowaFetch('/user/avatar', {
           method: 'POST',
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           formData: form,
         });
         deleteCachedAvatars(deviceId);
@@ -228,6 +237,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/user/avatar', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {
             phone,
             is_preview: isPreview ? true : undefined,
@@ -255,7 +265,11 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       }
       try {
         assertDeviceAccess(req.user, deviceId);
-        const result = await gowaFetch('/user/info', {deviceId, query: {phone}});
+        const result = await gowaFetch('/user/info', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+          query: {phone},
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -277,7 +291,11 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       }
       try {
         assertDeviceAccess(req.user, deviceId);
-        const result = await gowaFetch('/user/check', {deviceId, query: {phone}});
+        const result = await gowaFetch('/user/check', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+          query: {phone},
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -299,7 +317,11 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       }
       try {
         assertDeviceAccess(req.user, deviceId);
-        const result = await gowaFetch('/user/business-profile', {deviceId, query: {phone}});
+        const result = await gowaFetch('/user/business-profile', {
+          deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
+          query: {phone},
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         // A personal (non-business) number has no business profile: the

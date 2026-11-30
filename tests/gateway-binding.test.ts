@@ -25,6 +25,20 @@ describe('gateway-binding', () => {
     dbMod.setAccountAlias('single', 'Single Line', 'conn-a');
     dbMod.setAccountAlias('d1', 'Line A', 'conn-a');
     dbMod.setAccountAlias('d1', 'Line B', 'conn-b');
+    // Phase 3: '' is the transitional id ("connection unrecorded").
+    // A bare alias is a ''-only binding; runtime writers (lifecycle
+    // auto-claim) also stamp '' assignment rows for devices that are
+    // really on a connection — 'mixed' is on conn-b AND has a '' row.
+    dbMod.setAccountAlias('transitional', 'Transitional Line', '');
+    dbMod.setAccountAlias('mixed', 'Mixed Line', 'conn-b');
+    for (const deviceId of ['mixed', 'd1']) {
+      dbMod.db
+        .prepare(
+          `INSERT INTO chat_assignments (connection_id, device_id, chat_jid, status, updated_at)
+           VALUES ('', ?, '123@s.whatsapp.net', 'open', 0)`,
+        )
+        .run(deviceId);
+    }
   });
 
   after(() => {
@@ -66,6 +80,30 @@ describe('gateway-binding', () => {
   it('resolves an explicit connection for a device known on two connections', () => {
     assert.equal(binding.resolveDeviceConnection('d1', 'conn-b'), 'conn-b');
     assert.equal(binding.resolveDeviceConnection('d1', 'conn-a'), 'conn-a');
+  });
+
+  it('phase 3: a device known only on the transitional id resolves to it', () => {
+    assert.equal(binding.resolveDeviceConnection('transitional'), '');
+    assert.deepEqual(binding.listDeviceConnections('transitional'), ['']);
+  });
+
+  it('phase 3: a transitional row never makes a device ambiguous against a real connection', () => {
+    assert.deepEqual(binding.listDeviceConnections('mixed'), ['conn-b']);
+    assert.equal(binding.resolveDeviceConnection('mixed'), 'conn-b');
+    assert.equal(binding.resolveRoutingConnectionId('mixed'), 'conn-b');
+  });
+
+  it('phase 3: two real connections stay ambiguous even with a transitional row present', () => {
+    assert.throws(
+      () => binding.resolveDeviceConnection('d1'),
+      (err: unknown) => {
+        const coded = err as {code?: unknown; status?: unknown; details?: {connections?: unknown}};
+        assert.equal(coded.code, 'DEVICE_CONNECTION_AMBIGUOUS');
+        assert.equal(coded.status, 400);
+        assert.deepEqual(coded.details?.connections, ['conn-a', 'conn-b']);
+        return true;
+      },
+    );
   });
 
   it('throws 404 CONNECTION_DEVICE_UNKNOWN for an explicit connection that does not know the device', () => {

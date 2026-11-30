@@ -20,7 +20,11 @@ import {
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {resolveAccountDisplayName} from '../services/chat-sync.ts';
-import {resolveConnectionForDeviceDelete} from '../services/gateway-binding.ts';
+import {
+  resolveConnectionForDeviceDelete,
+  resolveDefaultConnectionId,
+  resolveRoutingConnectionId,
+} from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
 
@@ -45,7 +49,11 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       const aliases = getAccountAliases();
       try {
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices')) ?? [];
+        // Phase 3: device-less list — the default connection only.
+        // Merging every enabled connection lands in phase 5.
+        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+        })) ?? [];
         const devices = filterAllowedDevices(req.user!, allDevices);
         const summary = devices.map((device) => ({
           id: device.id,
@@ -73,7 +81,10 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       let errorMessage: string | undefined;
 
       try {
-        liveDevices = (await gowaFetch<GowaDevice[]>('/devices', {timeoutMs: 5_000})) ?? [];
+        liveDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+          timeoutMs: 5_000,
+        })) ?? [];
         gowaReachable = true;
       } catch (err) {
         errorMessage =
@@ -140,7 +151,9 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
     async (req: AuthedRequest, res) => {
       try {
         const aliases = getAccountAliases();
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices')) ?? [];
+        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+        })) ?? [];
         const devices = filterAllowedDevices(req.user!, allDevices);
         const enriched = devices.map((device) => ({
           ...device,
@@ -170,12 +183,17 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       const deviceId = typeof body.device_id === 'string' ? body.device_id.trim() : '';
       const displayName = typeof body.display_name === 'string' ? body.display_name.trim() : '';
       try {
+        // Phase 3: a new device is created on the default connection
+        // (the connection chooser lands in phase 6); its alias is
+        // recorded scoped to that connection so it resolves there.
+        const connectionId = resolveDefaultConnectionId();
         const created = await gowaFetch<GowaDevice>('/devices', {
           method: 'POST',
+          connectionId,
           body: deviceId ? {device_id: deviceId} : {},
         });
         if (displayName && created?.id) {
-          setAccountAlias(created.id, displayName);
+          setAccountAlias(created.id, displayName, connectionId);
         }
         wsBridge.resetAndReconnect();
         res.status(201).json({
@@ -223,7 +241,14 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}`, {method: 'DELETE'});
+        // Phase 3: the gateway delete goes to the same connection the
+        // local cleanup targets (earliest-created when ambiguous —
+        // the documented transitional guess, see gateway-binding.ts).
+        const connectionId = resolveConnectionForDeviceDelete(deviceId);
+        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}`, {
+          method: 'DELETE',
+          connectionId: connectionId ?? resolveDefaultConnectionId(),
+        });
         // Phase 2 (multi-gateway, specs/registry.md task 2.6): after the
         // gateway delete, drop the local rows that make this device
         // "known" — the scoped alias key plus user_device_access,
@@ -234,7 +259,6 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         // re-adding the same device on the same connection revives its
         // history; those orphans are purged only when the whole
         // connection is deleted.
-        const connectionId = resolveConnectionForDeviceDelete(deviceId);
         if (connectionId !== null) {
           deleteDeviceLocalRows(connectionId, deviceId);
         }
@@ -254,7 +278,9 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        const qr = await gowaFetch<GowaLoginQr>(`/devices/${encodeURIComponent(deviceId)}/login`);
+        const qr = await gowaFetch<GowaLoginQr>(`/devices/${encodeURIComponent(deviceId)}/login`, {
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         const qrRoute = `/api/devices/${encodeURIComponent(deviceId)}/qr-image`;
         const lifetime = Math.max(1, Math.min(300, Number(qr.qr_duration) || 30));
         res.json({code: 'SUCCESS', message: 'ok', results: {
@@ -283,7 +309,7 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         }
         const code = await gowaFetch<GowaPairCode>(
           `/devices/${encodeURIComponent(deviceId)}/login/code`,
-          {method: 'POST', query: {phone}},
+          {method: 'POST', connectionId: resolveRoutingConnectionId(deviceId), query: {phone}},
         );
         res.json({code: 'SUCCESS', message: 'ok', results: code});
       } catch (err) {
@@ -300,7 +326,10 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/logout`, {method: 'POST'});
+        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/logout`, {
+          method: 'POST',
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         res.json({code: 'SUCCESS', message: 'تم تسجيل خروج الحساب'});
       } catch (err) {
         handleRouteError(res, err);
@@ -316,7 +345,10 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/reconnect`, {method: 'POST'});
+        await gowaFetch(`/devices/${encodeURIComponent(deviceId)}/reconnect`, {
+          method: 'POST',
+          connectionId: resolveRoutingConnectionId(deviceId),
+        });
         res.json({code: 'SUCCESS', message: 'تم إرسال طلب إعادة الاتصال'});
       } catch (err) {
         handleRouteError(res, err);
@@ -334,6 +366,7 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const status = await gowaFetch<GowaDeviceStatus>(
           `/devices/${encodeURIComponent(deviceId)}/status`,
+          {connectionId: resolveRoutingConnectionId(deviceId)},
         );
         res.json({code: 'SUCCESS', message: 'ok', results: status});
       } catch (err) {

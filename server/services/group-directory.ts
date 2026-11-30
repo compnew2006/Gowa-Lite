@@ -6,6 +6,7 @@ import {
 } from '../../shared/gateway-identity.ts';
 import {getAccountAliases, getGroupUnreadSummaryForUser, type PublicUser} from '../db.ts';
 import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {resolveDefaultConnectionId, resolveRoutingConnectionId} from './gateway-binding.ts';
 import {assertInboxDeviceAccess} from '../middleware/inbox-guard.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {normalizeWhatsAppJid, resolveAccountDisplayName} from './chat-sync.ts';
@@ -122,10 +123,16 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
   backgroundEnrichInflight.add(inflightKey);
   const batch = missing.slice(0, 30);
   void runWithConcurrency(batch, 3, async (g) => {
-    const cacheKey = scopedChatKey(connectionId, deviceId, g.JID);
+    // Phase 3: the caller normally passes the resolved connection; a
+    // '' default resolves from the device so the enrichment reads the
+    // same gateway the list came from — and the cache key below uses
+    // the same resolved id as hydrateGroupsFromCache's reads.
+    const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
+    const cacheKey = scopedChatKey(routingConnectionId, deviceId, g.JID);
     try {
       const info = await gowaFetch<RawGowaGroup | null>('/group/info', {
         deviceId,
+        connectionId: routingConnectionId,
         query: {group_id: g.JID},
         timeoutMs: 4_000,
       });
@@ -133,6 +140,7 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
       if (count === 0) {
         const partRes = await gowaFetch<{participants?: unknown[]} | unknown[] | null>('/group/participants', {
           deviceId,
+          connectionId: routingConnectionId,
           query: {group_id: g.JID},
           timeoutMs: 4_000,
         }).catch(() => null);
@@ -355,7 +363,10 @@ export async function listUnifiedDirectory(params: {
     assertInboxDeviceAccess(user, requestedId);
   }
   const aliases = getAccountAliases();
-  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {timeoutMs: 10_000})) ?? [];
+  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+    connectionId: resolveDefaultConnectionId(),
+    timeoutMs: 10_000,
+  })) ?? [];
   const devices = filterAllowedDevices(user, allDevices);
   const targetDevices =
     selectedDeviceSet.size > 0
@@ -372,17 +383,46 @@ export async function listUnifiedDirectory(params: {
         return;
       }
 
+      // Phase 3: resolve this device's connection once for the whole
+      // per-device fetch — a device whose connection cannot be resolved
+      // (ambiguous) reports a per-device error instead of rejecting the
+      // whole directory fetch.
+      let deviceConnectionId: string;
+      try {
+        deviceConnectionId = resolveRoutingConnectionId(dev.id);
+      } catch (err) {
+        deviceErrors.push({
+          device_id: dev.id,
+          display_name: displayName,
+          message:
+            err instanceof GowaError ? err.message : 'تعذر تحديد اتصال الحساب',
+        });
+        return;
+      }
+
       const [groupsResult, newslettersResult, liveUpdatesResult] = await Promise.all([
-        gowaFetch<unknown>('/user/my/groups', {deviceId: dev.id, timeoutMs: 10_000})
+        gowaFetch<unknown>('/user/my/groups', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 10_000,
+        })
           .then((res) => ({ok: true as const, data: extractGowaArray<RawGowaGroup>(res, 'groups', 'data')}))
           .catch((err) => ({ok: false as const, err})),
-        gowaFetch<unknown>('/user/my/newsletters', {deviceId: dev.id, timeoutMs: 10_000})
+        gowaFetch<unknown>('/user/my/newsletters', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 10_000,
+        })
           .then((res) => ({
             ok: true as const,
             data: extractGowaArray<RawGowaNewsletter>(res, 'newsletters', 'data'),
           }))
           .catch((err) => ({ok: false as const, err})),
-        gowaFetch<unknown>('/newsletter/live-updates', {deviceId: dev.id, timeoutMs: 6_000})
+        gowaFetch<unknown>('/newsletter/live-updates', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 6_000,
+        })
           .then((res) => extractGowaArray<{jid: string}>(res, 'data'))
           .catch(() => [] as Array<{jid: string}>),
       ]);
@@ -398,14 +438,18 @@ export async function listUnifiedDirectory(params: {
           message: msg,
         });
       } else {
-        const {groups: cachedGroups, missing} = hydrateGroupsFromCache(dev.id, groupsResult.data);
-        scheduleBackgroundGroupEnrichment(dev.id, missing);
+        const {groups: cachedGroups, missing} = hydrateGroupsFromCache(
+          dev.id,
+          groupsResult.data,
+          deviceConnectionId,
+        );
+        scheduleBackgroundGroupEnrichment(dev.id, missing, deviceConnectionId);
         for (const g of cachedGroups) {
           if (!g?.JID) continue;
           const memberCount = resolveGroupMemberCount(g);
           rawItems.push({
             kind: 'group',
-            connection_id: TRANSITIONAL_CONNECTION_ID,
+            connection_id: deviceConnectionId,
             device_id: dev.id,
             device_display_name: displayName,
             device_state: dev.state,
@@ -436,7 +480,7 @@ export async function listUnifiedDirectory(params: {
           const subs = nl.thread_metadata?.subscribers_count ?? 0;
           rawItems.push({
             kind: 'newsletter',
-            connection_id: TRANSITIONAL_CONNECTION_ID,
+            connection_id: deviceConnectionId,
             device_id: dev.id,
             device_display_name: displayName,
             device_state: dev.state,

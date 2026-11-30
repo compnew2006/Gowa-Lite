@@ -3,6 +3,7 @@ import type {Request, Response} from 'express';
 import {GowaError, gowaFetchBinary} from './gowa-client.ts';
 import {buildSafeMediaHeaders} from './security.ts';
 import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../shared/gateway-identity.ts';
+import {resolveRoutingConnectionId} from './services/gateway-binding.ts';
 
 type GowaBinaryAsset = Awaited<ReturnType<typeof gowaFetchBinary>>;
 
@@ -60,13 +61,18 @@ function setCachedAsset(key: string, asset: GowaBinaryAsset): void {
 }
 
 export async function fetchGowaAssetCached(deviceId: string, path: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): Promise<GowaBinaryAsset> {
-  const cacheKey = `${scopedDeviceKey(connectionId, deviceId)}::${path}`;
+  // Phase 3: an explicit connection wins; the '' default resolves from
+  // the device so a media URL signed without a connection still fetches
+  // from the device's own gateway (the cache key uses the same id, so
+  // two connections never share one cached asset).
+  const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
+  const cacheKey = `${scopedDeviceKey(routingConnectionId, deviceId)}::${path}`;
   const cached = getCachedAsset(cacheKey);
   if (cached) return cached;
 
   let pending = assetInflight.get(cacheKey);
   if (!pending) {
-    pending = gowaFetchBinary(path, {deviceId})
+    pending = gowaFetchBinary(path, {deviceId, connectionId: routingConnectionId})
       .then((asset) => {
         setCachedAsset(cacheKey, asset);
         return asset;

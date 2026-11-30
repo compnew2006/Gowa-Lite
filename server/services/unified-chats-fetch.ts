@@ -6,6 +6,7 @@ import {
   type GowaDevice,
   type GowaPagination,
 } from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {
   isExcludedFromUnifiedChats,
   matchesUnifiedChatSearch,
@@ -59,11 +60,14 @@ async function fetchSingleDeviceChats(params: {
   deviceStatesMap: Map<string, ChatDeviceState>;
 }): Promise<{chats: RemoteUnifiedChat[]; totalRemote: number; hasMore: boolean}> {
   const {dev, displayName, query, remoteFetchOffset, deviceStatesMap} = params;
+  // Phase 3: every fetch for this device goes to its own connection.
+  const connectionId = resolveRoutingConnectionId(dev.id);
   const chats: RemoteUnifiedChat[] = [];
 
   if (!query.isSearchMode) {
     const response = await gowaFetch<{data: GowaChatInfo[]; pagination: GowaPagination}>('/chats', {
       deviceId: dev.id,
+      connectionId,
       query: {limit: query.limit, offset: remoteFetchOffset, has_media: query.hasMedia ? true : undefined},
     });
     const items = response?.data ?? [];
@@ -97,6 +101,7 @@ async function fetchSingleDeviceChats(params: {
   const fetchContactNames = async () => {
     const contacts = await gowaFetch<{data?: Array<{jid?: string; name?: string}>}>('/user/my/contacts', {
       deviceId: dev.id,
+      connectionId,
       timeoutMs: 4_000,
     }).catch(() => null);
     const names = new Map<string, string>();
@@ -109,6 +114,7 @@ async function fetchSingleDeviceChats(params: {
   const directSearchRes = query.search
     ? await gowaFetch<{data: GowaChatInfo[]; pagination: GowaPagination}>('/chats', {
         deviceId: dev.id,
+        connectionId,
         query: {limit: 100, offset: 0, search: query.search, has_media: query.hasMedia ? true : undefined},
       }).catch(() => null)
     : null;
@@ -146,6 +152,7 @@ async function fetchSingleDeviceChats(params: {
   for (let scanOffset = 0; scanOffset < MAX_SCAN_CHATS; scanOffset += PAGE_LIMIT) {
     const page = await gowaFetch<{data: GowaChatInfo[]; pagination: GowaPagination}>('/chats', {
       deviceId: dev.id,
+      connectionId,
       query: {limit: PAGE_LIMIT, offset: scanOffset, has_media: query.hasMedia ? true : undefined},
     });
     const items = page?.data ?? [];

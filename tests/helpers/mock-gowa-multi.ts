@@ -18,6 +18,12 @@ export interface MockGowaDevice {
 export interface MockGowaRequest {
   method: string;
   path: string;
+  /** Raw request body ('' for GETs); JSON string for /send/message etc. */
+  body?: string;
+  /** Value of the X-Device-Id header the client sent, if any. */
+  deviceId?: string;
+  /** Value of the Authorization header the client sent, if any. */
+  auth?: string;
 }
 
 export interface MockGowaServer {
@@ -50,25 +56,102 @@ async function startOne(
     {id: 'd1', jid: ownJid, state: 'logged_in'},
     {id: 'd2-' + connectionId, jid: ownJid.replace('@', '-second@'), state: 'logged_in'},
   ];
+  let messageSeq = 0;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    requests.push({method: req.method ?? 'GET', path: url.pathname});
-    if (url.pathname === '/devices') {
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({code: 'SUCCESS', results: devices}));
-      return;
-    }
-    if (url.pathname === '/app/info') {
-      res.setHeader('Content-Type', 'application/json');
-      res.end(
-        JSON.stringify({
-          code: 'SUCCESS',
-          results: {version: '9.9.9-' + connectionId, os: 'mock-' + name, name},
-        }),
-      );
-      return;
-    }
-    res.writeHead(404).end();
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      requests.push({
+        method: req.method ?? 'GET',
+        path: url.pathname,
+        body,
+        deviceId: req.headers['x-device-id'] as string | undefined,
+        auth: req.headers.authorization as string | undefined,
+      });
+      const sendJson = (results: unknown) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({code: 'SUCCESS', results}));
+      };
+      if (url.pathname === '/devices') {
+        sendJson(devices);
+        return;
+      }
+      if (url.pathname === '/app/info') {
+        sendJson({version: '9.9.9-' + connectionId, os: 'mock-' + name, name});
+        return;
+      }
+      if (url.pathname === '/send/message' && req.method === 'POST') {
+        messageSeq += 1;
+        sendJson({message_id: `msg-${connectionId}-${messageSeq}`, status: 'sent'});
+        return;
+      }
+      const chatMessages = /^\/chat\/([^/]+)\/messages$/.exec(url.pathname);
+      if (chatMessages && req.method === 'GET') {
+        const jid = decodeURIComponent(chatMessages[1]);
+        sendJson({
+          data: [
+            {
+              id: `m-${connectionId}-1`,
+              chat_jid: jid,
+              sender_jid: ownJid,
+              content: `hello from ${name}`,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          pagination: {total: 1, limit: 50, offset: 0},
+          chat_info: {jid, name: `Chat on ${name}`},
+        });
+        return;
+      }
+      const chatHistory = /^\/chat\/([^/]+)\/history$/.exec(url.pathname);
+      if (chatHistory && req.method === 'POST') {
+        sendJson({data: [], pagination: {total: 0, limit: 0, offset: 0}});
+        return;
+      }
+      const deviceLogin = /^\/devices\/([^/]+)\/login$/.exec(url.pathname);
+      if (deviceLogin && req.method === 'GET') {
+        sendJson({
+          device_id: decodeURIComponent(deviceLogin[1]),
+          qr_link: `/assets/qr-${connectionId}.png`,
+          qr_duration: 30,
+        });
+        return;
+      }
+      const loginCode = /^\/devices\/([^/]+)\/login\/code$/.exec(url.pathname);
+      if (loginCode && req.method === 'POST') {
+        sendJson({device_id: decodeURIComponent(loginCode[1]), pair_code: `CODE-${connectionId}`});
+        return;
+      }
+      const deviceLogout = /^\/devices\/([^/]+)\/logout$/.exec(url.pathname);
+      if (deviceLogout && req.method === 'POST') {
+        sendJson({});
+        return;
+      }
+      const deviceReconnect = /^\/devices\/([^/]+)\/reconnect$/.exec(url.pathname);
+      if (deviceReconnect && req.method === 'POST') {
+        sendJson({});
+        return;
+      }
+      const deviceStatus = /^\/devices\/([^/]+)\/status$/.exec(url.pathname);
+      if (deviceStatus && req.method === 'GET') {
+        sendJson({
+          device_id: decodeURIComponent(deviceStatus[1]),
+          is_logged_in: true,
+          state: 'logged_in',
+        });
+        return;
+      }
+      if (url.pathname.startsWith('/assets/') && req.method === 'GET') {
+        // Gateway-tagged bytes, so a Binary test can prove which gateway
+        // served the asset.
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.end(`asset-bytes-${connectionId}:${url.pathname}`);
+        return;
+      }
+      res.writeHead(404).end();
+    });
   });
   const port = await listen(server);
   return {

@@ -8,7 +8,8 @@ import {WebSocket} from 'ws';
 import {resolveDeviceOwnJid, resolveIsFromMe} from '../../shared/whatsapp-identity.ts';
 import {asRecord, unwrapGowaPayload} from '../../shared/gowa-payload.ts';
 import {getGowaConfig} from '../db.ts';
-import {gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {resolveDefaultConnectionId, resolveDeviceConnection} from '../services/gateway-binding.ts';
 import {buildUpstreamWsTarget, findEventDevice, type GowaUpstreamEvent} from './event-routing.ts';
 import {maybeScheduleAwayReply} from '../services/business-hours-service.ts';
 import {readGowaEventChatJid, readGowaIncomingMessageId} from '../services/chat-sync.ts';
@@ -63,15 +64,37 @@ export class UpstreamRelay {
 
   async resolveWebhookDevice(source: string, sessionId: string): Promise<string | undefined> {
     return findEventDevice(this.upstreamDevices, source, sessionId) ??
-      findEventDevice(await gowaFetch<GowaDevice[]>('/devices') ?? [], source, sessionId);
+      findEventDevice(
+        (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+        })) ?? [],
+        source,
+        sessionId,
+      );
   }
 
   /**
    * The device's own WhatsApp JID, resolved from the last `/devices` list
    * (reconciled every 15s). '' when the device is unknown or carries no
    * usable JID/phone — callers then fall back to the gateway flag alone.
+   *
+   * Phase 3: the relay holds only the default connection's device list.
+   * A request scoped to another connection cannot be answered from it
+   * (Phase 4 gives the relay a per-connection index), and a connection-
+   * less request for a device known on two connections must not guess —
+   * both return ''. A device with no local binding falls through to the
+   * list lookup as before (the gateway is the authority for it).
    */
-  getDeviceOwnJid(deviceId: string): string {
+  getDeviceOwnJid(deviceId: string, connectionId?: string): string {
+    if (connectionId) {
+      if (connectionId !== resolveDefaultConnectionId()) return '';
+    } else {
+      try {
+        resolveDeviceConnection(deviceId);
+      } catch (err) {
+        if (err instanceof GowaError && err.code === 'DEVICE_CONNECTION_AMBIGUOUS') return '';
+      }
+    }
     const device = this.upstreamDevices.find((dev) => dev.id === deviceId);
     if (device) {
       const resolved = resolveDeviceOwnJid(device);
@@ -205,7 +228,11 @@ export class UpstreamRelay {
 
     let devices: GowaDevice[] = [];
     try {
-      devices = (await gowaFetch<GowaDevice[]>('/devices', {timeoutMs: 6_000})) ?? [];
+      devices =
+        (await gowaFetch<GowaDevice[]>('/devices', {
+          connectionId: resolveDefaultConnectionId(),
+          timeoutMs: 6_000,
+        })) ?? [];
     } catch {
       return;
     }

@@ -108,8 +108,8 @@ export class GowaWsBridge {
     return this.relay.resolveWebhookDevice(source, sessionId);
   }
 
-  getDeviceOwnJid(deviceId: string): string {
-    return this.relay.getDeviceOwnJid(deviceId);
+  getDeviceOwnJid(deviceId: string, connectionId?: string): string {
+    return this.relay.getDeviceOwnJid(deviceId, connectionId);
   }
 
   relayScopedEvent(deviceId: string, event: GowaUpstreamEvent): void {

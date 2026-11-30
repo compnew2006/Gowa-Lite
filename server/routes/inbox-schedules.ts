@@ -13,6 +13,7 @@ import {
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {resolveDefaultConnectionId, resolveRoutingConnectionId} from '../services/gateway-binding.ts';
 import {requireInboxChatAccess} from '../middleware/inbox-guard.ts';
 import {
   MAX_MEDIA_UPLOAD_BYTES,
@@ -65,6 +66,7 @@ async function fetchDeviceChatSchedules(
     pagination?: GowaPagination;
   }>('/send/schedules', {
     deviceId,
+    connectionId: resolveRoutingConnectionId(deviceId),
     query: {
       status: status && status !== 'all' ? status : undefined,
       search: normalizePhoneQueryForGowa(searchKey) || searchKey,
@@ -196,7 +198,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
           // than failing the whole drawer.
           let allowedDevices: GowaDevice[] = [];
           try {
-            const allDevices = (await gowaFetch<GowaDevice[]>('/devices')) ?? [];
+            // Phase 3: device-less list — the default connection only
+            // (the multi-connection merge lands in phase 5).
+            const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+              connectionId: resolveDefaultConnectionId(),
+            })) ?? [];
             allowedDevices = filterAllowedDevices(req.user!, allDevices);
           } catch {
             allowedDevices = [];

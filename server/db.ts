@@ -203,6 +203,7 @@ export {
   deleteDeviceLocalRows,
   deleteGowaConnection,
   getConnectionByName,
+  getFirstEnabledConnectionId,
   getGowaConnection,
   getGowaConnectionWithCredentials,
   getMigrationMarker,
