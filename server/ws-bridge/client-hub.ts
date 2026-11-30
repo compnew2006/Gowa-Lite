@@ -22,12 +22,16 @@ import {
 import {getUserById, getUserCacheVersion, hasActiveSession, hashSessionToken, type PublicUser} from '../db.ts';
 import {hasChatReadPermission, hasDeviceAccess} from '../rbac.ts';
 import {shouldDeliverWsEventToUser} from './event-routing.ts';
+import {
+  buildBridgeStatusConnections,
+  type UpstreamConnectionStatus,
+} from './upstream-relay.ts';
 import {isGowaReactionEvent} from '../services/message-reactions.ts';
 import {consumeWsTicket, revokeWsTickets, type TicketEntry} from './tickets.ts';
 
 export interface ClientHubOptions {
-  /** Upstream socket ids, for the BRIDGE_STATUS frame on connect. */
-  listUpstreamDeviceIds: () => string[];
+  /** Live per-connection snapshot, for the BRIDGE_STATUS frame. */
+  listUpstreamConnections: () => UpstreamConnectionStatus[];
   /** 15s tick: refresh client auth (here) and reconcile upstreams (relay). */
   onSyncTick: () => void;
   viewerTtlMs?: number;
@@ -72,6 +76,7 @@ export class ClientHub {
   private presenceSweepTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimerHandle: ReturnType<typeof setInterval> | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly listUpstreamConnections: () => UpstreamConnectionStatus[];
 
   /**
    * Test seam (tests/ws-batching.test.ts): the 15s reconcile loop must
@@ -82,7 +87,8 @@ export class ClientHub {
   }
 
   constructor(httpServer: HttpServer, options: ClientHubOptions) {
-    const {listUpstreamDeviceIds, onSyncTick} = options;
+    const {listUpstreamConnections, onSyncTick} = options;
+    this.listUpstreamConnections = listUpstreamConnections;
     this.viewerTtlMs = options?.viewerTtlMs ?? VIEWER_TTL_MS;
     this.wss = new WebSocketServer({noServer: true});
 
@@ -120,17 +126,10 @@ export class ClientHub {
       };
       this.clients.add(client);
 
-      const allowedDevices = Array.from(listUpstreamDeviceIds()).filter((id) =>
-        id ? hasDeviceAccess(liveUser, id) : true,
-      );
-
-      ws.send(
-        JSON.stringify({
-          code: 'BRIDGE_STATUS',
-          message: allowedDevices.length > 0 ? 'connected' : 'idle',
-          result: {upstream_devices: allowedDevices},
-        }),
-      );
+      // Phase 4 (multi-gateway): the full per-connection status frame.
+      // Devices are filtered per user exactly as the old flat list was
+      // (bare-device check; phase 6 makes it the composite pair).
+      ws.send(JSON.stringify(this.buildBridgeStatusFrame(liveUser)));
 
       // P2-1: first client→server channel. Only presence messages are
       // accepted here; anything else is ignored (never trusted, never
@@ -162,6 +161,49 @@ export class ClientHub {
     }, options?.presenceSweepMs ?? 15_000);
   }
 
+
+  /**
+   * Phase 4 (multi-gateway): the BRIDGE_STATUS frame — one entry per
+   * connection ({connection_id, connection_name, status, live socket
+   * ids}), devices filtered to what this user may see. The old flat
+   * device-list field is gone (it could not say which connection a
+   * device belonged to); the frontend reads only the frame code, and
+   * per-connection entries carry the same device lists.
+   */
+  buildBridgeStatusFrame(user: PublicUser): {
+    code: string;
+    message: string;
+    result: {upstream_connections: UpstreamConnectionStatus[]};
+  } {
+    const {connections, anyDeviceVisible} = buildBridgeStatusConnections(
+      user,
+      this.listUpstreamConnections(),
+    );
+    return {
+      code: 'BRIDGE_STATUS',
+      message: anyDeviceVisible ? 'connected' : 'idle',
+      result: {upstream_connections: connections},
+    };
+  }
+
+  /**
+   * Re-broadcast the FULL BRIDGE_STATUS frame to every connected
+   * client — called on every per-connection status transition, and
+   * only then (no periodic broadcast without a change). Sent
+   * immediately, outside the batch queue, and never through
+   * shouldDeliverWsEventToUser: the frame carries no message content,
+   * only per-connection status + the device ids this user may see.
+   * There is no separate gateway-status event: the frame itself is
+   * the single status contract (specs/ws.md).
+   */
+  broadcastBridgeStatus(): void {
+    for (const client of [...this.clients]) {
+      if (client.socket.readyState !== WebSocket.OPEN) continue;
+      const liveUser = this.getAuthenticatedClientUser(client);
+      if (!liveUser) continue;
+      client.socket.send(JSON.stringify(this.buildBridgeStatusFrame(liveUser)));
+    }
+  }
 
   /**
    * P2-1 presence, client→server. Accepted frames:

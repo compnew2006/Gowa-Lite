@@ -55,10 +55,10 @@
 
 | # | المهمة | التحقق |
 |---|---|---|
-| 4.1 | `UpstreamRelay` → سجل مرحّلات لكل اتصال (`server/ws-bridge/upstream-relay.ts`) + `resetConnection(connectionId)` + `reconcileConnection(connectionId)`؛ حذف `getGowaConfig()` من المرحّل | اختبارات WS القائمة خضراء بلا تعديل توقعاتها؛ اختبار جديد: مصالحتان مستقلتان |
-| 4.2 | إسناد الحدث بسياق الاتصال: `connection_id` على كل بث + `findEventDevice(..., connectionId?)` + إزالة تكرار مركبة + `BRIDGE_STATUS` لكل اتصال + **إعادة بث `BRIDGE_STATUS` كاملاً عند كل انتقال حالة (لا حدث `GATEWAY_STATUS_UPDATED` جديد — انظر `specs/ws.md`)** + دورة حياة الحالة (كتابة DB عند الانتقال فقط — انظر `specs/registry.md`) + **تنظيف حقل `upstream_devices` القديم في `BRIDGE_STATUS` ضمن هذه المهمة نفسها** (يُزال بعد اكتمال 4.2 واختباراتها، لا «في تنظيف لاحق» مفتوح) | اختبار حقن متقاطع: حدث من socket B لا يصحح كاش A؛ `BRIDGE_STATUS` يحمل `upstream_connections[]`؛ `grep upstream_devices` في `client-hub.ts` = صفر بعد التنظيف (الحقل القديم أُزيل) |
-| 4.3 | ويب هوك لكل اتصال: `POST /api/webhooks/gowa/:connectionId` + سر لكل اتصال + المسار القديم للاتصال الأول (deprecated) | اختبار: توقيع B على مسار A → 401؛ توقيع B على مسار B → 204 + بث لجهاز B فقط؛ مسار قديم يعمل للاتصال الأول |
-| 4.4 | `resetAndReconnect` المحصور: مستدعو `auth.ts:613` و`devices.ts:175,223` يستخدمون `resetConnection` حيث يخص اتصالاً واحداً | اختبار: تعديل اتصال B يعيد sockets B فقط؛ sockets A تبقى مفتوحة (عدّاد sockets) |
+| 4.1 ✅ | `UpstreamRelay` → سجل مرحّلات لكل اتصال (`server/ws-bridge/upstream-relay.ts`) + `resetConnection(connectionId)` + `reconcileConnection(connectionId)`؛ حذف `getGowaConfig()` من المرحّل | اختبارات WS القائمة خضراء بلا تعديل توقعاتها؛ اختبار جديد: مصالحتان مستقلتان |
+| 4.2 ✅ | إسناد الحدث بسياق الاتصال: `connection_id` على كل بث + `findEventDevice(..., connectionId?)` + إزالة تكرار مركبة + `BRIDGE_STATUS` لكل اتصال + **إعادة بث `BRIDGE_STATUS` كاملاً عند كل انتقال حالة (لا حدث `GATEWAY_STATUS_UPDATED` جديد — انظر `specs/ws.md`)** + دورة حياة الحالة (كتابة DB عند الانتقال فقط — انظر `specs/registry.md`) + **تنظيف حقل `upstream_devices` القديم في `BRIDGE_STATUS` ضمن هذه المهمة نفسها** (يُزال بعد اكتمال 4.2 واختباراتها، لا «في تنظيف لاحق» مفتوح) | اختبار حقن متقاطع: حدث من socket B لا يصحح كاش A؛ `BRIDGE_STATUS` يحمل `upstream_connections[]`؛ `grep upstream_devices` في `client-hub.ts` = صفر بعد التنظيف (الحقل القديم أُزيل) |
+| 4.3 ✅ | ويب هوك لكل اتصال: `POST /api/webhooks/gowa/:connectionId` + سر لكل اتصال + المسار القديم للاتصال الأول (deprecated) | اختبار: توقيع B على مسار A → 401؛ توقيع B على مسار B → 204 + بث لجهاز B فقط؛ مسار قديم يعمل للاتصال الأول |
+| 4.4 ✅ | `resetAndReconnect` المحصور: مستدعو `auth.ts:613` و`devices.ts:175,223` يستخدمون `resetConnection` حيث يخص اتصالاً واحداً | اختبار: تعديل اتصال B يعيد sockets B فقط؛ sockets A تبقى مفتوحة (عدّاد sockets) |
 
 **بوابة المرحلة 4:** إسقاط اتصال B حياً (وهمي) لا يمس A؛ lint + build + suite كامل أخضر.
 

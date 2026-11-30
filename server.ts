@@ -55,7 +55,7 @@ async function startServer(): Promise<void> {
         wsBridge.broadcast(lifecyclePayload);
       }, () => {
         consumed = true;
-      }, wsBridge.getDeviceOwnJid(deviceId));
+      }, wsBridge.getDeviceOwnJid(deviceId, event.connection_id));
       return consumed;
     },
   });

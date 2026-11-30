@@ -112,6 +112,7 @@ describe('gateway-device-cleanup', () => {
     app.use(
       routes.registerDeviceRoutes({
         resetAndReconnect: () => {},
+        resetConnection: () => {},
       } as never),
     );
     httpServer = app.listen(0, '127.0.0.1');

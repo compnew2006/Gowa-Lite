@@ -96,6 +96,7 @@ describe('multi-gateway-routing', () => {
     app.use(
       deviceRoutes.registerDeviceRoutes({
         resetAndReconnect: () => {},
+        resetConnection: () => {},
       } as never),
     );
     app.use(

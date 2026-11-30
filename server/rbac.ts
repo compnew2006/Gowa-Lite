@@ -1,3 +1,4 @@
+import {scopedDeviceKey} from '../shared/gateway-identity.ts';
 import {isGroupJid, isNewsletterJid, isStatusBroadcastJid} from '../shared/whatsapp-identity.ts';
 
 import {GowaError} from './errors.ts';
@@ -261,12 +262,25 @@ export function hasAnyPermission(user: RbacSubject, keys: string[]): boolean {
   return keys.some((key) => user.permissions.includes(key));
 }
 
+/**
+ * Phase 4 (multi-gateway): the caller may pass the event's
+ * `connection_id` so a restricted user is checked against the
+ * (connection_id, device_id) pair. The scoped key is checked first;
+ * a bare device id still matches — `allowed_device_ids` still
+ * hydrates as bare ids from `user_device_access` (phase 6 makes the
+ * list composite, and this bare fallback goes away with it). An
+ * unrestricted user (empty list) passes for every connection.
+ */
 export function hasDeviceAccess(
   user: Pick<RbacSubject, 'allowed_device_ids'>,
   deviceId: string,
+  connectionId?: string,
 ): boolean {
   if (!deviceId) return false;
   if (user.allowed_device_ids.length === 0) return true;
+  if (connectionId && user.allowed_device_ids.includes(scopedDeviceKey(connectionId, deviceId))) {
+    return true;
+  }
   return user.allowed_device_ids.includes(deviceId);
 }
 

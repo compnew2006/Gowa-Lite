@@ -8,6 +8,7 @@
 // them by bare device id.
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
+import {WebSocket, WebSocketServer} from 'ws';
 
 export interface MockGowaDevice {
   id: string;
@@ -26,6 +27,13 @@ export interface MockGowaRequest {
   auth?: string;
 }
 
+/** One upstream WS socket the relay opened on this mock. */
+export interface MockUpstreamSocket {
+  socket: WebSocket;
+  /** device_id query param the relay asked for. */
+  deviceId: string;
+}
+
 export interface MockGowaServer {
   /** Test-side connection id ('conn-a' / 'conn-b'). */
   connectionId: string;
@@ -35,6 +43,16 @@ export interface MockGowaServer {
   port: number;
   devices: MockGowaDevice[];
   requests: MockGowaRequest[];
+  /** Upstream WS sockets currently held by the relay (live). */
+  upstreamSockets: MockUpstreamSocket[];
+  /** Upstream WS sockets closed since start (relay- or mock-side). */
+  closedUpstreamCount: number;
+  /** Send a JSON frame to the upstream sockets for one device (all when omitted). */
+  sendUpstream: (frame: unknown, deviceId?: string) => void;
+  /** Terminate every upstream socket (simulates the gateway dropping). */
+  closeUpstreamSockets: () => void;
+  /** Number of live upstream sockets (all, or for one device). */
+  upstreamSocketCount: (deviceId?: string) => number;
   close: () => Promise<void>;
 }
 
@@ -57,6 +75,29 @@ async function startOne(
     {id: 'd2-' + connectionId, jid: ownJid.replace('@', '-second@'), state: 'logged_in'},
   ];
   let messageSeq = 0;
+  // Phase 4: the relay opens one upstream WS socket per device
+  // (GET /ws?device_id=...). Track them so a test can inject frames
+  // "from gateway B" and can drop one gateway live without touching
+  // the other.
+  const upstreamSockets: MockUpstreamSocket[] = [];
+  let closedUpstreamCount = 0;
+  const wssUpstream = new WebSocketServer({noServer: true});
+  const sendUpstream = (frame: unknown, deviceId?: string): void => {
+    const text = JSON.stringify(frame);
+    for (const entry of upstreamSockets) {
+      if (deviceId !== undefined && entry.deviceId !== deviceId) continue;
+      if (entry.socket.readyState === WebSocket.OPEN) entry.socket.send(text);
+    }
+  };
+  const closeUpstreamSockets = (): void => {
+    for (const entry of [...upstreamSockets]) entry.socket.terminate();
+  };
+  const upstreamSocketCount = (deviceId?: string): number =>
+    upstreamSockets.filter(
+      (entry) =>
+        entry.socket.readyState === WebSocket.OPEN &&
+        (deviceId === undefined || entry.deviceId === deviceId),
+    ).length;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const chunks: Buffer[] = [];
@@ -75,7 +116,35 @@ async function startOne(
         res.end(JSON.stringify({code: 'SUCCESS', results}));
       };
       if (url.pathname === '/devices') {
+        if (req.method === 'POST') {
+          let parsed: {device_id?: unknown} = {};
+          try {
+            parsed = JSON.parse(body || '{}') as {device_id?: unknown};
+          } catch {
+            parsed = {};
+          }
+          const deviceId = typeof parsed.device_id === 'string' && parsed.device_id
+            ? parsed.device_id
+            : `d-new-${connectionId}`;
+          const created = {id: deviceId, jid: ownJid, state: 'logged_in'};
+          devices.push(created as MockGowaDevice);
+          sendJson(created);
+          return;
+        }
         sendJson(devices);
+        return;
+      }
+      const deviceDelete = /^\/devices\/([^/]+)$/.exec(url.pathname);
+      if (deviceDelete && req.method === 'DELETE') {
+        const deviceId = decodeURIComponent(deviceDelete[1]);
+        const idx = devices.findIndex((dev) => dev.id === deviceId);
+        if (idx === -1) {
+          res.writeHead(404, {'Content-Type': 'application/json'});
+          res.end(JSON.stringify({code: 'NOT_FOUND', message: 'no such device'}));
+          return;
+        }
+        devices.splice(idx, 1);
+        sendJson({});
         return;
       }
       if (url.pathname === '/app/info') {
@@ -154,6 +223,24 @@ async function startOne(
     });
   });
   const port = await listen(server);
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+    wssUpstream.handleUpgrade(req, socket, head, (ws) => {
+      const deviceId = url.searchParams.get('device_id') ?? '';
+      const entry: MockUpstreamSocket = {socket: ws, deviceId};
+      upstreamSockets.push(entry);
+      ws.on('close', () => {
+        closedUpstreamCount += 1;
+        const idx = upstreamSockets.indexOf(entry);
+        if (idx !== -1) upstreamSockets.splice(idx, 1);
+      });
+      wssUpstream.emit('connection', ws);
+    });
+  });
   return {
     connectionId,
     name,
@@ -161,8 +248,17 @@ async function startOne(
     port,
     devices,
     requests,
+    upstreamSockets,
+    get closedUpstreamCount() {
+      return closedUpstreamCount;
+    },
+    sendUpstream,
+    closeUpstreamSockets,
+    upstreamSocketCount,
     close: () =>
       new Promise<void>((resolve) => {
+        for (const entry of [...upstreamSockets]) entry.socket.terminate();
+        wssUpstream.close();
         server.close(() => resolve());
       }),
   };

@@ -3,6 +3,7 @@
 // redaction), and how to reach the upstream GOWA socket. Split out of
 // server/ws-bridge.ts; event names and payloads are unchanged (the wire
 // contract lives in src/lib/events.ts, WsEventCode).
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
 import {asRecord, unwrapGowaPayload} from '../../shared/gowa-payload.ts';
 import type {GowaDevice} from '../gowa-client.ts';
@@ -21,15 +22,54 @@ export interface GowaUpstreamEvent {
   message: string;
   result: unknown;
   device_id?: string;
+  // Phase 4 (multi-gateway): stamped by the relay from the sub-relay
+  // that received the frame — never inferred from the payload. '' /
+  // absent is the transitional single-gateway id.
+  connection_id?: string;
 }
 
-export function findEventDevice(devices: GowaDevice[], source: string, sessionId: string): string | undefined {
+function findInDeviceList(devices: GowaDevice[], source: string, sessionId: string): string | undefined {
   if (!Array.isArray(devices)) return undefined;
   if (sessionId) return devices.find((device) => device.id === sessionId)?.id;
   const jid = normalizeWhatsAppJid(source);
   const candidates = devices.filter((device) => device.id === source ||
     Boolean(jid && [device.jid, device.phone_number].some((value) => value && normalizeWhatsAppJid(value) === jid)));
   return candidates.length === 1 ? candidates[0].id : undefined;
+}
+
+/**
+ * Phase 4 (multi-gateway): resolve which device an upstream event
+ * belongs to.
+ *
+ * - Array form: the caller's already-scoped list (one connection) —
+ *   the `connectionId` argument is ignored there.
+ * - Map form: one device list per connection. With `connectionId`,
+ *   match inside that connection only. Without it (legacy path),
+ *   match across ALL connections and return `undefined` when the
+ *   same device matches on more than one connection — never guess.
+ *   Candidates are (connection_id, device_id) pairs, so a `d1` on
+ *   both A and B is ambiguous even though the bare id is identical.
+ */
+export function findEventDevice(
+  devices: GowaDevice[] | ReadonlyMap<string, GowaDevice[]>,
+  source: string,
+  sessionId: string,
+  connectionId?: string,
+): string | undefined {
+  // Array form first: the caller's already-scoped list (one connection).
+  if (Array.isArray(devices)) {
+    return findInDeviceList(devices, source, sessionId);
+  }
+  if (connectionId !== undefined) {
+    return findInDeviceList(devices.get(connectionId) ?? [], source, sessionId);
+  }
+  const pairs = new Set<string>();
+  for (const [connId, list] of devices) {
+    const hit = findInDeviceList(list, source, sessionId);
+    if (hit) pairs.add(scopedDeviceKey(connId, hit));
+  }
+  if (pairs.size !== 1) return undefined;
+  return parseScopedDeviceKey([...pairs][0])?.deviceId;
 }
 
 function redactWsMessageObject(
@@ -67,8 +107,12 @@ export function shouldDeliverWsEventToUser(
     typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
   const code = typeof obj?.code === 'string' ? obj.code : '';
   const deviceId = typeof obj?.device_id === 'string' ? obj.device_id : '';
+  // Phase 4: the event's connection (stamped by the relay, never from
+  // the payload) scopes the device check to the (connection, device)
+  // pair; an event without one keeps the legacy bare-device check.
+  const connectionId = typeof obj?.connection_id === 'string' ? obj.connection_id : '';
 
-  if (deviceId && !hasDeviceAccess(user, deviceId)) {
+  if (deviceId && !hasDeviceAccess(user, deviceId, connectionId || undefined)) {
     return {allowed: false};
   }
   if (code === 'ROLE_UPDATED') {
@@ -168,10 +212,19 @@ export function shouldDeliverWsEventToUser(
       return {allowed: false};
     }
     if (obj && Array.isArray(obj.result)) {
+      // Phase 4: each device is filtered by its own (connection_id,
+      // device_id) pair when the frame carries one; the relay stamps
+      // connection_id on every device in a LIST_DEVICES frame.
       const filteredDevices = obj.result.filter((item) => {
         if (typeof item !== 'object' || item === null) return false;
         const id = (item as {id?: unknown}).id;
-        return typeof id === 'string' && hasDeviceAccess(user, id);
+        if (typeof id !== 'string') return false;
+        const itemConnectionId = (item as {connection_id?: unknown}).connection_id;
+        return hasDeviceAccess(
+          user,
+          id,
+          typeof itemConnectionId === 'string' && itemConnectionId ? itemConnectionId : undefined,
+        );
       });
       return {allowed: true, filteredPayload: {...obj, result: filteredDevices}};
     }

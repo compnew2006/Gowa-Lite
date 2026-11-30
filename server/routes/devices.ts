@@ -195,7 +195,8 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         if (displayName && created?.id) {
           setAccountAlias(created.id, displayName, connectionId);
         }
-        wsBridge.resetAndReconnect();
+        // Phase 4: the device was created on this connection only.
+        wsBridge.resetConnection(connectionId);
         res.status(201).json({
           code: 'SUCCESS',
           message: 'تم إضافة الحساب بنجاح',
@@ -262,7 +263,9 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         if (connectionId !== null) {
           deleteDeviceLocalRows(connectionId, deviceId);
         }
-        wsBridge.resetAndReconnect();
+        // Phase 4: the device was deleted from this connection only
+        // (the default when its connection is unknown).
+        wsBridge.resetConnection(connectionId ?? resolveDefaultConnectionId());
         res.json({code: 'SUCCESS', message: 'تم حذف الحساب'});
       } catch (err) {
         handleRouteError(res, err);

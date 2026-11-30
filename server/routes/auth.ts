@@ -24,6 +24,7 @@ import {
   type UserRole,
 } from '../db.ts';
 import {probeGowa, validateGowaUrl} from '../gowa-client.ts';
+import {resolveDefaultConnectionId} from '../services/gateway-binding.ts';
 import {
   getUserCloseRatings,
   listUsersCloseRatingSummaries,
@@ -147,7 +148,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
       setSessionCookie(req, res, session.token);
 
       if (gowaUrl) {
-        wsBridge.resetAndReconnect();
+        // Phase 4: setup creates the first connection — reset that one
+        // connection only, never the (empty) global relay set.
+        wsBridge.resetConnection(resolveDefaultConnectionId());
       }
 
       res.status(201).json({
@@ -617,7 +620,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
         username,
         password,
       });
-      wsBridge.resetAndReconnect();
+      // Phase 4: the legacy single-gateway settings edit the first
+      // (migrated) connection — reset that connection only.
+      wsBridge.resetConnection(resolveDefaultConnectionId());
 
       const updated = getGowaConfig();
       res.json({

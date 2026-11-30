@@ -1,15 +1,38 @@
-// Phase 4 (arch-simplify): upstream half of the WS bridge — GOWA
-// sockets per device, /devices reconcile, event routing into
-// relayScopedEvent, and the business-hours hook. Split out of
-// server/ws-bridge.ts; behaviour unchanged. The relay reaches connected
-// browsers only through the injected broadcast callback; it never touches
-// client sockets directly.
+// Phase 4 (arch-simplify + multi-gateway): upstream half of the WS
+// bridge — one sub-relay per GOWA connection. Split out of
+// server/ws-bridge.ts in arch-simplify phase 4; multi-gateway phase 4
+// turns the single relay into a registry:
+//   Map<connectionId, PerConnectionRelay>
+// Each sub-relay owns its upstreamSockets, upstreamDevices,
+// reconnectTimers and recentMessages, reconciles its own connection
+// independently every 15s (via the client hub tick), and tracks its
+// own status in memory. The relay reaches connected browsers only
+// through the injected broadcast callback; it never touches client
+// sockets directly.
+//
+// Status lifecycle (specs/registry.md — the registry row is a
+// diagnostic record, BRIDGE_STATUS in memory is the live truth):
+// the in-memory status is updated on every reconcile; the DB row is
+// written ONLY on transition, via setGowaConnectionStatus (the sole
+// DB writer). 'connecting' is transient memory and is never saved.
+// A status transition also re-broadcasts the full BRIDGE_STATUS
+// frame (via onStatusTransition) — no separate status event exists.
 import {WebSocket} from 'ws';
 import {resolveDeviceOwnJid, resolveIsFromMe} from '../../shared/whatsapp-identity.ts';
+import {parseScopedDeviceKey, scopedDeviceKey, TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {asRecord, unwrapGowaPayload} from '../../shared/gowa-payload.ts';
-import {getGowaConfig} from '../db.ts';
-import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {
+  defaultConnectionNameForUrl,
+  getGowaConnection,
+  listGowaConnections,
+  setGowaConnectionStatus,
+  type GowaConnection,
+  type GowaConnectionStatus,
+} from '../db/gateway-registry-repo.ts';
+import {GowaError, gowaFetch, resolveConnectionConfig, type GowaDevice} from '../gowa-client.ts';
+import type {GowaConfig} from '../db.ts';
 import {resolveDefaultConnectionId, resolveDeviceConnection} from '../services/gateway-binding.ts';
+import {hasDeviceAccess} from '../rbac.ts';
 import {buildUpstreamWsTarget, findEventDevice, type GowaUpstreamEvent} from './event-routing.ts';
 import {maybeScheduleAwayReply} from '../services/business-hours-service.ts';
 import {readGowaEventChatJid, readGowaIncomingMessageId} from '../services/chat-sync.ts';
@@ -30,47 +53,285 @@ export interface UpstreamRelayOptions {
   // derived is_from_me flag with it (VPS failure #63, P1-18).
   // Defaults to false — production behavior is unchanged.
   disableReconcile?: boolean;
+  /** Called on every in-memory status transition (BRIDGE_STATUS rebroadcast). */
+  onStatusTransition?: () => void;
+}
+
+/** One connection's live snapshot, as carried in BRIDGE_STATUS. */
+export interface UpstreamConnectionStatus {
+  connection_id: string;
+  connection_name: string;
+  status: GowaConnectionStatus;
+  /** Device ids with a live upstream socket right now. */
+  upstream_devices: string[];
+}
+
+/**
+ * Per-user view of the BRIDGE_STATUS connections: each connection's
+ * device list is filtered to what the user may see (bare-device
+ * check today; phase 6 makes it the composite pair). Lives here so
+ * client-hub.ts never names the legacy flat field — the only
+ * `upstream_devices` in a BRIDGE_STATUS frame is the per-connection
+ * one, built by the relay.
+ */
+export function filterUpstreamConnectionsForUser(
+  user: {allowed_device_ids: string[]},
+  connections: UpstreamConnectionStatus[],
+): UpstreamConnectionStatus[] {
+  return connections.map((conn) => ({
+    ...conn,
+    upstream_devices: conn.upstream_devices.filter((id) =>
+      id ? hasDeviceAccess(user, id) : true,
+    ),
+  }));
+}
+
+/** Filtered BRIDGE_STATUS entries + whether any device is visible. */
+export function buildBridgeStatusConnections(
+  user: {allowed_device_ids: string[]},
+  connections: UpstreamConnectionStatus[],
+): {connections: UpstreamConnectionStatus[]; anyDeviceVisible: boolean} {
+  const filtered = filterUpstreamConnectionsForUser(user, connections);
+  return {
+    connections: filtered,
+    anyDeviceVisible: filtered.some((conn) => conn.upstream_devices.length > 0),
+  };
+}
+
+interface PerConnectionRelay {
+  connectionId: string;
+  name: string;
+  upstreamSockets: Map<string, WebSocket>;
+  upstreamDevices: GowaDevice[];
+  reconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
+  recentMessages: Map<string, number>;
+  /** Live status in memory — the truth BRIDGE_STATUS reports. */
+  status: GowaConnectionStatus;
+  lastError: string;
+  /** Last status known written in the registry row (null = no row). */
+  persistedStatus: GowaConnectionStatus | null;
 }
 
 const MESSAGE_REPLAY_WINDOW_MS = 30_000;
 const MAX_RECENT_MESSAGES = 2_048;
 
 export class UpstreamRelay {
-  // Test seam (tests/phase8-hardening.test.ts): the test registers a fake
-  // upstream socket directly and drives scheduleReconnect through it;
-  // GowaWsBridge re-exposes the live maps for that seam.
-  upstreamSockets = new Map<string, WebSocket>();
-  // Test seam (tests/phase3-is-from-me-relay.test.ts): the relay test
-  // seeds this list directly; GowaWsBridge re-exposes it for that seam.
-  upstreamDevices: GowaDevice[] = [];
-  private recentMessages = new Map<string, number>();
-  reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  // Test-only guard: when true, reconcileUpstreams() is a no-op (see below).
-  // Production bridges never set this — they always reconcile /devices.
+  private relays = new Map<string, PerConnectionRelay>();
+  // Test-only guard: when true, reconcileUpstreams()/reconcileConnection()
+  // are no-ops (see options). Production bridges never set this — they
+  // always reconcile /devices.
   private readonly reconcileDisabled: boolean;
   private readonly broadcastFn: (payload: unknown) => void;
   private onUpstreamEvent?: (deviceId: string, event: GowaUpstreamEvent) => boolean | void;
+  private onStatusTransition?: () => void;
 
   constructor(options: UpstreamRelayOptions) {
     this.broadcastFn = options.broadcast;
     this.onUpstreamEvent = options.onUpstreamEvent;
     this.reconcileDisabled = options.disableReconcile ?? false;
+    this.onStatusTransition = options.onStatusTransition;
   }
 
-  /** Socket ids currently held upstream, for the client's BRIDGE_STATUS frame. */
+  // -- registry -------------------------------------------------------
+
+  private ensureRelay(connectionId: string, name: string): PerConnectionRelay {
+    let sub = this.relays.get(connectionId);
+    if (!sub) {
+      sub = {
+        connectionId,
+        name,
+        upstreamSockets: new Map(),
+        upstreamDevices: [],
+        reconnectTimers: new Map(),
+        recentMessages: new Map(),
+        status: 'unknown',
+        lastError: '',
+        persistedStatus: null,
+      };
+      this.relays.set(connectionId, sub);
+    }
+    return sub;
+  }
+
+  /**
+   * '' is TRANSITIONAL_CONNECTION_ID: "connection unrecorded", not a
+   * real gateway — everywhere else it routes to the default
+   * connection (resolveConnectionConfig('') reads through to the
+   * first enabled connection). A caller that resolved its connection
+   * through the local binding can therefore hand us '' after the
+   * first fetch wrote '' rows (phase-3 deviation: lifecycle/sync
+   * writers still stamp ''), and it must still find the device in
+   * the DEFAULT sub-relay — not in a '' relay that syncRelays
+   * dropped once a registry connection existed. Without this,
+   * getDeviceOwnJid('dev-1', '') returns '' on the second fetch
+   * while the first (resolved to the real id) worked.
+   */
+  private normalizeConnectionId(connectionId: string): string {
+    const clean = connectionId.trim();
+    if (clean !== TRANSITIONAL_CONNECTION_ID) return clean;
+    return resolveDefaultConnectionId();
+  }
+
+  /** The relay for the default (first enabled / transitional) connection. */
+  private defaultRelay(): PerConnectionRelay {
+    const id = resolveDefaultConnectionId();
+    return this.relays.get(id) ?? this.relays.get(TRANSITIONAL_CONNECTION_ID) ?? this.ensureRelay(id, 'الخادم الرئيسي');
+  }
+
+  /**
+   * Test seams (kept so existing tests need no changes): the default
+   * connection's live state, reached via cast by
+   * tests/phase3-is-from-me-relay.test.ts (upstreamDevices),
+   * tests/phase8-hardening.test.ts (upstreamSockets, reconnectTimers,
+   * scheduleReconnect) and re-exposed by GowaWsBridge. The getters
+   * return the default sub-relay's live collections, so test mutations
+   * affect the relay.
+   */
+  get upstreamDevices(): GowaDevice[] {
+    return this.defaultRelay().upstreamDevices;
+  }
+
+  set upstreamDevices(devices: GowaDevice[]) {
+    this.defaultRelay().upstreamDevices = devices;
+  }
+
+  get upstreamSockets(): Map<string, WebSocket> {
+    return this.defaultRelay().upstreamSockets;
+  }
+
+  get reconnectTimers(): Map<string, ReturnType<typeof setTimeout>> {
+    return this.defaultRelay().reconnectTimers;
+  }
+
+  /** Socket ids currently held upstream on the default connection. */
   listUpstreamDeviceIds(): string[] {
-    return [...this.upstreamSockets.keys()];
+    return [...this.defaultRelay().upstreamSockets.keys()];
   }
 
-  async resolveWebhookDevice(source: string, sessionId: string): Promise<string | undefined> {
-    return findEventDevice(this.upstreamDevices, source, sessionId) ??
-      findEventDevice(
-        (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
-        })) ?? [],
-        source,
-        sessionId,
-      );
+  /** Live per-connection snapshot for the client's BRIDGE_STATUS frame. */
+  listUpstreamConnections(): UpstreamConnectionStatus[] {
+    return [...this.relays.values()].map((sub) => ({
+      connection_id: sub.connectionId,
+      connection_name: sub.name,
+      status: sub.status,
+      upstream_devices: [...sub.upstreamSockets.keys()],
+    }));
+  }
+
+  private notifyStatusTransition(): void {
+    this.onStatusTransition?.();
+  }
+
+  /**
+   * Apply a derived status to one sub-relay: update memory (and notify
+   * so BRIDGE_STATUS is re-broadcast) on any change, and write the DB
+   * row ONLY when the derived status differs from the stored one —
+   * never a periodic write on a stable status. 'connecting' is never
+   * persisted.
+   */
+  private applyDerivedStatus(
+    sub: PerConnectionRelay,
+    derived: GowaConnectionStatus,
+    error: string,
+    row: GowaConnection | null,
+  ): void {
+    if (sub.status !== derived) {
+      sub.status = derived;
+      sub.lastError = error;
+      this.notifyStatusTransition();
+    } else {
+      sub.lastError = error;
+    }
+    if (row && derived !== 'connecting' && sub.persistedStatus !== derived) {
+      setGowaConnectionStatus(sub.connectionId, derived, error);
+      sub.persistedStatus = derived;
+    }
+  }
+
+  private closeRelay(sub: PerConnectionRelay): void {
+    sub.upstreamDevices = [];
+    sub.recentMessages.clear();
+    for (const timer of sub.reconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    sub.reconnectTimers.clear();
+    for (const sock of sub.upstreamSockets.values()) {
+      sock.close();
+    }
+    sub.upstreamSockets.clear();
+    sub.status = 'unknown';
+    sub.lastError = '';
+  }
+
+  /**
+   * Align the relay set with the registry: one sub-relay per registry
+   * row (disabled rows keep an entry with status 'disabled' and no
+   * sockets, so BRIDGE_STATUS still lists them), plus the transitional
+   * '' relay only when no connection is enabled — that is the legacy
+   * single-gateway path. Relays for deleted connections are closed
+   * and dropped, so their tick stops entirely.
+   */
+  private syncRelays(): GowaConnection[] {
+    const rows = listGowaConnections();
+    const enabledCount = rows.filter((row) => row.enabled).length;
+    const wanted = new Set<string>(rows.map((row) => row.id));
+    if (enabledCount === 0) wanted.add(TRANSITIONAL_CONNECTION_ID);
+    for (const [id, sub] of [...this.relays]) {
+      if (!wanted.has(id)) {
+        this.closeRelay(sub);
+        this.relays.delete(id);
+      }
+    }
+    for (const row of rows) {
+      const sub = this.ensureRelay(row.id, row.name);
+      sub.name = row.name;
+      sub.persistedStatus = row.status;
+      if (!row.enabled) {
+        this.closeRelay(sub);
+        this.applyDerivedStatus(sub, 'disabled', '', row);
+      }
+    }
+    if (wanted.has(TRANSITIONAL_CONNECTION_ID)) {
+      const sub = this.ensureRelay(TRANSITIONAL_CONNECTION_ID, 'الخادم الرئيسي');
+      sub.persistedStatus = null;
+    }
+    return rows;
+  }
+
+  // -- identity resolution ---------------------------------------------
+
+  async resolveWebhookDevice(
+    source: string,
+    sessionId: string,
+    connectionId?: string,
+  ): Promise<string | undefined> {
+    if (connectionId !== undefined) {
+      connectionId = this.normalizeConnectionId(connectionId);
+      const sub = this.relays.get(connectionId);
+      const cached = findEventDevice(sub?.upstreamDevices ?? [], source, sessionId);
+      if (cached) return cached;
+      // Live fallback, scoped to THIS connection — never the global config.
+      const live =
+        (await gowaFetch<GowaDevice[]>('/devices', {connectionId, timeoutMs: 6_000})) ?? [];
+      return findEventDevice(live, source, sessionId);
+    }
+    // Legacy path: match across ALL connections; ambiguous (same device
+    // on two connections) returns undefined — never a silent pick.
+    const pairs = new Set<string>();
+    for (const sub of this.relays.values()) {
+      const hit = findEventDevice(sub.upstreamDevices, source, sessionId);
+      if (hit) pairs.add(scopedDeviceKey(sub.connectionId, hit));
+    }
+    if (pairs.size === 1) return parseScopedDeviceKey([...pairs][0])?.deviceId;
+    if (pairs.size > 1) return undefined;
+    // No cached candidate anywhere — live fallback on the default
+    // connection only (the pre-phase-4 behaviour).
+    const live =
+      (await gowaFetch<GowaDevice[]>('/devices', {
+        connectionId: resolveDefaultConnectionId(),
+        timeoutMs: 6_000,
+      })) ?? [];
+    return findEventDevice(live, source, sessionId);
   }
 
   /**
@@ -78,24 +339,30 @@ export class UpstreamRelay {
    * (reconciled every 15s). '' when the device is unknown or carries no
    * usable JID/phone — callers then fall back to the gateway flag alone.
    *
-   * Phase 3: the relay holds only the default connection's device list.
-   * A request scoped to another connection cannot be answered from it
-   * (Phase 4 gives the relay a per-connection index), and a connection-
-   * less request for a device known on two connections must not guess —
-   * both return ''. A device with no local binding falls through to the
-   * list lookup as before (the gateway is the authority for it).
+   * With a connection, the search stays inside that connection's list.
+   * Without one, a device known on two connections returns '' (no
+   * guessing); a device known on exactly one connection is looked up
+   * in that connection's live list.
    */
   getDeviceOwnJid(deviceId: string, connectionId?: string): string {
-    if (connectionId) {
-      if (connectionId !== resolveDefaultConnectionId()) return '';
-    } else {
-      try {
-        resolveDeviceConnection(deviceId);
-      } catch (err) {
-        if (err instanceof GowaError && err.code === 'DEVICE_CONNECTION_AMBIGUOUS') return '';
-      }
+    if (connectionId !== undefined) {
+      connectionId = this.normalizeConnectionId(connectionId);
+      const sub = this.relays.get(connectionId);
+      if (!sub) return '';
+      return this.ownJidFromList(sub.upstreamDevices, deviceId);
     }
-    const device = this.upstreamDevices.find((dev) => dev.id === deviceId);
+    try {
+      const resolved = this.normalizeConnectionId(resolveDeviceConnection(deviceId));
+      const sub = this.relays.get(resolved);
+      if (sub) return this.ownJidFromList(sub.upstreamDevices, deviceId);
+    } catch (err) {
+      if (err instanceof GowaError && err.code === 'DEVICE_CONNECTION_AMBIGUOUS') return '';
+    }
+    return this.ownJidFromList(this.defaultRelay().upstreamDevices, deviceId);
+  }
+
+  private ownJidFromList(devices: GowaDevice[], deviceId: string): string {
+    const device = devices.find((dev) => dev.id === deviceId);
     if (device) {
       const resolved = resolveDeviceOwnJid(device);
       if (resolved) return resolved;
@@ -103,6 +370,7 @@ export class UpstreamRelay {
     return resolveDeviceOwnJid({id: deviceId});
   }
 
+  // -- event relay ------------------------------------------------------
 
   /**
    * P1-18 (decision 19): stamp the derived `is_from_me` flag on broadcast
@@ -114,10 +382,14 @@ export class UpstreamRelay {
    * self-describing); unknown device → fall back to the gateway flag
    * (no rewrite). Never mutates the upstream event — clones the result.
    */
-  private withDerivedIsFromMe(deviceId: string, event: GowaUpstreamEvent): GowaUpstreamEvent {
+  private withDerivedIsFromMe(
+    deviceId: string,
+    event: GowaUpstreamEvent,
+    connectionId: string,
+  ): GowaUpstreamEvent {
     const code = (event.code || '').toUpperCase();
     if (code !== 'MESSAGE' && code !== 'MESSAGE_RECEIVED') return event;
-    const ownJid = this.getDeviceOwnJid(deviceId);
+    const ownJid = this.getDeviceOwnJid(deviceId, connectionId);
     if (!ownJid) return event;
     const outer = asRecord(event.result);
     if (!outer) return event;
@@ -140,32 +412,48 @@ export class UpstreamRelay {
     return {...event, result: nextResult};
   }
 
-
-  relayScopedEvent(deviceId: string, event: GowaUpstreamEvent): void {
-    const scoped = {...event, device_id: deviceId};
+  /**
+   * Relay one upstream event to browsers, stamped with the connection
+   * that received it (from the sub-relay — never inferred from the
+   * payload). `connectionId` defaults to the default connection, so
+   * legacy callers keep working. Dedup is per (connection, device,
+   * chat, message) — the same message id on two connections is two
+   * different messages.
+   */
+  relayScopedEvent(deviceId: string, event: GowaUpstreamEvent, connectionId?: string): void {
+    const sub =
+      connectionId !== undefined
+        ? this.relays.get(this.normalizeConnectionId(connectionId))
+        : this.defaultRelay();
+    if (!sub) return;
+    const connId = sub.connectionId;
+    const scoped: GowaUpstreamEvent = {
+      ...event,
+      device_id: deviceId,
+      ...(connId ? {connection_id: connId} : {}),
+    };
     const code = scoped.code.toUpperCase();
     const id = code === 'MESSAGE' || code === 'MESSAGE_RECEIVED' ? readGowaIncomingMessageId(event.result) : '';
     const chatJid = id ? readGowaEventChatJid(event.result) : '';
     if (id && !chatJid) return;
-    const key = id ? JSON.stringify([deviceId, chatJid, id]) : '';
+    const key = id ? `${connId}::${deviceId}::${chatJid}::${id}` : '';
     const now = Date.now();
-    if (key && (this.recentMessages.get(key) ?? 0) > now) return;
+    if (key && (sub.recentMessages.get(key) ?? 0) > now) return;
 
     const consumed = this.onUpstreamEvent?.(deviceId, scoped);
     if (key) {
-      this.recentMessages.delete(key);
-      this.recentMessages.set(key, now + MESSAGE_REPLAY_WINDOW_MS);
-      if (this.recentMessages.size > MAX_RECENT_MESSAGES) {
-        const oldest = this.recentMessages.keys().next().value;
-        if (oldest !== undefined) this.recentMessages.delete(oldest);
+      sub.recentMessages.delete(key);
+      sub.recentMessages.set(key, now + MESSAGE_REPLAY_WINDOW_MS);
+      if (sub.recentMessages.size > MAX_RECENT_MESSAGES) {
+        const oldest = sub.recentMessages.keys().next().value;
+        if (oldest !== undefined) sub.recentMessages.delete(oldest);
       }
     }
     if (code === 'MESSAGE' || code === 'MESSAGE_RECEIVED') {
-      this.maybeScheduleBusinessHoursReply(deviceId, scoped, consumed);
+      this.maybeScheduleBusinessHoursReply(deviceId, scoped, consumed, sub);
     }
-    if (!consumed) this.broadcastFn(this.withDerivedIsFromMe(deviceId, scoped));
+    if (!consumed) this.broadcastFn(this.withDerivedIsFromMe(deviceId, scoped, connId));
   }
-
 
   /**
    * Track E1: business-hours auto-reply hook. Runs for every 1:1 inbound
@@ -180,6 +468,7 @@ export class UpstreamRelay {
     deviceId: string,
     event: GowaUpstreamEvent,
     consumed: boolean | void,
+    sub: PerConnectionRelay,
   ): void {
     if (consumed) return;
     try {
@@ -190,7 +479,7 @@ export class UpstreamRelay {
       const senderRaw = String(payload.sender_jid ?? payload.from ?? '');
       const gatewayFlag = payload.is_from_me ?? payload.from_me;
       const internalJids = new Set<string>();
-      for (const dev of this.upstreamDevices) {
+      for (const dev of sub.upstreamDevices) {
         const own = resolveDeviceOwnJid(dev);
         if (own) internalJids.add(own);
       }
@@ -200,7 +489,7 @@ export class UpstreamRelay {
           chatJid,
           senderJid: senderRaw,
           gatewayIsFromMe: typeof gatewayFlag === 'boolean' ? gatewayFlag : undefined,
-          deviceOwnJid: this.getDeviceOwnJid(deviceId),
+          deviceOwnJid: this.getDeviceOwnJid(deviceId, sub.connectionId),
           internalJids,
         },
         {broadcast: (evt) => this.broadcastFn(evt)},
@@ -210,6 +499,7 @@ export class UpstreamRelay {
     }
   }
 
+  // -- reconcile ---------------------------------------------------------
 
   async reconcileUpstreams(): Promise<void> {
     // Test-only guard (disableReconcile): the bridge under test owns its
@@ -220,24 +510,88 @@ export class UpstreamRelay {
     // production: the flag defaults to false and every production bridge
     // reconciles as before.
     if (this.reconcileDisabled) return;
-    const config = getGowaConfig();
-    if (!config.url) {
-      this.closeAllUpstreams();
+    const rows = this.syncRelays();
+    const enabledIds = rows.filter((row) => row.enabled).map((row) => row.id);
+    const ids =
+      enabledIds.length > 0 ? enabledIds : [TRANSITIONAL_CONNECTION_ID];
+    await Promise.all(ids.map((id) => this.reconcileConnection(id)));
+  }
+
+  /**
+   * Reconcile ONE connection: fetch its /devices, refresh its device
+   * list, prune dead sockets, open missing ones. A disabled or unknown
+   * connection closes its sockets and is never fetched. Status is
+   * derived per connection (success → connected; 401/403 →
+   * auth_failed; network/timeout → unreachable) and written to the DB
+   * only on transition.
+   */
+  async reconcileConnection(connectionId: string): Promise<void> {
+    if (this.reconcileDisabled) return;
+    const id = this.normalizeConnectionId(connectionId);
+    const row: GowaConnection | null =
+      id === TRANSITIONAL_CONNECTION_ID ? null : getGowaConnection(id);
+    if (id !== TRANSITIONAL_CONNECTION_ID && !row) {
+      const stale = this.relays.get(id);
+      if (stale) {
+        this.closeRelay(stale);
+        this.relays.delete(id);
+      }
       return;
+    }
+    if (row && !row.enabled) {
+      const sub = this.ensureRelay(id, row.name);
+      sub.persistedStatus = row.status;
+      this.closeRelay(sub);
+      this.applyDerivedStatus(sub, 'disabled', '', row);
+      return;
+    }
+    const sub = this.ensureRelay(id, row?.name ?? 'الخادم الرئيسي');
+    if (row) {
+      sub.name = row.name;
+      sub.persistedStatus = row.status;
+    }
+
+    let config: GowaConfig;
+    try {
+      config = resolveConnectionConfig(id);
+    } catch {
+      // Unconfigured connection (no URL anywhere): nothing to open.
+      return;
+    }
+    if (!config.url) return;
+    if (id === TRANSITIONAL_CONNECTION_ID) {
+      sub.name = defaultConnectionNameForUrl(config.url);
+    }
+
+    if (sub.status === 'unknown') {
+      // Transient memory only — 'connecting' is never persisted.
+      sub.status = 'connecting';
+      this.notifyStatusTransition();
     }
 
     let devices: GowaDevice[] = [];
     try {
       devices =
         (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: resolveDefaultConnectionId(),
+          connectionId: id,
           timeoutMs: 6_000,
         })) ?? [];
-    } catch {
+    } catch (err) {
+      const derived: GowaConnectionStatus =
+        err instanceof GowaError && err.code === 'GOWA_UNAUTHORIZED'
+          ? 'auth_failed'
+          : 'unreachable';
+      this.applyDerivedStatus(
+        sub,
+        derived,
+        err instanceof Error ? err.message : 'تعذر الوصول إلى خادم gowa',
+        row,
+      );
       return;
     }
     if (!Array.isArray(devices)) return;
-    this.upstreamDevices = devices;
+    sub.upstreamDevices = devices;
+    this.applyDerivedStatus(sub, 'connected', '', row);
 
     const desiredIds = new Set<string>();
     if (devices.length === 0) {
@@ -248,51 +602,54 @@ export class UpstreamRelay {
       }
     }
 
-    for (const [id, sock] of this.upstreamSockets.entries()) {
-      if (!desiredIds.has(id)) {
+    for (const [deviceId, sock] of [...sub.upstreamSockets.entries()]) {
+      if (!desiredIds.has(deviceId)) {
         sock.close();
-        this.upstreamSockets.delete(id);
+        sub.upstreamSockets.delete(deviceId);
       }
     }
 
     for (const deviceId of desiredIds) {
-      if (!this.upstreamSockets.has(deviceId)) {
-        this.connectUpstream(deviceId);
+      if (!sub.upstreamSockets.has(deviceId)) {
+        this.connectUpstream(deviceId, sub);
       }
     }
   }
 
+  /** Reset ONE connection only: close its sockets, then reconcile it. */
+  resetConnection(connectionId: string): void {
+    const id = this.normalizeConnectionId(connectionId);
+    if (id !== TRANSITIONAL_CONNECTION_ID && !getGowaConnection(id)) return;
+    const sub = this.relays.get(id);
+    if (sub) this.closeRelay(sub);
+    void this.reconcileConnection(id);
+  }
+
   resetAndReconnect(): void {
-    this.closeAllUpstreams();
+    for (const sub of this.relays.values()) {
+      this.closeRelay(sub);
+    }
     void this.reconcileUpstreams();
   }
 
-  private closeAllUpstreams(): void {
-    this.upstreamDevices = [];
-    this.recentMessages.clear();
-    for (const timer of this.reconnectTimers.values()) {
-      clearTimeout(timer);
+  private connectUpstream(deviceId: string, sub: PerConnectionRelay): void {
+    let config: GowaConfig;
+    try {
+      config = resolveConnectionConfig(sub.connectionId);
+    } catch {
+      return;
     }
-    this.reconnectTimers.clear();
-    for (const sock of this.upstreamSockets.values()) {
-      sock.close();
-    }
-    this.upstreamSockets.clear();
-  }
-
-  private connectUpstream(deviceId: string): void {
-    const config = getGowaConfig();
     const target = buildUpstreamWsTarget(config, deviceId, {
       allowQueryAuth: process.env.GOWA_WS_QUERY_AUTH === 'true',
     });
     if (!target) return;
 
-    const existing = this.upstreamSockets.get(deviceId);
+    const existing = sub.upstreamSockets.get(deviceId);
     if (existing) return;
 
     try {
       const upstream = new WebSocket(target.url, {headers: target.headers});
-      this.upstreamSockets.set(deviceId, upstream);
+      sub.upstreamSockets.set(deviceId, upstream);
 
       upstream.on('message', (data) => {
         const raw = data.toString();
@@ -305,33 +662,55 @@ export class UpstreamRelay {
             session_id?: string;
           };
           if (parsed && typeof parsed.code === 'string') {
-            if (this.upstreamSockets.get(deviceId) !== upstream) return;
+            if (sub.upstreamSockets.get(deviceId) !== upstream) return;
             if (parsed.code === 'LIST_DEVICES') {
-              if (this.upstreamSockets.keys().next().value === deviceId && Array.isArray(parsed.result)) {
-                this.broadcastFn({code: parsed.code, result: parsed.result});
+              if (sub.upstreamSockets.keys().next().value === deviceId && Array.isArray(parsed.result)) {
+                // Stamp this connection on the frame and on every device
+                // in it, so browsers filter per (connection, device).
+                const stamped = {
+                  code: parsed.code,
+                  ...(sub.connectionId ? {connection_id: sub.connectionId} : {}),
+                  result: parsed.result.map((item) =>
+                    typeof item === 'object' && item !== null && sub.connectionId
+                      ? {...(item as Record<string, unknown>), connection_id: sub.connectionId}
+                      : item,
+                  ),
+                };
+                this.broadcastFn(stamped);
               }
               return;
             }
             const result = asReactionRecord(parsed.result);
             const source = parsed.device_id ?? result?.device_id;
             const session = parsed.session_id ?? result?.session_id;
-            const resolved = findEventDevice(this.upstreamDevices,
-              typeof source === 'string' ? source.trim() : '', typeof session === 'string' ? session.trim() : '');
+            const resolved = findEventDevice(
+              sub.upstreamDevices,
+              typeof source === 'string' ? source.trim() : '',
+              typeof session === 'string' ? session.trim() : '',
+            );
             // GOWA can publish the same frame on every socket. The socket URL does not identify its source.
             if (!deviceId || resolved !== deviceId) return;
             if (isGowaReactionEvent(parsed.code)) {
               const change = readGowaReaction(parsed.result);
               if (change) {
                 const event = recordMessageReaction(deviceId, change.chatJid, change.messageId, change.reaction);
-                if (event) this.broadcastFn(event);
+                if (event) {
+                  this.broadcastFn(
+                    sub.connectionId ? {...event, connection_id: sub.connectionId} : event,
+                  );
+                }
               }
               return;
             }
-            this.relayScopedEvent(deviceId, {
-              code: parsed.code,
-              message: parsed.message ?? '',
-              result: parsed.result ?? null,
-            });
+            this.relayScopedEvent(
+              deviceId,
+              {
+                code: parsed.code,
+                message: parsed.message ?? '',
+                result: parsed.result ?? null,
+              },
+              sub.connectionId,
+            );
           }
         } catch (err) {
           if (raw.trim().startsWith('{')) {
@@ -341,17 +720,17 @@ export class UpstreamRelay {
       });
 
       upstream.on('close', () => {
-        if (this.upstreamSockets.get(deviceId) === upstream) {
-          this.upstreamSockets.delete(deviceId);
-          this.scheduleReconnect(deviceId);
+        if (sub.upstreamSockets.get(deviceId) === upstream) {
+          sub.upstreamSockets.delete(deviceId);
+          this.scheduleReconnect(deviceId, sub.connectionId);
         }
       });
 
       upstream.on('error', (err) => {
         console.error('[ws-bridge] upstream socket error', deviceId || 'default', err.message);
-        if (this.upstreamSockets.get(deviceId) === upstream) {
-          this.upstreamSockets.delete(deviceId);
-          this.scheduleReconnect(deviceId);
+        if (sub.upstreamSockets.get(deviceId) === upstream) {
+          sub.upstreamSockets.delete(deviceId);
+          this.scheduleReconnect(deviceId, sub.connectionId);
           try {
             upstream.terminate();
           } catch {
@@ -361,23 +740,30 @@ export class UpstreamRelay {
       });
     } catch (err) {
       console.error('[ws-bridge] upstream connect failed', deviceId || 'default', err);
-      this.scheduleReconnect(deviceId);
+      this.scheduleReconnect(deviceId, sub.connectionId);
     }
   }
 
   // Test seam (tests/phase8-hardening.test.ts): the test drives the
   // upstream-error reconnect path through this method directly.
-  scheduleReconnect(deviceId: string): void {
-    if (this.reconnectTimers.has(deviceId)) return;
+  // Without a connection it targets the default connection's sub-relay.
+  scheduleReconnect(deviceId: string, connectionId?: string): void {
+    const sub =
+      connectionId !== undefined
+        ? this.relays.get(this.normalizeConnectionId(connectionId))
+        : this.defaultRelay();
+    if (!sub) return;
+    if (sub.reconnectTimers.has(deviceId)) return;
     const timer = setTimeout(() => {
-      this.reconnectTimers.delete(deviceId);
-      this.connectUpstream(deviceId);
+      sub.reconnectTimers.delete(deviceId);
+      this.connectUpstream(deviceId, sub);
     }, 10_000);
-    this.reconnectTimers.set(deviceId, timer);
+    sub.reconnectTimers.set(deviceId, timer);
   }
 
-
   shutdown(): void {
-    this.closeAllUpstreams();
+    for (const sub of this.relays.values()) {
+      this.closeRelay(sub);
+    }
   }
 }
