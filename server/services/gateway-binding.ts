@@ -1,4 +1,5 @@
 import {listKnownDeviceIds} from '../db/config-repo.ts';
+import {listGowaConnections} from '../db/gateway-registry-repo.ts';
 import {GowaError} from '../errors.ts';
 // The scoped-key shape is defined once in shared/gateway-identity.ts
 // (importable by the frontend too); this module re-exports it.
@@ -77,4 +78,31 @@ export function resolveDeviceConnection(deviceId: string, connectionId?: string)
     );
   }
   return known[0];
+}
+
+/**
+ * Phase 2 (multi-gateway, transitional) — which connection's local rows
+ * to clean when a device is deleted through DELETE /api/devices/:id,
+ * which still carries no connection_id (phase 6 adds it).
+ *
+ * - Unknown device → null: no local rows exist by construction
+ *   ("known" is derived from exactly those sources), so there is
+ *   nothing to clean and the gateway delete still succeeds.
+ * - Exactly one known connection → it.
+ * - Several → the earliest-created one. The gateway client is still
+ *   single-config in phase 2 (i.e. the first/migrated connection), so
+ *   the device being deleted from the gateway is that connection's
+ *   device. This is a documented transitional guess, NOT the strict
+ *   rule of resolveDeviceConnection (which throws on ambiguity) — the
+ *   strict rule returns in phase 6 when the route takes connection_id.
+ */
+export function resolveConnectionForDeviceDelete(deviceId: string): string | null {
+  const known = listDeviceConnections(deviceId.trim());
+  if (known.length === 0) return null;
+  if (known.length === 1) return known[0];
+  const createdAt = new Map(listGowaConnections().map((c) => [c.id, c.created_at]));
+  const sorted = [...known].sort((a, b) =>
+    (createdAt.get(a) ?? '').localeCompare(createdAt.get(b) ?? ''),
+  );
+  return sorted[0] ?? known[0];
 }

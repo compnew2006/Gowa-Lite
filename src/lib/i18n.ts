@@ -87,6 +87,7 @@ const ar = {
     gowaSection: 'إعداد خادم gowa (اختياري الآن)',
     gowaEditLater: 'يمكن تعديله لاحقًا من الإعدادات',
     gowaUrl: 'عنوان خادم gowa',
+    gowaName: 'اسم الاتصال (اختياري — الافتراضي عنوان الخادم)',
     basicUser: 'اسم مستخدم Basic Auth',
     basicPass: 'كلمة مرور Basic Auth',
     testConnection: 'اختبار الاتصال بـ gowa',

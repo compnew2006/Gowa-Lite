@@ -84,6 +84,7 @@ const en: AppTranslations = {
     gowaSection: 'gowa Server Configuration (Optional now)',
     gowaEditLater: 'Can be configured later in Settings',
     gowaUrl: 'gowa Server URL',
+    gowaName: 'Connection Name (optional — defaults to the server host)',
     basicUser: 'Basic Auth Username',
     basicPass: 'Basic Auth Password',
     testConnection: 'Test gowa Connection',

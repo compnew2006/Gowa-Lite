@@ -33,27 +33,129 @@ export function deleteCachedAvatars(deviceId: string, jid?: string, connectionId
   }
 }
 
+/**
+ * @deprecated Single-gateway compatibility only. Since the multi-gateway
+ * migration (phase 2) the gateway lives in the `gowa_connections`
+ * registry (server/db/gateway-registry-repo.ts); new code must use the
+ * registry. Kept working for the migration itself and for legacy
+ * callers; the stored `gowa_*` keys are deleted by the migration.
+ *
+ * Read-through (kept working via the first connection): with no legacy
+ * `gowa_*` keys left, the first ENABLED registry connection (insertion
+ * order) is returned; only when no connection exists at all does the
+ * environment fallback apply (bootstrap-only). Without this, deleting
+ * the legacy keys at migration would break every gowaFetch caller
+ * until per-connection routing lands in phase 3.
+ */
 export function getGowaConfig(): GowaConfig {
-  const url = (getSetting('gowa_url') ?? process.env.GOWA_URL ?? '').trim().replace(/\/+$/, '');
-  const username = (getSetting('gowa_username') ?? process.env.GOWA_USERNAME ?? '').trim();
+  const storedUrl = getSetting('gowa_url');
+  const storedUsername = getSetting('gowa_username');
   const storedPassword = getSetting('gowa_password');
-  let password = process.env.GOWA_PASSWORD ?? '';
-  if (storedPassword !== null) {
-    try {
-      const decoded = decryptSettingSecret(storedPassword);
-      password = decoded.value;
-      if (decoded.wasPlaintext && decoded.value) {
-        setSetting('gowa_password', encryptSettingSecret(decoded.value));
+  if (storedUrl !== null || storedUsername !== null || storedPassword !== null) {
+    // Legacy path — exact old semantics (incl. the plaintext upgrade):
+    // any legacy key present means the single-gateway config wins.
+    const url = (storedUrl ?? process.env.GOWA_URL ?? '').trim().replace(/\/+$/, '');
+    const username = (storedUsername ?? process.env.GOWA_USERNAME ?? '').trim();
+    let password = process.env.GOWA_PASSWORD ?? '';
+    if (storedPassword !== null) {
+      try {
+        const decoded = decryptSettingSecret(storedPassword);
+        password = decoded.value;
+        if (decoded.wasPlaintext && decoded.value) {
+          setSetting('gowa_password', encryptSettingSecret(decoded.value));
+        }
+      } catch (err) {
+        console.error('[db] failed to decrypt gowa_password setting', err);
+        password = '';
       }
-    } catch (err) {
-      console.error('[db] failed to decrypt gowa_password setting', err);
-      password = '';
     }
+    return {url, username, password};
   }
-  return {url, username, password};
+  const first = getFirstEnabledConnectionRow();
+  if (first) {
+    let password = '';
+    if (first.password_enc) {
+      try {
+        const decoded = decryptSettingSecret(first.password_enc);
+        password = decoded.value;
+        if (decoded.wasPlaintext && decoded.value) {
+          db.prepare('UPDATE gowa_connections SET password_enc = ? WHERE id = ?').run(
+            encryptSettingSecret(decoded.value),
+            first.id,
+          );
+        }
+      } catch (err) {
+        console.error('[db] failed to decrypt connection password', err);
+        password = '';
+      }
+    }
+    return {url: first.url, username: first.username, password};
+  }
+  // No legacy keys and no connections yet: bootstrap-only env fallback.
+  return {
+    url: (process.env.GOWA_URL ?? '').trim().replace(/\/+$/, ''),
+    username: (process.env.GOWA_USERNAME ?? '').trim(),
+    password: process.env.GOWA_PASSWORD ?? '',
+  };
 }
 
+interface FirstConnectionRow {
+  id: string;
+  url: string;
+  username: string;
+  password_enc: string;
+}
+
+/**
+ * First ENABLED registry connection in insertion order, read directly
+ * (not via gateway-registry-repo.ts — that module imports this file,
+ * so importing it here would be a cycle).
+ */
+function getFirstEnabledConnectionRow(): FirstConnectionRow | null {
+  try {
+    return (
+      queryOne<FirstConnectionRow>(
+        'SELECT id, url, username, password_enc FROM gowa_connections WHERE enabled = 1 ORDER BY rowid ASC LIMIT 1',
+      ) ?? null
+    );
+  } catch {
+    // The registry table does not exist yet on a very old DB.
+    return null;
+  }
+}
+
+/**
+ * @deprecated Single-gateway compatibility only — see getGowaConfig.
+ * New code must create connections through the gateway registry
+ * (createGowaConnection). The migration deletes the stored keys.
+ *
+ * Write-through: when a registry connection exists, the first ENABLED
+ * connection is updated in place so the old single-gateway settings
+ * route keeps working after the migration; with no connections yet
+ * (pre-migration / tests) the legacy `gowa_*` keys are written.
+ */
 export function setGowaConfig(config: {url: string; username: string; password?: string}): void {
+  const first = getFirstEnabledConnectionRow();
+  if (first) {
+    const url = config.url.trim().replace(/\/+$/, '');
+    const username = config.username.trim();
+    if (config.password !== undefined) {
+      db.prepare(
+        'UPDATE gowa_connections SET url = ?, username = ?, password_enc = ?, updated_at = ? WHERE id = ?',
+      ).run(
+        url,
+        username,
+        config.password ? encryptSettingSecret(config.password) : '',
+        new Date().toISOString(),
+        first.id,
+      );
+    } else {
+      db.prepare(
+        'UPDATE gowa_connections SET url = ?, username = ?, updated_at = ? WHERE id = ?',
+      ).run(url, username, new Date().toISOString(), first.id);
+    }
+    return;
+  }
   setSetting('gowa_url', config.url.trim().replace(/\/+$/, ''));
   setSetting('gowa_username', config.username.trim());
   if (config.password !== undefined) {

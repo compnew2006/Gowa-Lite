@@ -1,0 +1,637 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import {db, dbPath, queryAll, queryOne} from './connection.ts';
+import {deleteSetting, getAccountAliases, getGowaConfig, getSetting, setSetting} from './config-repo.ts';
+import {encryptSettingSecret} from './crypto.ts';
+import {
+  DEVICE_TABLES,
+  defaultConnectionNameForUrl,
+  getGowaConnectionWithCredentials,
+  setGowaConnectionStatus,
+} from './gateway-registry-repo.ts';
+import {probeGowa} from '../gowa-client.ts';
+
+// Phase 2 (multi-gateway) — one-shot migration of a single-gateway DB
+// to the first connection (specs/migration.md).
+//
+// Precondition: server/db.ts (schema.ts) has been imported first — it
+// creates `gowa_connections` and applies the guarded ADD COLUMNs, so the
+// old tables below already carry every later column (is_edited, ...).
+// The migration itself runs inside ONE SQLite transaction with
+// PRAGMA foreign_keys=OFF (set BEFORE BEGIN — the pragma is a no-op
+// inside a transaction) and foreign_key_check before COMMIT, so any
+// failure rolls everything back and the old gowa_* keys stay intact.
+//
+// Backup: PRAGMA wal_checkpoint(TRUNCATE) first, then a plain copy of
+// the DB file to <db>.pre-multi-gateway-<timestamp>.bak (mode 0600) in
+// the same folder. Copying the main file alone is safe only after the
+// checkpoint flushed the WAL — that ordering is the documented choice
+// (the alternative, copying -wal/-shm alongside, was not needed).
+//
+// Idempotency: the settings key multi_gateway_migrated_v1 plus a
+// non-empty gowa_connections table means "already migrated". As a
+// defensive superset, a non-empty registry WITHOUT the marker also
+// skips (creating a second connection and retagging every row to it
+// would corrupt the data — e.g. a fresh-install connection created by
+// setup before any migration ran).
+//
+// A leftover <table>_new table is NOT dropped before CREATE: it signals
+// a previous interrupted migration and must fail loudly instead of
+// silently discarding unknown data.
+
+export const MIGRATION_MARKER_KEY = 'multi_gateway_migrated_v1';
+
+export type MigrationStatus = 'migrated' | 'already-migrated' | 'skipped-no-config';
+
+export interface MigrationResult {
+  status: MigrationStatus;
+  connectionId: string | null;
+  backupPath: string | null;
+  rows: Record<string, number>;
+  /** null when no probe ran (skipped / already migrated). */
+  probeOk: boolean | null;
+}
+
+interface TableInfoRow {
+  name: string;
+  type: string;
+  notnull: number;
+  dflt_value: string | null;
+  pk: number;
+}
+
+function tableColumns(table: string): TableInfoRow[] {
+  return queryAll<TableInfoRow>(`PRAGMA table_info(${table})`);
+}
+
+function countRows(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const {table} of DEVICE_TABLES) {
+    counts[table] = Number(
+      (queryOne<{count: number}>(`SELECT COUNT(*) AS count FROM ${table}`)?.count ?? 0),
+    );
+  }
+  return counts;
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+// --- New definitions for the rebuilt tables (categories a + c) --------
+// Column lists copied verbatim from server/db/schema.ts (including the
+// columns added by its guarded ALTERs), with connection_id first in the
+// PRIMARY KEY. The migration test proves the result matches schema.ts
+// (PRAGMA table_info + index_list/index_info on a fresh DB).
+interface RebuildDef {
+  columns: string;
+  columnNames: string[];
+  indexes: string[];
+}
+
+const REBUILD_DEFS: Record<string, RebuildDef> = {
+  cached_messages: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    sender_jid TEXT NOT NULL DEFAULT '',
+    sender_display_name TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    timestamp TEXT NOT NULL DEFAULT '',
+    timestamp_ms INTEGER NOT NULL DEFAULT 0,
+    is_from_me INTEGER NOT NULL DEFAULT 0,
+    media_type TEXT NOT NULL DEFAULT '',
+    reactions_json TEXT NOT NULL DEFAULT '[]',
+    context_metadata TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    file_length INTEGER NOT NULL DEFAULT 0,
+    is_revoked INTEGER NOT NULL DEFAULT 0,
+    revoked_at TEXT,
+    revoked_by TEXT,
+    is_unread_candidate INTEGER NOT NULL DEFAULT 0,
+    cached_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_edited INTEGER NOT NULL DEFAULT 0,
+    edited_at TEXT,
+    PRIMARY KEY (connection_id, device_id, chat_jid, id)`,
+    columnNames: ['connection_id', 'device_id', 'chat_jid', 'id', 'seq', 'sender_jid', 'sender_display_name', 'content', 'timestamp', 'timestamp_ms', 'is_from_me', 'media_type', 'reactions_json', 'context_metadata', 'filename', 'url', 'file_length', 'is_revoked', 'revoked_at', 'revoked_by', 'is_unread_candidate', 'cached_at', 'updated_at', 'is_edited', 'edited_at'],
+    indexes: [
+      'CREATE INDEX idx_cached_messages_chat_ts ON cached_messages(connection_id, device_id, chat_jid, timestamp_ms DESC)',
+      'CREATE INDEX idx_cached_messages_device_id ON cached_messages(connection_id, device_id, id)',
+      'CREATE INDEX idx_cached_messages_seq ON cached_messages(seq DESC)',
+      'CREATE INDEX idx_cached_messages_unread_active ON cached_messages(connection_id, device_id, chat_jid, seq, cached_at) WHERE is_from_me = 0 AND is_revoked = 0 AND is_unread_candidate = 1',
+    ],
+  },
+  chat_sync_state: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    last_message_time TEXT NOT NULL DEFAULT '',
+    last_message_ms INTEGER NOT NULL DEFAULT 0,
+    needs_catchup INTEGER NOT NULL DEFAULT 0,
+    catchup_prev_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    has_messages INTEGER,
+    PRIMARY KEY (connection_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'device_id', 'chat_jid', 'last_message_time', 'last_message_ms', 'needs_catchup', 'catchup_prev_ms', 'updated_at', 'has_messages'],
+    indexes: [],
+  },
+  chat_assignments: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'open', 'closed')),
+    assigned_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    assigned_at TEXT,
+    claimed_at TEXT,
+    closed_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    closed_at TEXT,
+    close_reason TEXT NOT NULL DEFAULT '',
+    cached_title TEXT NOT NULL DEFAULT '',
+    last_activity_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'device_id', 'chat_jid', 'status', 'assigned_user_id', 'assigned_at', 'claimed_at', 'closed_by_id', 'closed_at', 'close_reason', 'cached_title', 'last_activity_ms', 'updated_at'],
+    indexes: [
+      'CREATE INDEX idx_chat_assignments_status_owner ON chat_assignments(status, assigned_user_id, last_activity_ms DESC)',
+      'CREATE INDEX idx_chat_assignments_status_device_activity ON chat_assignments(connection_id, status, device_id, last_activity_ms DESC)',
+    ],
+  },
+  chat_device_states: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    pinned_at_ms INTEGER NOT NULL DEFAULT 0,
+    archived_override INTEGER,
+    is_blocked INTEGER NOT NULL DEFAULT 0,
+    blocked_at_ms INTEGER NOT NULL DEFAULT 0,
+    cleared_before_ms INTEGER NOT NULL DEFAULT 0,
+    deleted_before_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'device_id', 'chat_jid', 'is_pinned', 'pinned_at_ms', 'archived_override', 'is_blocked', 'blocked_at_ms', 'cleared_before_ms', 'deleted_before_ms', 'updated_at'],
+    indexes: [
+      'CREATE INDEX idx_chat_device_states_pinned ON chat_device_states(connection_id, device_id, is_pinned DESC, pinned_at_ms DESC)',
+    ],
+  },
+  user_chat_read_states: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    last_read_seq INTEGER NOT NULL DEFAULT 0,
+    last_read_at TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    manual_unread INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, user_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'user_id', 'device_id', 'chat_jid', 'last_read_seq', 'last_read_at', 'updated_at', 'manual_unread'],
+    indexes: [
+      'CREATE INDEX idx_user_chat_read_states_user ON user_chat_read_states(connection_id, user_id, device_id, chat_jid)',
+    ],
+  },
+  user_device_access: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    PRIMARY KEY (connection_id, user_id, device_id)`,
+    columnNames: ['connection_id', 'user_id', 'device_id'],
+    indexes: [
+      'CREATE INDEX idx_user_device_access_user ON user_device_access(connection_id, user_id)',
+    ],
+  },
+  message_reaction_changes: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    sender_jid TEXT NOT NULL,
+    sender_display_name TEXT,
+    is_from_me INTEGER NOT NULL,
+    timestamp_ms INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, device_id, chat_jid, message_id, actor)`,
+    columnNames: ['connection_id', 'device_id', 'chat_jid', 'message_id', 'actor', 'emoji', 'sender_jid', 'sender_display_name', 'is_from_me', 'timestamp_ms', 'received_at'],
+    indexes: [
+      'CREATE INDEX idx_message_reaction_changes_expiry ON message_reaction_changes (received_at) WHERE is_from_me = 0',
+    ],
+  },
+  contact_avatars: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    jid TEXT NOT NULL,
+    avatar_url TEXT NOT NULL DEFAULT '',
+    image_blob BLOB,
+    content_type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('ok', 'none')),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, device_id, jid)`,
+    columnNames: ['connection_id', 'device_id', 'jid', 'avatar_url', 'image_blob', 'content_type', 'status', 'updated_at'],
+    indexes: [],
+  },
+  user_chat_preferences: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    is_favourite INTEGER NOT NULL DEFAULT 0,
+    muted_until_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, user_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'user_id', 'device_id', 'chat_jid', 'is_favourite', 'muted_until_ms', 'updated_at'],
+    indexes: [
+      'CREATE INDEX idx_user_chat_prefs_user ON user_chat_preferences(connection_id, user_id, is_favourite, muted_until_ms)',
+    ],
+  },
+  call_auto_reject_logs: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    caller_jid TEXT NOT NULL,
+    caller_name TEXT NOT NULL DEFAULT '',
+    reject_status TEXT NOT NULL CHECK(reject_status IN ('pending', 'rejected', 'already_rejected', 'failed')),
+    reply_status TEXT NOT NULL CHECK(reply_status IN ('pending', 'sent', 'failed', 'no_message', 'skipped')),
+    reply_message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, device_id, call_id)`,
+    columnNames: ['connection_id', 'device_id', 'call_id', 'caller_jid', 'caller_name', 'reject_status', 'reply_status', 'reply_message', 'created_at', 'created_at_ms'],
+    indexes: [
+      'CREATE INDEX idx_call_auto_reject_logs_device ON call_auto_reject_logs(connection_id, device_id, created_at_ms DESC)',
+    ],
+  },
+  away_reply_log: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    jid TEXT NOT NULL,
+    last_sent_at INTEGER NOT NULL,
+    last_variant_idx INTEGER NOT NULL DEFAULT -1,
+    PRIMARY KEY (connection_id, device_id, jid)`,
+    columnNames: ['connection_id', 'device_id', 'jid', 'last_sent_at', 'last_variant_idx'],
+    indexes: [],
+  },
+  chat_list_items: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    list_id INTEGER NOT NULL REFERENCES chat_lists(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, list_id, device_id, chat_jid)`,
+    columnNames: ['connection_id', 'list_id', 'device_id', 'chat_jid', 'added_at'],
+    indexes: [
+      'CREATE INDEX idx_chat_list_items_chat ON chat_list_items(connection_id, device_id, chat_jid)',
+    ],
+  },
+  device_business_settings: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    utc_offset_min INTEGER NOT NULL DEFAULT 180,
+    away_messages TEXT NOT NULL DEFAULT '[]',
+    min_delay_min INTEGER NOT NULL DEFAULT 2,
+    max_delay_min INTEGER NOT NULL DEFAULT 5,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (connection_id, device_id)`,
+    columnNames: ['connection_id', 'device_id', 'enabled', 'utc_offset_min', 'away_messages', 'min_delay_min', 'max_delay_min', 'updated_at'],
+    indexes: [],
+  },
+  device_daily_reset_settings: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    reset_hour INTEGER NOT NULL DEFAULT 2 CHECK(reset_hour BETWEEN 0 AND 23),
+    timezone TEXT NOT NULL DEFAULT '',
+    last_run_date TEXT NOT NULL DEFAULT '',
+    last_run_at TEXT,
+    last_reset_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (connection_id, device_id)`,
+    columnNames: ['connection_id', 'device_id', 'enabled', 'reset_hour', 'timezone', 'last_run_date', 'last_run_at', 'last_reset_count', 'updated_at'],
+    indexes: [],
+  },
+  schedule_ownership: {
+    columns: `
+    connection_id TEXT NOT NULL DEFAULT '',
+    schedule_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    created_by_user_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    chat_jid TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (connection_id, schedule_id)`,
+    columnNames: ['connection_id', 'schedule_id', 'device_id', 'created_by_user_id', 'created_by_name', 'chat_jid', 'created_at'],
+    indexes: [
+      'CREATE INDEX idx_schedule_ownership_creator ON schedule_ownership(created_by_user_id)',
+    ],
+  },
+};
+
+// --- Indexes for category-b tables (PK unchanged) -----------------------
+// schema.ts already ran CREATE INDEX IF NOT EXISTS for these, but on an
+// old DB a same-named index with the OLD definition survives (IF NOT
+// EXISTS is a no-op) — so the migration drops and recreates each one
+// with the connection_id-prefixed definition. {name, sql} pairs.
+const CATEGORY_B_INDEXES: Record<string, Array<{name: string; sql: string}>> = {
+  conversation_notes: [
+    {
+      name: 'idx_conversation_notes_chat',
+      sql: 'CREATE INDEX idx_conversation_notes_chat ON conversation_notes(connection_id, device_id, chat_jid, is_pinned DESC, updated_at DESC)',
+    },
+  ],
+  note_edit_history: [
+    {
+      name: 'idx_note_edit_history_note',
+      sql: 'CREATE INDEX idx_note_edit_history_note ON note_edit_history(note_id, edited_at DESC, id DESC)',
+    },
+  ],
+  chat_lifecycle_events: [
+    {
+      name: 'idx_chat_lifecycle_events_chat',
+      sql: 'CREATE INDEX idx_chat_lifecycle_events_chat ON chat_lifecycle_events(connection_id, device_id, chat_jid, id ASC)',
+    },
+  ],
+  business_hour_windows: [
+    {
+      name: 'idx_business_hour_windows_device',
+      sql: 'CREATE INDEX idx_business_hour_windows_device ON business_hour_windows(connection_id, device_id)',
+    },
+  ],
+  pending_away_replies: [
+    {
+      name: 'idx_pending_away_replies_device_jid',
+      sql: 'CREATE INDEX idx_pending_away_replies_device_jid ON pending_away_replies(connection_id, device_id, jid)',
+    },
+    {
+      name: 'idx_pending_away_replies_scheduled',
+      sql: 'CREATE INDEX idx_pending_away_replies_scheduled ON pending_away_replies(scheduled_at)',
+    },
+  ],
+  chat_close_ratings: [
+    {
+      name: 'idx_close_rating_pending_chat',
+      sql: "CREATE UNIQUE INDEX idx_close_rating_pending_chat ON chat_close_ratings (connection_id, device_id, chat_jid) WHERE status = 'pending'",
+    },
+    {
+      name: 'idx_close_rating_queued',
+      sql: "CREATE INDEX idx_close_rating_queued ON chat_close_ratings (closed_event_id) WHERE status = 'queued'",
+    },
+    {
+      name: 'idx_close_rating_pending_webhook',
+      sql: "CREATE INDEX idx_close_rating_pending_webhook ON chat_close_ratings (chat_jid, expires_at) WHERE status = 'pending'",
+    },
+    {
+      name: 'idx_close_rating_reply',
+      sql: 'CREATE UNIQUE INDEX idx_close_rating_reply ON chat_close_ratings (connection_id, device_id, chat_jid, reply_message_id) WHERE reply_message_id IS NOT NULL',
+    },
+    {
+      name: 'idx_close_rating_report',
+      sql: "CREATE INDEX idx_close_rating_report ON chat_close_ratings (connection_id, device_id, rated_at DESC) WHERE status = 'rated'",
+    },
+    {
+      name: 'idx_close_rating_user_report',
+      sql: "CREATE INDEX idx_close_rating_user_report ON chat_close_ratings (rated_user_id, rated_at DESC) WHERE status = 'rated'",
+    },
+  ],
+};
+
+function rebuildTable(table: string, connectionId: string): void {
+  const def = REBUILD_DEFS[table];
+  if (!def) throw new Error(`No rebuild definition for table ${table}`);
+  const oldCols = tableColumns(table).map((c) => c.name);
+  const insertCols = oldCols.filter(
+    (c) => c !== 'connection_id' && def.columnNames.includes(c),
+  );
+  const dropped = oldCols.filter((c) => c !== 'connection_id' && !def.columnNames.includes(c));
+  if (dropped.length > 0) {
+    console.warn(`[migration] ${table}: dropping unknown old columns: ${dropped.join(', ')}`);
+  }
+  db.exec(`CREATE TABLE ${quoteIdent(`${table}_new`)} (${def.columns})`);
+  const colsSql = insertCols.map(quoteIdent).join(', ');
+  db.prepare(
+    `INSERT INTO ${quoteIdent(`${table}_new`)} (connection_id, ${colsSql}) SELECT ?, ${colsSql} FROM ${quoteIdent(table)}`,
+  ).run(connectionId);
+  db.exec(`DROP TABLE ${quoteIdent(table)}`);
+  db.exec(`ALTER TABLE ${quoteIdent(`${table}_new`)} RENAME TO ${quoteIdent(table)}`);
+  for (const indexSql of def.indexes) {
+    db.exec(indexSql);
+  }
+}
+
+function migrateCategoryB(table: string, connectionId: string): void {
+  const cols = tableColumns(table).map((c) => c.name);
+  if (!cols.includes('connection_id')) {
+    db.exec(`ALTER TABLE ${quoteIdent(table)} ADD COLUMN connection_id TEXT NOT NULL DEFAULT ''`);
+  }
+  db.prepare(`UPDATE ${quoteIdent(table)} SET connection_id = ?`).run(connectionId);
+  for (const {name, sql} of CATEGORY_B_INDEXES[table] ?? []) {
+    db.exec(`DROP INDEX IF EXISTS ${quoteIdent(name)}`);
+    db.exec(sql);
+  }
+}
+
+function rewriteAliasKeys(connectionId: string): void {
+  const aliases = getAccountAliases();
+  const rewritten: Record<string, string> = {};
+  let changed = false;
+  for (const [key, value] of Object.entries(aliases)) {
+    if (key.includes('::')) {
+      rewritten[key] = value;
+    } else {
+      rewritten[`${connectionId}::${key}`] = value;
+      changed = true;
+    }
+  }
+  if (changed) {
+    setSetting('account_aliases', JSON.stringify(rewritten));
+  }
+}
+
+function verifyMigration(connectionId: string, countsBefore: Record<string, number>): Record<string, number> {
+  const countsAfter = countRows();
+  for (const {table} of DEVICE_TABLES) {
+    if (countsBefore[table] !== countsAfter[table]) {
+      throw new Error(
+        `Migration row-count mismatch for ${table}: before=${countsBefore[table]} after=${countsAfter[table]}`,
+      );
+    }
+    const untagged = queryOne<{count: number}>(
+      `SELECT COUNT(*) AS count FROM ${quoteIdent(table)} WHERE connection_id = ''`,
+    )?.count ?? 0;
+    if (untagged > 0) {
+      throw new Error(`Migration left ${untagged} untagged rows in ${table}`);
+    }
+    const cols = tableColumns(table);
+    const pkCols = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
+    const category = DEVICE_TABLES.find((t) => t.table === table)?.category;
+    if (category === 'a' || category === 'c') {
+      if (pkCols[0]?.name !== 'connection_id') {
+        throw new Error(`Migration did not rebuild the PK of ${table} with connection_id first`);
+      }
+    } else if (!cols.some((c) => c.name === 'connection_id')) {
+      throw new Error(`Migration did not add connection_id to ${table}`);
+    }
+  }
+  const connectionRows = queryOne<{count: number}>(
+    'SELECT COUNT(*) AS count FROM gowa_connections WHERE id = ?',
+    connectionId,
+  )?.count ?? 0;
+  if (connectionRows !== 1) {
+    throw new Error(`Migration did not create exactly one connection row (got ${connectionRows})`);
+  }
+  const violations = queryAll<Record<string, unknown>>('PRAGMA foreign_key_check');
+  if (violations.length > 0) {
+    throw new Error(`Migration foreign_key_check failed: ${JSON.stringify(violations)}`);
+  }
+  return countsAfter;
+}
+
+function makeBackup(): string | null {
+  if (dbPath === ':memory:') {
+    console.log('[migration] in-memory DB: no backup file');
+    return null;
+  }
+  // Flush the WAL into the main file first — only then is a copy of the
+  // main file alone a complete backup.
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch (err) {
+    console.warn('[migration] wal_checkpoint failed before backup', err);
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = `${dbPath}.pre-multi-gateway-${stamp}.bak`;
+  fs.copyFileSync(dbPath, backupPath);
+  fs.chmodSync(backupPath, 0o600);
+  return backupPath;
+}
+
+export async function migrateSingleGatewayToFirstConnection(): Promise<MigrationResult> {
+  const marker = getSetting(MIGRATION_MARKER_KEY);
+  const connectionCount = Number(
+    queryOne<{count: number}>('SELECT COUNT(*) AS count FROM gowa_connections')?.count ?? 0,
+  );
+  if (marker && connectionCount > 0) {
+    console.log('[migration] already migrated (marker present)');
+    return {status: 'already-migrated', connectionId: null, backupPath: null, rows: {}, probeOk: null};
+  }
+  if (connectionCount > 0) {
+    // Defensive superset of the spec's skip rule (see header): a
+    // non-empty registry without the marker still means "do not create
+    // a second connection and retag everything".
+    console.log('[migration] already migrated (connections exist, marker missing — skipping)');
+    return {status: 'already-migrated', connectionId: null, backupPath: null, rows: {}, probeOk: null};
+  }
+
+  // getGowaConfig() reads DB first, then the environment. A plaintext
+  // legacy password is upgraded to encrypted on this read (config-repo
+  // behaviour) — the migration then re-encrypts the plain value.
+  const config = getGowaConfig();
+  if (!config.url) {
+    console.log('[migration] skipped-no-config (fresh install: no gowa URL anywhere)');
+    return {status: 'skipped-no-config', connectionId: null, backupPath: null, rows: {}, probeOk: null};
+  }
+
+  const backupPath = makeBackup();
+  console.log(`[migration] backup at ${backupPath ?? '(none — in-memory DB)'}`);
+
+  const connectionId = crypto.randomUUID();
+  const name = defaultConnectionNameForUrl(config.url);
+  const now = new Date().toISOString();
+  const passwordEnc = config.password ? encryptSettingSecret(config.password) : '';
+  const webhookSecret = (process.env.GOWA_WEBHOOK_SECRET ?? '').trim();
+  const webhookSecretEnc = webhookSecret ? encryptSettingSecret(webhookSecret) : '';
+
+  let countsAfter: Record<string, number> = {};
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const countsBefore = countRows();
+      db.prepare(
+        `INSERT INTO gowa_connections
+           (id, name, url, username, password_enc, webhook_secret_enc, enabled, status, last_error, last_checked_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'unknown', '', 0, ?, ?)`,
+      ).run(connectionId, name, config.url, config.username, passwordEnc, webhookSecretEnc, now, now);
+
+      for (const {table, category} of DEVICE_TABLES) {
+        if (category === 'b') {
+          migrateCategoryB(table, connectionId);
+        } else {
+          rebuildTable(table, connectionId);
+        }
+      }
+      rewriteAliasKeys(connectionId);
+      countsAfter = verifyMigration(connectionId, countsBefore);
+
+      // Delete the legacy keys ONLY after every verification passed.
+      deleteSetting('gowa_url');
+      deleteSetting('gowa_username');
+      deleteSetting('gowa_password');
+      setSetting(
+        MIGRATION_MARKER_KEY,
+        JSON.stringify({connection_id: connectionId, migrated_at: now, rows: countsAfter}),
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback errors — the original error is reported.
+      }
+      throw err;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys=ON');
+  }
+
+  // Post-commit smoke probe: a down gateway must NOT fail the
+  // migration — it only records status='unreachable' with a warning.
+  // The migrated connection stays 'unknown' until a later probe or
+  // reconciliation proves it connected (specs/registry.md lifecycle).
+  let probeOk: boolean | null = null;
+  try {
+    const creds = getGowaConnectionWithCredentials(connectionId);
+    if (!creds) {
+      console.warn('[migration] connection row vanished after commit — probe skipped');
+    } else {
+      const result = await probeGowa({
+        url: creds.url,
+        username: creds.username,
+        password: creds.password,
+      });
+      probeOk = result.ok;
+      if (!result.ok) {
+        setGowaConnectionStatus(connectionId, 'unreachable', result.error ?? '');
+        console.warn(
+          `[migration] probe of the migrated connection failed (${result.code ?? 'UNKNOWN'}) — status='unreachable', migration itself succeeded`,
+        );
+      } else {
+        console.log(`[migration] migrated connection ${connectionId} (${name}) — probe ok`);
+      }
+    }
+  } catch (err) {
+    probeOk = false;
+    console.warn('[migration] post-migration probe threw — migration itself succeeded', err);
+  }
+
+  console.log(`[migration] migrated: connection=${connectionId} name=${name} backup=${backupPath ?? '(none)'}`);
+  return {status: 'migrated', connectionId, backupPath, rows: countsAfter, probeOk};
+}

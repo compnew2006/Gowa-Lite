@@ -123,6 +123,7 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
       username,
       password,
       gowa_url: gowaUrl,
+      gowa_name: gowaName,
       gowa_username: gowaUsername,
       gowa_password: gowaPassword,
     } = parsedSetup;
@@ -131,7 +132,7 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
 
     try {
       const session = initializeFirstAdmin({
-        username, displayName, password, passwordHashOverride, gowaUrl, gowaUsername, gowaPassword,
+        username, displayName, password, passwordHashOverride, gowaUrl, gowaName, gowaUsername, gowaPassword,
       });
       if (!session) {
         authRateLimiter.recordFailure(clientIp);
@@ -575,6 +576,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     },
   );
 
+  // @deprecated Single-gateway route — use GET /api/settings/gateways.
+  // Kept for compatibility; removed in a later cleanup once no caller
+  // remains (specs/migration.md).
   router.get('/api/settings/gowa', requireAuth, requirePermission('settings', 'read'), (_req, res) => {
     const config = getGowaConfig();
     res.json({
@@ -588,6 +592,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     });
   });
 
+  // @deprecated Single-gateway route — use POST/PATCH /api/settings/gateways.
+  // Kept for compatibility; removed in a later cleanup once no caller
+  // remains (specs/migration.md).
   router.put('/api/settings/gowa', requireAuth, requirePermission('settings', 'write'), (req, res) => {
     try {
       const body = parseSchema(updateGowaSettingsSchema, req.body ?? {});
@@ -627,6 +634,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     }
   });
 
+  // @deprecated Single-gateway route — use POST /api/settings/gateways/test
+  // (no id) or POST /api/settings/gateways/:id/test. Kept for
+  // compatibility; removed in a later cleanup once no caller remains.
   router.post(
     '/api/settings/gowa/test',
     requireAuth,

@@ -34,6 +34,29 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Phase 2 (multi-gateway): the gateway registry. One row per GOWA
+  -- server; credentials are encrypted with encryptSettingSecret
+  -- (AES-256-GCM, enc:v1:) and are never returned to HTTP clients —
+  -- only has_password / has_webhook_secret flags leave the server.
+  CREATE TABLE IF NOT EXISTS gowa_connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE,
+    url TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    password_enc TEXT NOT NULL DEFAULT '',
+    webhook_secret_enc TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'unknown'
+      CHECK(status IN ('unknown', 'connected', 'connecting', 'unreachable', 'auth_failed', 'disabled')),
+    last_error TEXT NOT NULL DEFAULT '',
+    last_checked_at INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(name)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_gowa_connections_enabled ON gowa_connections(enabled);
+
   CREATE TABLE IF NOT EXISTS user_preferences (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light', 'dark', 'system')),

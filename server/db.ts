@@ -198,6 +198,28 @@ export {
 } from './db/analytics-repo.ts';
 
 export {
+  createGowaConnection,
+  defaultConnectionNameForUrl,
+  deleteDeviceLocalRows,
+  deleteGowaConnection,
+  getConnectionByName,
+  getGowaConnection,
+  getGowaConnectionWithCredentials,
+  getMigrationMarker,
+  listGowaConnections,
+  purgeConnectionRows,
+  setGowaConnectionEnabled,
+  setGowaConnectionStatus,
+  updateGowaConnection,
+  DEVICE_TABLES,
+  type CreateGowaConnectionInput,
+  type GowaConnection,
+  type GowaConnectionStatus,
+  type GowaConnectionWithCredentials,
+  type UpdateGowaConnectionPatch,
+} from './db/gateway-registry-repo.ts';
+
+export {
   deleteScheduleOwnership,
   getScheduleChatJid,
   getScheduleOwnership,

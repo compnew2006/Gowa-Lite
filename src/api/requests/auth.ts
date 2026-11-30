@@ -15,6 +15,7 @@ export function submitInitialSetup(payload: {
   username: string;
   password: string;
   gowa_url?: string;
+  gowa_name?: string;
   gowa_username?: string;
   gowa_password?: string;
 }): Promise<{token: string; user: User}> {

@@ -1,5 +1,5 @@
 import type {Router} from 'express';
-import {getAccountAliases, listKnownDeviceIds, setAccountAlias} from '../db.ts';
+import {deleteDeviceLocalRows, getAccountAliases, listKnownDeviceIds, setAccountAlias} from '../db.ts';
 import {
   GowaError,
   gowaFetch,
@@ -20,6 +20,7 @@ import {
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {resolveAccountDisplayName} from '../services/chat-sync.ts';
+import {resolveConnectionForDeviceDelete} from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
 
@@ -223,7 +224,20 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
         await gowaFetch(`/devices/${encodeURIComponent(deviceId)}`, {method: 'DELETE'});
-        setAccountAlias(deviceId, '');
+        // Phase 2 (multi-gateway, specs/registry.md task 2.6): after the
+        // gateway delete, drop the local rows that make this device
+        // "known" — the scoped alias key plus user_device_access,
+        // chat_assignments and chat_sync_state for (connection_id,
+        // device_id) — so the connection can later pass the
+        // CONNECTION_HAS_DEVICES gate. Every other row (messages, notes,
+        // ratings, lifecycle events, ...) is deliberately KEPT:
+        // re-adding the same device on the same connection revives its
+        // history; those orphans are purged only when the whole
+        // connection is deleted.
+        const connectionId = resolveConnectionForDeviceDelete(deviceId);
+        if (connectionId !== null) {
+          deleteDeviceLocalRows(connectionId, deviceId);
+        }
         wsBridge.resetAndReconnect();
         res.json({code: 'SUCCESS', message: 'تم حذف الحساب'});
       } catch (err) {
