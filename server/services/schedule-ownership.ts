@@ -1,7 +1,25 @@
-import {db, parseTimestampMs, queryAll, queryOne} from '../db.ts';
+import {
+  getScheduleOwnership,
+  listScheduleOwnersByDevice,
+  parseTimestampMs,
+  recordScheduleOwnership,
+  type ScheduleCreator,
+} from '../db.ts';
 import {gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {hasPermission, isAdminSubject, type RbacSubject} from '../rbac.ts';
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
+
+// Storage moved to `server/db/schedule-ownership-repo.ts` (arch-simplify
+// phase 2); re-exported here so existing import paths keep working.
+export {
+  deleteScheduleOwnership,
+  getScheduleChatJid,
+  getScheduleOwnership,
+  recordScheduleOwnership,
+  transferScheduleOwnership,
+} from '../db.ts';
+export type {ScheduleCreator, ScheduleOwner} from '../db.ts';
 
 /**
  * Ownership of gateway schedules (P0-2).
@@ -14,85 +32,10 @@ import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
  * Fail closed everywhere: on any doubt, record nothing and deny.
  */
 
-export interface ScheduleOwner {
-  created_by_user_id: number;
-  created_by_name: string;
-}
-
-export interface ScheduleCreator {
-  id: number;
-  display_name: string;
-}
-
 const LIST_MATCH_WINDOW_MS = 60_000;
 
 function digitsOf(value: string): string {
   return value.replace(/\D/g, '');
-}
-
-export function getScheduleOwnership(
-  deviceId: string,
-  scheduleId: string,
-): ScheduleOwner | undefined {
-  if (!scheduleId) return undefined;
-  return queryOne<ScheduleOwner>(
-    'SELECT created_by_user_id, created_by_name FROM schedule_ownership WHERE schedule_id = ? AND device_id = ?',
-    scheduleId,
-    deviceId,
-  );
-}
-
-export function recordScheduleOwnership(
-  deviceId: string,
-  scheduleId: string,
-  user: ScheduleCreator,
-  chatJid?: string,
-): void {
-  if (!deviceId || !scheduleId) return;
-  db.prepare(
-    `INSERT OR REPLACE INTO schedule_ownership
-       (schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).run(scheduleId, deviceId, user.id, user.display_name || '', chatJid ?? '');
-}
-
-/**
- * P2-11: the recipient chat of a gateway schedule, for system lines on
- * pause/resume/cancel from the Schedules page (no chat in that URL).
- * Returns null when the schedule has no ownership row or no known chat
- * (e.g. created before the chat_jid column existed).
- */
-export function getScheduleChatJid(deviceId: string, scheduleId: string): string | null {
-  if (!deviceId || !scheduleId) return null;
-  const row = queryOne<{chat_jid: string}>(
-    'SELECT chat_jid FROM schedule_ownership WHERE schedule_id = ? AND device_id = ?',
-    scheduleId,
-    deviceId,
-  );
-  const chatJid = (row?.chat_jid ?? '').trim();
-  return chatJid || null;
-}
-
-export function deleteScheduleOwnership(scheduleId: string): void {
-  if (!scheduleId) return;
-  db.prepare('DELETE FROM schedule_ownership WHERE schedule_id = ?').run(scheduleId);
-}
-
-export function transferScheduleOwnership(
-  deviceId: string,
-  oldScheduleId: string,
-  newScheduleId: string,
-): void {
-  if (!oldScheduleId || !newScheduleId || oldScheduleId === newScheduleId) return;
-  const owner = getScheduleOwnership(deviceId, oldScheduleId);
-  if (!owner) return;
-  const chatJid = getScheduleChatJid(deviceId, oldScheduleId);
-  deleteScheduleOwnership(oldScheduleId);
-  db.prepare(
-    `INSERT OR REPLACE INTO schedule_ownership
-       (schedule_id, device_id, created_by_user_id, created_by_name, chat_jid, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).run(newScheduleId, deviceId, owner.created_by_user_id, owner.created_by_name, chatJid ?? '');
 }
 
 export function canManageSchedule(
@@ -123,10 +66,7 @@ export function annotateSchedulesWithCanManage<T extends {id: string}>(
     return items.map((item) => ({...item, can_manage: false}));
   }
   if (items.length === 0) return [];
-  const rows = queryAll<{schedule_id: string; created_by_user_id: number}>(
-    'SELECT schedule_id, created_by_user_id FROM schedule_ownership WHERE device_id = ?',
-    deviceId,
-  );
+  const rows = listScheduleOwnersByDevice(deviceId);
   const owners = new Map(rows.map((row) => [row.schedule_id, row.created_by_user_id]));
   const userId = (user as {id?: number}).id;
   const supervisor = isAdminSubject(user) || hasPermission(user, 'chats', 'view_all');
@@ -180,6 +120,7 @@ export async function findCreatedScheduleByListMatch(
   try {
     list = await gowaFetch<{data?: Array<Record<string, unknown>>}>('/send/schedules', {
       deviceId,
+      connectionId: resolveRoutingConnectionId(deviceId),
       query: {search: phoneDigits, limit: 100, offset: 0},
     });
   } catch {

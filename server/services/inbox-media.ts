@@ -14,6 +14,8 @@ import {
   type GowaMessageInfo,
 } from '../gowa-client.ts';
 import {fetchGowaAssetCached} from '../media-access.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../shared/gateway-identity.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {normalizeSearchQuery, normalizeWhatsAppJid} from './chat-sync.ts';
 
 const MEDIA_RESOLVE_TTL_MS = 5 * 60_000;
@@ -85,14 +87,19 @@ export async function resolveChatMediaDownload(
   deviceId: string,
   phone: string,
   messageId: string,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<CachedMediaResolution> {
+  // Phase 3: an explicit connection wins; the '' default resolves from
+  // the device so the download (and the cache key below) use the
+  // device's own gateway.
+  const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
   const normalizedChatJid = normalizeWhatsAppJid(phone) || phone;
   const cached = getCachedMessage(deviceId, normalizedChatJid, messageId);
   if (cached?.is_revoked) {
     throw new GowaError(404, 'MEDIA_NOT_AVAILABLE', 'ملف الوسائط غير متوفر على الخادم حاليًا');
   }
 
-  const cacheKey = `${deviceId}::${normalizedChatJid}::${messageId}`;
+  const cacheKey = `${scopedChatKey(routingConnectionId, deviceId, normalizedChatJid)}::${messageId}`;
   const existing = readCachedMediaResolution(cacheKey);
   if (existing) {
     return existing;
@@ -104,11 +111,12 @@ export async function resolveChatMediaDownload(
       let fallbackUrl = cached?.url || '';
       const downloaded = await gowaFetch<GowaDownloadedMedia | null>(
         `/message/${encodeURIComponent(messageId)}/download`,
-        {deviceId, query: {phone}, timeoutMs: 25_000},
+        {deviceId, connectionId: routingConnectionId, query: {phone}, timeoutMs: 25_000},
       ).catch(async (err) => {
         if (!fallbackUrl && phone.toLowerCase() === 'status@broadcast') {
           const recent = await gowaFetch<{data?: GowaMessageInfo[]}>('/chat/status@broadcast/messages', {
             deviceId,
+            connectionId: routingConnectionId,
             query: {limit: 50, offset: 0},
           });
           fallbackUrl = recent?.data?.find((item) => item.id === messageId && !item.is_revoked)?.url || '';
@@ -212,19 +220,23 @@ export async function resolveChatMediaThumbnail(
   deviceId: string,
   phone: string,
   messageId: string,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<ImageThumbnail> {
+  // Phase 3: same routing as the download below — an explicit
+  // connection wins, the '' default resolves from the device.
+  const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
   // Reuses the download resolution (same gateway call, same 404 when the media
   // is gone) and the shared gateway asset cache, so a thumbnail never fetches
   // bytes the file route has not already fetched.
-  const resolved = await resolveChatMediaDownload(deviceId, phone, messageId);
-  const cacheKey = `${deviceId}::${normalizeWhatsAppJid(phone) || phone}::${messageId}`;
+  const resolved = await resolveChatMediaDownload(deviceId, phone, messageId, routingConnectionId);
+  const cacheKey = `${scopedChatKey(routingConnectionId, deviceId, normalizeWhatsAppJid(phone) || phone)}::${messageId}`;
   const cached = readCachedThumbnail(cacheKey);
   if (cached) return cached;
 
   let pending = thumbnailInflight.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const asset = await fetchGowaAssetCached(deviceId, resolved.filePath);
+      const asset = await fetchGowaAssetCached(deviceId, resolved.filePath, routingConnectionId);
       const thumbnail = await createImageThumbnail(asset.buffer, asset.contentType);
       writeCachedThumbnail(cacheKey, thumbnail);
       return thumbnail;
@@ -240,7 +252,10 @@ export async function resolveAndCacheAvatar(
   deviceId: string,
   jid: string,
   force: boolean,
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<CachedAvatarRow | null> {
+  // Phase 3: same routing as the media functions above.
+  const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
   const cached = getCachedAvatar(deviceId, jid);
   if (!force && cached) {
     const age = Date.now() - cached.updated_at;
@@ -257,7 +272,7 @@ export async function resolveAndCacheAvatar(
     }
   }
 
-  const inflightKey = `${deviceId}::${jid}`;
+  const inflightKey = scopedChatKey(routingConnectionId, deviceId, jid);
   let pending = avatarInflight.get(inflightKey);
   if (!pending) {
     pending = (async (): Promise<CachedAvatarRow | null> => {
@@ -265,6 +280,7 @@ export async function resolveAndCacheAvatar(
         const targetPhone = normalizeSearchQuery(jid) || jid;
         const info = await gowaFetch<GowaAvatarInfo | null>('/user/avatar', {
           deviceId,
+          connectionId: routingConnectionId,
           query: {phone: targetPhone, is_preview: true},
           timeoutMs: 7_000,
         });

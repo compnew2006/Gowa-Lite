@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Clock, Loader2, RotateCcw, Save} from 'lucide-react';
 import {toast} from 'sonner';
@@ -60,7 +61,7 @@ export function AccountDailyResetPanel({
   const navigate = useNavigate();
   const copy = t.accounts.dailyReset;
   const queryClient = useQueryClient();
-  const queryKey = ['account-daily-reset', deviceId] as const;
+  const queryKey = ['account-daily-reset', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const query = useQuery({
     queryKey,

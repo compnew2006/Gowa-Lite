@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useInfiniteQuery, useMutation} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -49,7 +50,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   }, []);
 
   useEffect(() => {
-    const triggerKey = `${chat.device_id}::${chat.jid}::${openNonce}`;
+    const triggerKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)}::${openNonce}`;
     if (lastResetOpenKeyRef.current === triggerKey) return;
     lastResetOpenKeyRef.current = triggerKey;
     historyRequestIdRef.current += 1;
@@ -65,7 +66,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   const normalizedSearch = normalizeSearchInput(search);
 
   const query = useInfiniteQuery({
-    ...messageHistoryOptions(chat.device_id, chat.jid, normalizedSearch, mediaOnly),
+    ...messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid, normalizedSearch, mediaOnly),
     refetchInterval: (query) => {
       if (Date.now() < historyPollUntil) return HISTORY_POLL_MS;
       const page = query.state.data?.pages[0];
@@ -151,7 +152,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   );
 
   useEffect(() => {
-    const triggerKey = `${chat.device_id}::${chat.jid}::${openNonce}`;
+    const triggerKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)}::${openNonce}`;
     if (
       !shouldTriggerAutoHistoryFetch({
         isSuccess: query.isSuccess,

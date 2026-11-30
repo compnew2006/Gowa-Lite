@@ -263,8 +263,11 @@ describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
       device_id: 'dev-1',
       device_display_name: 'Account 1',
       device_state: 'logged_in' as const,
+      // Phase 5: transitional '' connection — scoped keys are `::dev-1::jid`.
+      connection_id: '',
+      connection_name: '',
     }));
-    const remoteByKey = new Map(allChats.map((c) => [`${c.device_id}::${c.jid}`, c]));
+    const remoteByKey = new Map(allChats.map((c) => [`::${c.device_id}::${c.jid}`, c]));
 
     const counts = chatsSvcMod.computeUnifiedTabCounts({
       targetDeviceIds: ['dev-1'],

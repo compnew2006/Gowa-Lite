@@ -14,12 +14,14 @@ import {registerBusinessHoursRoutes} from './server/routes/business-hours.ts';
 import {registerCannedResponseRoutes} from './server/routes/canned-responses.ts';
 import {registerChatLifecycleRoutes} from './server/routes/chat-lifecycle.ts';
 import {registerDeviceRoutes} from './server/routes/devices.ts';
+import {registerGatewayConnectionRoutes} from './server/routes/gateway-connections.ts';
 import {registerGowaWebhookRoutes} from './server/routes/gowa-webhook.ts';
 import {registerGroupRoutes} from './server/routes/groups.ts';
 import {registerMiscRoutes} from './server/routes/misc.ts';
 import {registerRoleRoutes} from './server/routes/roles.ts';
 import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
+import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
 import {resumeQueuedChatCloseRatings} from './server/services/chat-close-rating.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
@@ -32,6 +34,31 @@ dotenv.config({quiet: true});
 const DB_MAINTENANCE_INTERVAL_MS = 1000 * 60 * 60 * 6; // every 6 hours
 
 async function startServer(): Promise<void> {
+  // Phase 2 (multi-gateway): migrate the single-gateway DB to the first
+  // connection BEFORE the WS bridge is created. A failed migration is
+  // loud: the server does not start until it is resolved.
+  try {
+    const migration = await migrateSingleGatewayToFirstConnection();
+    console.log(`[migration] multi-gateway: ${migration.status}`);
+  } catch (err) {
+    console.error('[migration] multi-gateway migration FAILED — server will not start', err);
+    throw err;
+  }
+  // Stage 6 convergence (item 4): stamp pre-migration '' rows to the
+  // first connection. A failure here must NOT block startup — '' rows
+  // are a pre-existing tolerated state (the scoped-read fallback still
+  // covers them) — but it is loud, and the next restart retries (the
+  // marker is only set on success).
+  try {
+    const backfill = backfillLegacyConnectionIds();
+    console.log(`[migration] backfill: ${backfill.status}`);
+  } catch (err) {
+    console.error(
+      '[migration] legacy-connection backfill FAILED — server starts with legacy rows intact; will retry next restart',
+      err,
+    );
+  }
+
   const app = express();
   const server = http.createServer(app);
   const wsBridge = new GowaWsBridge(server, {
@@ -42,7 +69,7 @@ async function startServer(): Promise<void> {
         wsBridge.broadcast(lifecyclePayload);
       }, () => {
         consumed = true;
-      }, wsBridge.getDeviceOwnJid(deviceId));
+      }, wsBridge.getDeviceOwnJid(deviceId, event.connection_id));
       return consumed;
     },
   });
@@ -73,6 +100,7 @@ async function startServer(): Promise<void> {
   app.use(express.json({limit: '8mb'}));
 
   app.use(registerAuthRoutes(wsBridge));
+  app.use(registerGatewayConnectionRoutes(wsBridge));
   app.use(registerRoleRoutes(wsBridge));
   app.use(registerBusinessHoursRoutes());
   app.use(registerCannedResponseRoutes());

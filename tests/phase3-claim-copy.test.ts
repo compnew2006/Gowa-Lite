@@ -134,7 +134,10 @@ describe('P1-6: one claim button for a pending chat (header only)', () => {
   it('keeps the reopen button and the permission hint in the lock card', () => {
     const viewSource = readSource('src/features/chat/message-view.tsx');
     assert.equal(viewSource.includes('reopenMutation.mutate(canAssignChats)'), true);
-    assert.equal(viewSource.includes('t.chats.redactedPermissionNeeded'), true);
+    // Phase 5: the lock card moved to message-view-states.tsx (rendered by
+    // MessageView as MessageRedactedState); the permission hint is checked there.
+    const viewStatesSource = readSource('src/features/chat/message-view-states.tsx');
+    assert.equal(viewStatesSource.includes('t.chats.redactedPermissionNeeded'), true);
   });
 });
 
@@ -220,7 +223,11 @@ describe('P1-5: bulk claim assigns the selected chats to the current user', () =
 
   it('chat-list passes the assign action through its bulk handler', () => {
     const chatListSource = readSource('src/features/chat/chat-list.tsx');
-    assert.equal(chatListSource.includes('BulkActionBar'), true);
+    // Phase 5: the bulk bar lives in chat-list-toolbar.tsx (rendered by
+    // ChatList via ChatListToolbar); the handler itself stays in chat-list.tsx.
+    const toolbarSource = readSource('src/features/chat/chat-list-toolbar.tsx');
+    assert.equal(toolbarSource.includes('BulkActionBar'), true);
+    assert.equal(chatListSource.includes('ChatListToolbar'), true);
     assert.equal(
       chatListSource.includes('action: BulkLifecycleAction'),
       true,

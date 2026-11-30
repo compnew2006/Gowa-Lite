@@ -1,4 +1,5 @@
 import {Link} from 'react-router-dom';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {
   Ban,
@@ -272,7 +273,7 @@ export function ScheduledPanelBody({
   const canManageSchedules = hasUserPermission(user, 'schedules:manage');
 
   const schedulesQuery = useQuery({
-    queryKey: ['unified-chat-schedules', chat.device_id, chat.jid],
+    queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatSchedules(chat.device_id, chat.jid),
     enabled: !isContentRedacted,
   });

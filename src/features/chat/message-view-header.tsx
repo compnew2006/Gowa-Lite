@@ -21,6 +21,7 @@ import {
 import type {ChatAssignmentInfo, ChatAssignmentSummary, UnifiedChat} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
+import {ConnectionBadge} from '@/features/accounts/connection-badge';
 import type {ContextDrawerTab} from '@/features/chat/chat-context-drawer';
 import {shortAccountWidgetLabel} from '@/features/accounts/account-display';
 import {formatSecondaryChatPhone} from '@/features/chat/chat-ui-helpers';
@@ -78,7 +79,7 @@ export function MessageViewHeader({
   alwaysShowBack: boolean;
   embeddedInGroup?: boolean;
   otherAccounts?: OtherAccountRef[];
-  onSwitchAccount?: (deviceId: string, jid: string) => void;
+  onSwitchAccount?: (deviceId: string, jid: string, connectionId?: string) => void;
   onBack?: () => void;
   searchOpen: boolean;
   search: string;
@@ -222,6 +223,12 @@ export function MessageViewHeader({
             </div>
             <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-xs text-muted-foreground">
               <span className="font-medium text-primary">{chat.device_display_name}</span>
+              {chat.connection_name && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <ConnectionBadge connectionName={chat.connection_name} />
+                </>
+              )}
               {!isContentRedacted && total > 0 && (
                 <span className="tabular-nums">{t.chats.messagesCount(total)}</span>
               )}
@@ -256,7 +263,9 @@ export function MessageViewHeader({
                     {onSwitchAccount ? (
                       <button
                         type="button"
-                        onClick={() => onSwitchAccount(acc.device_id, chat.jid)}
+                        onClick={() =>
+                          onSwitchAccount(acc.device_id, chat.jid, acc.connection_id ?? '')
+                        }
                         title={t.chats.switchToAccountChatTitle(acc.device_display_name)}
                         className="cursor-pointer font-semibold underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                       >

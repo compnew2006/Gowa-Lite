@@ -47,6 +47,10 @@ export interface User {
   role_name: string;
   permissions: string[];
   allowed_device_ids: string[];
+  // Stage 6 (multi-gateway): the enforcement shape — scoped
+  // `connection::device` keys. The dialogs prefer these over the bare
+  // wire ids when present.
+  allowed_device_pairs?: string[];
   is_active: boolean;
   created_at: string;
   theme: ThemePreference;

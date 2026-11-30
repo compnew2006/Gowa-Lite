@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import {GowaError} from '../errors.ts';
 import {
   ALL_PERMISSION_KEYS,
-  normalizeDeviceIdsInput,
   normalizePermissionsInput,
+  parseDeviceAccessEntries,
 } from '../rbac.ts';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {db, queryAll, queryOne} from './connection.ts';
+import {getFirstGowaConnection} from './gateway-registry-repo.ts';
 import {
   hashPassword,
   hashPasswordAsync,
@@ -28,6 +30,8 @@ export interface PublicUser {
   role_name: string;
   permissions: string[];
   allowed_device_ids: string[];
+  /** Stage 6 (F2): composite allow-list — scoped `connection::device` keys. Optional: hand-built subjects omit it and keep bare semantics. */
+  allowed_device_pairs?: string[];
   is_active: boolean;
   created_at: string;
   theme: ThemePreference;
@@ -112,7 +116,24 @@ function getUserAllowedDeviceIds(userId: number): string[] {
     'SELECT device_id FROM user_device_access WHERE user_id = ? ORDER BY device_id ASC',
     userId,
   );
-  return rows.map((r) => r.device_id);
+  return Array.from(new Set(rows.map((r) => r.device_id)));
+}
+
+/**
+ * Stage 6 (F2): the composite allow-list — scoped keys
+ * `connection_id::device_id` from `user_device_access`. `''` connection
+ * = a row written before the migration or via a bare-id API call.
+ * `allowed_device_ids` (bare) stays the wire/display shape; this is the
+ * shape the permission checks use.
+ */
+function getUserAllowedDevicePairs(userId: number): string[] {
+  const rows = queryAll<{connection_id: string; device_id: string}>(
+    'SELECT connection_id, device_id FROM user_device_access WHERE user_id = ? ORDER BY connection_id ASC, device_id ASC',
+    userId,
+  );
+  return Array.from(
+    new Set(rows.map((r) => scopedDeviceKey(r.connection_id ?? '', r.device_id))),
+  );
 }
 
 function loadRolePermissionsMap(): Map<number, string[]> {
@@ -151,6 +172,33 @@ function loadUserDevicesMap(): Map<number, string[]> {
     }
     list.push(row.device_id);
   }
+  for (const list of byUser.values()) {
+    const deduped = Array.from(new Set(list));
+    list.length = 0;
+    list.push(...deduped);
+  }
+  return byUser;
+}
+
+/** Stage 6 (F2): bulk load of the composite allow-lists (scoped keys). */
+function loadUserDevicePairsMap(): Map<number, string[]> {
+  const rows = queryAll<{user_id: number; connection_id: string; device_id: string}>(
+    'SELECT user_id, connection_id, device_id FROM user_device_access ORDER BY connection_id ASC, device_id ASC',
+  );
+  const byUser = new Map<number, string[]>();
+  for (const row of rows) {
+    let list = byUser.get(row.user_id);
+    if (!list) {
+      list = [];
+      byUser.set(row.user_id, list);
+    }
+    list.push(scopedDeviceKey(row.connection_id ?? '', row.device_id));
+  }
+  for (const list of byUser.values()) {
+    const deduped = Array.from(new Set(list));
+    list.length = 0;
+    list.push(...deduped);
+  }
   return byUser;
 }
 
@@ -165,6 +213,7 @@ function toPublicUser(
   row: HydratedUserRow,
   permissions?: string[],
   allowedDeviceIds?: string[],
+  allowedDevicePairs?: string[],
 ): PublicUser {
   const roleSlug = row.role_slug || (row.role === 'admin' ? 'admin' : 'agent');
   const roleName =
@@ -185,6 +234,7 @@ function toPublicUser(
     role_name: roleName,
     permissions: resolvedPermissions,
     allowed_device_ids: resolvedDevices,
+    allowed_device_pairs: allowedDevicePairs ?? getUserAllowedDevicePairs(row.id),
     is_active: row.is_active === 1,
     created_at: row.created_at,
     theme: row.theme,
@@ -502,11 +552,13 @@ export function listUsers(): PublicUser[] {
   const rows = queryAll<HydratedUserRow>(`${USER_SELECT_BASE} ORDER BY u.id ASC`);
   const permsMap = loadRolePermissionsMap();
   const devicesMap = loadUserDevicesMap();
+  const pairsMap = loadUserDevicePairsMap();
   return rows.map((row) =>
     toPublicUser(
       row,
       row.role_id ? (permsMap.get(row.role_id) ?? []) : undefined,
       devicesMap.get(row.id) ?? [],
+      pairsMap.get(row.id) ?? [],
     ),
   );
 }
@@ -539,6 +591,22 @@ function resolveRoleForUserWrite(roleId?: number, legacyRole?: UserRole): RoleRo
   return def;
 }
 
+/**
+ * Stage 6 (F2): stamp bare ('', device) pairs with the first connection.
+ * The phase-2 migration did the same for pre-existing rows; doing it at
+ * write time keeps single-gateway allow-lists working exactly as before
+ * while multi-gateway grants stay exact (connection, device) pairs.
+ */
+function stampBareDevicePairs(
+  pairs: Array<{connectionId: string; deviceId: string}>,
+): Array<{connectionId: string; deviceId: string}> {
+  const first = getFirstGowaConnection();
+  if (!first) return pairs;
+  return pairs.map((pair) =>
+    pair.connectionId === '' ? {...pair, connectionId: first.id} : pair,
+  );
+}
+
 export function createUser(input: {
   username: string;
   display_name: string;
@@ -550,9 +618,14 @@ export function createUser(input: {
 }): PublicUser {
   const resolvedRole = resolveRoleForUserWrite(input.role_id, input.role);
   const legacyRole: UserRole = resolvedRole.slug === 'admin' ? 'admin' : 'agent';
-  const deviceIds =
+  // Stage 6 (F2): scoped keys `connection::device` split into the
+  // composite key; bare ids are stamped with the first connection (the
+  // same rule the phase-2 migration used), so a single-gateway allow-list
+  // keeps resolving to that gateway. With no connection yet they stay
+  // ('', device) — the legacy scope.
+  const devicePairs =
     input.allowed_device_ids !== undefined
-      ? normalizeDeviceIdsInput(input.allowed_device_ids)
+      ? stampBareDevicePairs(parseDeviceAccessEntries(input.allowed_device_ids))
       : [];
   const passwordHash = input.passwordHashOverride ?? hashPassword(input.password);
 
@@ -574,12 +647,12 @@ export function createUser(input: {
     const userId = Number(info.lastInsertRowid);
     setUserTheme(userId, 'system');
 
-    if (deviceIds.length > 0) {
+    if (devicePairs.length > 0) {
       const insertDevice = db.prepare(
-        'INSERT OR IGNORE INTO user_device_access (user_id, device_id) VALUES (?, ?)',
+        'INSERT OR IGNORE INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
       );
-      for (const deviceId of deviceIds) {
-        insertDevice.run(userId, deviceId);
+      for (const pair of devicePairs) {
+        insertDevice.run(userId, pair.connectionId, pair.deviceId);
       }
     }
 
@@ -641,9 +714,9 @@ export function updateUser(
     nextRole = targetRole.slug === 'admin' ? 'admin' : 'agent';
   }
 
-  const nextDeviceIds =
+  const nextDevicePairs =
     patch.allowed_device_ids !== undefined
-      ? normalizeDeviceIdsInput(patch.allowed_device_ids)
+      ? stampBareDevicePairs(parseDeviceAccessEntries(patch.allowed_device_ids))
       : undefined;
 
   const nextActive = patch.is_active === undefined ? existing.is_active : patch.is_active ? 1 : 0;
@@ -662,13 +735,13 @@ export function updateUser(
        WHERE id = ?`,
     ).run(nextDisplayName, nextRole, nextRoleId, nextActive, nextPasswordHash, id);
 
-    if (nextDeviceIds !== undefined) {
+    if (nextDevicePairs !== undefined) {
       db.prepare('DELETE FROM user_device_access WHERE user_id = ?').run(id);
       const insertDevice = db.prepare(
-        'INSERT OR IGNORE INTO user_device_access (user_id, device_id) VALUES (?, ?)',
+        'INSERT OR IGNORE INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
       );
-      for (const deviceId of nextDeviceIds) {
-        insertDevice.run(id, deviceId);
+      for (const pair of nextDevicePairs) {
+        insertDevice.run(id, pair.connectionId, pair.deviceId);
       }
     }
 

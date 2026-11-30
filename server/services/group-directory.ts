@@ -1,6 +1,15 @@
 import {extractGowaArray} from '../../shared/gowa-payload.ts';
-import {gowaFetch, type GowaDevice} from '../gowa-client.ts';
-import {normalizeWhatsAppJid} from './chat-sync.ts';
+import {
+  TRANSITIONAL_CONNECTION_ID,
+  scopedChatKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
+import {getAccountAliases, getGroupUnreadSummaryForUser, type PublicUser} from '../db.ts';
+import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
+import {resolveDefaultConnectionId, resolveRoutingConnectionId} from './gateway-binding.ts';
+import {assertInboxDeviceAccess} from '../middleware/inbox-guard.ts';
+import {filterAllowedDevices} from '../rbac.ts';
+import {normalizeWhatsAppJid, resolveAccountDisplayName} from './chat-sync.ts';
 
 export interface RawGowaGroup {
   JID: string;
@@ -55,12 +64,12 @@ const GROUP_META_TTL_MS = 60_000;
 const groupMetaCache = new Map<string, CachedGroupMeta>();
 const backgroundEnrichInflight = new Set<string>();
 
-export function invalidateGroupMetaCache(deviceId: string, groupId?: string): void {
+export function invalidateGroupMetaCache(deviceId: string, groupId?: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): void {
   if (groupId) {
-    groupMetaCache.delete(`${deviceId}::${groupId}`);
+    groupMetaCache.delete(scopedChatKey(connectionId, deviceId, groupId));
     return;
   }
-  const prefix = `${deviceId}::`;
+  const prefix = `${scopedDeviceKey(connectionId, deviceId)}::`;
   for (const key of groupMetaCache.keys()) {
     if (key.startsWith(prefix)) groupMetaCache.delete(key);
   }
@@ -85,6 +94,7 @@ async function runWithConcurrency<T>(
 export function hydrateGroupsFromCache(
   deviceId: string,
   rawGroups: RawGowaGroup[],
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): {groups: RawGowaGroup[]; missing: RawGowaGroup[]} {
   const now = Date.now();
   const missing: RawGowaGroup[] = [];
@@ -93,7 +103,7 @@ export function hydrateGroupsFromCache(
     if (directCount > 0) {
       return {...g, ParticipantCount: directCount};
     }
-    const cached = groupMetaCache.get(`${deviceId}::${g.JID}`);
+    const cached = groupMetaCache.get(scopedChatKey(connectionId, deviceId, g.JID));
     if (cached && cached.expiresAt > now) {
       return {
         ...g,
@@ -107,15 +117,22 @@ export function hydrateGroupsFromCache(
   return {groups, missing};
 }
 
-export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: RawGowaGroup[]): void {
-  if (missing.length === 0 || backgroundEnrichInflight.has(deviceId)) return;
-  backgroundEnrichInflight.add(deviceId);
+export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: RawGowaGroup[], connectionId: string = TRANSITIONAL_CONNECTION_ID): void {
+  const inflightKey = scopedDeviceKey(connectionId, deviceId);
+  if (missing.length === 0 || backgroundEnrichInflight.has(inflightKey)) return;
+  backgroundEnrichInflight.add(inflightKey);
   const batch = missing.slice(0, 30);
   void runWithConcurrency(batch, 3, async (g) => {
-    const cacheKey = `${deviceId}::${g.JID}`;
+    // Phase 3: the caller normally passes the resolved connection; a
+    // '' default resolves from the device so the enrichment reads the
+    // same gateway the list came from — and the cache key below uses
+    // the same resolved id as hydrateGroupsFromCache's reads.
+    const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
+    const cacheKey = scopedChatKey(routingConnectionId, deviceId, g.JID);
     try {
       const info = await gowaFetch<RawGowaGroup | null>('/group/info', {
         deviceId,
+        connectionId: routingConnectionId,
         query: {group_id: g.JID},
         timeoutMs: 4_000,
       });
@@ -123,6 +140,7 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
       if (count === 0) {
         const partRes = await gowaFetch<{participants?: unknown[]} | unknown[] | null>('/group/participants', {
           deviceId,
+          connectionId: routingConnectionId,
           query: {group_id: g.JID},
           timeoutMs: 4_000,
         }).catch(() => null);
@@ -147,11 +165,13 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
       });
     }
   }).finally(() => {
-    backgroundEnrichInflight.delete(deviceId);
+    backgroundEnrichInflight.delete(inflightKey);
   });
 }
 
 export interface UnifiedDirectoryAccountRef {
+  // Phase 1 (multi-gateway): the account is (connection_id, device_id).
+  connection_id: string;
   device_id: string;
   device_display_name: string;
   device_state: GowaDevice['state'];
@@ -160,6 +180,7 @@ export interface UnifiedDirectoryAccountRef {
 export type UnifiedDirectoryEntry =
   | {
       kind: 'group';
+      connection_id: string;
       device_id: string;
       device_display_name: string;
       device_state: GowaDevice['state'];
@@ -172,6 +193,7 @@ export type UnifiedDirectoryEntry =
     }
   | {
       kind: 'newsletter';
+      connection_id: string;
       device_id: string;
       device_display_name: string;
       device_state: GowaDevice['state'];
@@ -208,6 +230,7 @@ export function deduplicateUnifiedDirectoryItems(
         ? rawItem.accounts
         : [
             {
+              connection_id: rawItem.connection_id,
               device_id: rawItem.device_id,
               device_display_name: rawItem.device_display_name,
               device_state: rawItem.device_state,
@@ -217,9 +240,10 @@ export function deduplicateUnifiedDirectoryItems(
     const existing = byKey.get(dedupKey);
     if (!existing) {
       const uniqueAccounts = Array.from(
-        new Map(incomingAccounts.map((acc) => [acc.device_id, acc])).values(),
+        new Map(incomingAccounts.map((acc) => [scopedDeviceKey(acc.connection_id, acc.device_id), acc])).values(),
       ).sort((a, b) => a.device_display_name.localeCompare(b.device_display_name, 'ar'));
       const primary = uniqueAccounts[0] ?? {
+        connection_id: rawItem.connection_id,
         device_id: rawItem.device_id,
         device_display_name: rawItem.device_display_name,
         device_state: rawItem.device_state,
@@ -237,17 +261,18 @@ export function deduplicateUnifiedDirectoryItems(
 
     const accountMap = new Map<string, UnifiedDirectoryAccountRef>();
     for (const acc of existing.accounts ?? []) {
-      accountMap.set(acc.device_id, acc);
+      accountMap.set(scopedDeviceKey(acc.connection_id, acc.device_id), acc);
     }
     for (const acc of incomingAccounts) {
-      if (!accountMap.has(acc.device_id)) {
-        accountMap.set(acc.device_id, acc);
+      if (!accountMap.has(scopedDeviceKey(acc.connection_id, acc.device_id))) {
+        accountMap.set(scopedDeviceKey(acc.connection_id, acc.device_id), acc);
       }
     }
     const mergedAccounts = Array.from(accountMap.values()).sort((a, b) =>
       a.device_display_name.localeCompare(b.device_display_name, 'ar'),
     );
     const primary = mergedAccounts[0] ?? {
+      connection_id: existing.connection_id,
       device_id: existing.device_id,
       device_display_name: existing.device_display_name,
       device_state: existing.device_state,
@@ -303,4 +328,220 @@ export function deduplicateUnifiedDirectoryItems(
   }
 
   return Array.from(byKey.values());
+}
+
+export interface UnifiedDirectoryResults {
+  items: UnifiedDirectoryEntry[];
+  groups_count: number;
+  newsletters_count: number;
+  total_unread: number;
+  accounts: Array<{id: string; display_name: string; phone_number: string | null; state: GowaDevice['state']}>;
+  device_errors: Array<{device_id: string; display_name: string; message: string}>;
+}
+
+/**
+ * Unified groups + channels directory (phase 3.4): the
+ * `GET /api/unified/groups` handler body, moved out of the route file
+ * behind the same response. Per-device fetches run in parallel with the
+ * same 10s/6s timeouts; a failing device is reported in `device_errors`
+ * instead of failing the whole directory.
+ */
+export async function listUnifiedDirectory(params: {
+  user: PublicUser;
+  filterDeviceIdsRaw: string;
+}): Promise<UnifiedDirectoryResults> {
+  const {user, filterDeviceIdsRaw} = params;
+  const selectedDeviceSet = new Set<string>();
+  if (filterDeviceIdsRaw) {
+    for (const part of filterDeviceIdsRaw.split(',')) {
+      const clean = part.trim();
+      if (clean) selectedDeviceSet.add(clean);
+    }
+  }
+
+  for (const requestedId of selectedDeviceSet) {
+    assertInboxDeviceAccess(user, requestedId);
+  }
+  const aliases = getAccountAliases();
+  // Stage 6 (F2): this fetch is default-connection only (the
+  // multi-connection merge is still open here); tag the devices with that
+  // connection so the pair check is exact instead of bare-id.
+  const defaultConnectionId = resolveDefaultConnectionId();
+  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+    connectionId: defaultConnectionId,
+    timeoutMs: 10_000,
+  })) ?? [];
+  const devices = filterAllowedDevices(
+    user,
+    allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+  );
+  const targetDevices =
+    selectedDeviceSet.size > 0
+      ? devices.filter((d) => selectedDeviceSet.has(d.id))
+      : devices;
+
+  const deviceErrors: Array<{device_id: string; display_name: string; message: string}> = [];
+  const rawItems: UnifiedDirectoryEntry[] = [];
+
+  await Promise.all(
+    targetDevices.map(async (dev) => {
+      const displayName = resolveAccountDisplayName(dev, aliases);
+      if (dev.state !== 'logged_in' && dev.state !== 'connected') {
+        return;
+      }
+
+      // Phase 3: resolve this device's connection once for the whole
+      // per-device fetch — a device whose connection cannot be resolved
+      // (ambiguous) reports a per-device error instead of rejecting the
+      // whole directory fetch.
+      let deviceConnectionId: string;
+      try {
+        deviceConnectionId = resolveRoutingConnectionId(dev.id);
+      } catch (err) {
+        deviceErrors.push({
+          device_id: dev.id,
+          display_name: displayName,
+          message:
+            err instanceof GowaError ? err.message : 'تعذر تحديد اتصال الحساب',
+        });
+        return;
+      }
+
+      const [groupsResult, newslettersResult, liveUpdatesResult] = await Promise.all([
+        gowaFetch<unknown>('/user/my/groups', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 10_000,
+        })
+          .then((res) => ({ok: true as const, data: extractGowaArray<RawGowaGroup>(res, 'groups', 'data')}))
+          .catch((err) => ({ok: false as const, err})),
+        gowaFetch<unknown>('/user/my/newsletters', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 10_000,
+        })
+          .then((res) => ({
+            ok: true as const,
+            data: extractGowaArray<RawGowaNewsletter>(res, 'newsletters', 'data'),
+          }))
+          .catch((err) => ({ok: false as const, err})),
+        gowaFetch<unknown>('/newsletter/live-updates', {
+          deviceId: dev.id,
+          connectionId: deviceConnectionId,
+          timeoutMs: 6_000,
+        })
+          .then((res) => extractGowaArray<{jid: string}>(res, 'data'))
+          .catch(() => [] as Array<{jid: string}>),
+      ]);
+
+      if (!groupsResult.ok) {
+        const msg =
+          groupsResult.err instanceof GowaError
+            ? groupsResult.err.message
+            : 'تعذر جلب المجموعات';
+        deviceErrors.push({
+          device_id: dev.id,
+          display_name: displayName,
+          message: msg,
+        });
+      } else {
+        const {groups: cachedGroups, missing} = hydrateGroupsFromCache(
+          dev.id,
+          groupsResult.data,
+          deviceConnectionId,
+        );
+        scheduleBackgroundGroupEnrichment(dev.id, missing, deviceConnectionId);
+        for (const g of cachedGroups) {
+          if (!g?.JID) continue;
+          const memberCount = resolveGroupMemberCount(g);
+          rawItems.push({
+            kind: 'group',
+            connection_id: deviceConnectionId,
+            device_id: dev.id,
+            device_display_name: displayName,
+            device_state: dev.state,
+            jid: g.JID,
+            name: g.Name?.trim() || g.JID,
+            participant_count: memberCount,
+            group: {...g, ParticipantCount: memberCount},
+          });
+        }
+      }
+
+      if (!newslettersResult.ok) {
+        if (groupsResult.ok) {
+          const msg =
+            newslettersResult.err instanceof GowaError
+              ? newslettersResult.err.message
+              : 'تعذر جلب القنوات';
+          deviceErrors.push({
+            device_id: dev.id,
+            display_name: displayName,
+            message: msg,
+          });
+        }
+      } else {
+        const liveSet = new Set(liveUpdatesResult.map((l) => l.jid));
+        for (const nl of newslettersResult.data) {
+          if (!nl?.id) continue;
+          const subs = nl.thread_metadata?.subscribers_count ?? 0;
+          rawItems.push({
+            kind: 'newsletter',
+            connection_id: deviceConnectionId,
+            device_id: dev.id,
+            device_display_name: displayName,
+            device_state: dev.state,
+            jid: nl.id,
+            name: nl.thread_metadata?.name?.text?.trim() || nl.id,
+            subscribers_count: subs,
+            live_active: liveSet.has(nl.id),
+            newsletter: nl,
+          });
+        }
+      }
+    }),
+  );
+
+  const unreadSummary = getGroupUnreadSummaryForUser(
+    user,
+    targetDevices.map((d) => d.id),
+  );
+  for (const item of rawItems) {
+    if (item.kind === 'group') {
+      const canonicalJid = normalizeDirectoryJid(item.jid);
+      // byKey is keyed by the row's OWN scoped triple: try the item's
+      // routing connection first, then the transitional '' scope where
+      // every legacy writer still stamps its rows.
+      item.unread_count =
+        unreadSummary.byKey.get(
+          scopedChatKey(item.connection_id ?? '', item.device_id, canonicalJid),
+        ) ??
+        unreadSummary.byKey.get(scopedChatKey('', item.device_id, canonicalJid)) ??
+        unreadSummary.byKey.get(
+          scopedChatKey(item.connection_id ?? '', item.device_id, item.jid),
+        ) ??
+        unreadSummary.byKey.get(scopedChatKey('', item.device_id, item.jid)) ??
+        0;
+    }
+  }
+
+  const items = deduplicateUnifiedDirectoryItems(rawItems);
+  items.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+
+  const groupsCount = items.filter((item) => item.kind === 'group').length;
+  const newslettersCount = items.filter((item) => item.kind === 'newsletter').length;
+
+  return {
+    items,
+    groups_count: groupsCount,
+    newsletters_count: newslettersCount,
+    total_unread: unreadSummary.totalUnread,
+    accounts: devices.map((d) => ({
+      id: d.id,
+      display_name: resolveAccountDisplayName(d, aliases),
+      phone_number: d.phone_number ?? null,
+      state: d.state,
+    })),
+    device_errors: deviceErrors,
+  };
 }

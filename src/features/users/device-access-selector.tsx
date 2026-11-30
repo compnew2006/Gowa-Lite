@@ -4,7 +4,9 @@ import type {AssignableAccountSummary} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {
+  deviceAccessKey,
   mergeManualDeviceId,
+  splitDeviceAccessId,
   type DeviceAccessMode,
 } from '@/features/users/device-access-helpers';
 import {useI18n} from '@/lib/i18n';
@@ -40,20 +42,34 @@ export function DeviceAccessSelector({
   const [accountSearch, setAccountSearch] = useState('');
   const [manualId, setManualId] = useState('');
 
-  const knownIds = useMemo(() => new Set(accounts.map((a) => a.id)), [accounts]);
+  // Stage 6 (multi-gateway): checkbox values are scoped
+  // `connection::device` keys — the same device id on two connections is
+  // two distinct rows, grouped under their connection name. A bare id
+  // (saved before stage 6, or typed by hand) matches when it identifies
+  // exactly one account.
+  const knownKeys = useMemo(() => new Set(accounts.map((a) => deviceAccessKey(a))), [accounts]);
+  const bareIdCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const acc of accounts) counts.set(acc.id, (counts.get(acc.id) ?? 0) + 1);
+    return counts;
+  }, [accounts]);
   const combinedAccounts = useMemo<AssignableAccountSummary[]>(() => {
-    const extraIds = selectedIds.filter((id) => !knownIds.has(id));
+    const extraIds = selectedIds.filter((id) => !knownKeys.has(id));
     return [
       ...accounts,
-      ...extraIds.map((id) => ({
-        id,
-        display_name: id,
-        phone_number: null,
-        state: 'disconnected' as const,
-        source: 'cached' as const,
-      })),
+      ...extraIds.map((id) => {
+        const {connectionId, deviceId} = splitDeviceAccessId(id);
+        return {
+          id: deviceId,
+          display_name: deviceId,
+          phone_number: null,
+          state: 'disconnected' as const,
+          source: 'cached' as const,
+          connection_id: connectionId,
+        };
+      }),
     ];
-  }, [accounts, knownIds, selectedIds]);
+  }, [accounts, knownKeys, selectedIds]);
 
   const filteredAccounts = useMemo(() => {
     const q = accountSearch.trim().toLowerCase();
@@ -62,26 +78,53 @@ export function DeviceAccessSelector({
       (acc) =>
         acc.display_name.toLowerCase().includes(q) ||
         acc.id.toLowerCase().includes(q) ||
-        (acc.phone_number ?? '').toLowerCase().includes(q),
+        (acc.phone_number ?? '').toLowerCase().includes(q) ||
+        (acc.connection_name ?? '').toLowerCase().includes(q),
     );
   }, [accountSearch, combinedAccounts]);
 
-  const toggleAccount = (accountId: string) => {
+  const groupedAccounts = useMemo(() => {
+    const groups = new Map<string, {heading: string; accounts: AssignableAccountSummary[]}>();
+    for (const acc of filteredAccounts) {
+      const key = acc.connection_id ?? '';
+      const heading = acc.connection_name || acc.connection_id || t.users.deviceAccessUnknownConnection;
+      const group = groups.get(key) ?? {heading, accounts: []};
+      group.accounts.push(acc);
+      groups.set(key, group);
+    }
+    return [...groups.values()]
+      .map((group) => ({
+        ...group,
+        accounts: [...group.accounts].sort((a, b) =>
+          a.display_name.localeCompare(b.display_name),
+        ),
+      }))
+      .sort((a, b) => a.heading.localeCompare(b.heading));
+  }, [filteredAccounts, t.users.deviceAccessUnknownConnection]);
+
+  const isAccountSelected = (acc: AssignableAccountSummary): boolean => {
+    if (selectedIds.includes(deviceAccessKey(acc))) return true;
+    return (
+      selectedIds.includes(acc.id) && (bareIdCounts.get(acc.id) ?? 0) === 1
+    );
+  };
+
+  const toggleAccount = (acc: AssignableAccountSummary) => {
     if (disabled) return;
     if (mode !== 'specific') {
       onModeChange('specific');
     }
-    const exists = selectedIds.includes(accountId);
-    const next = exists
-      ? selectedIds.filter((id) => id !== accountId)
-      : [...selectedIds, accountId];
+    const key = deviceAccessKey(acc);
+    const next = isAccountSelected(acc)
+      ? selectedIds.filter((id) => id !== key && id !== acc.id)
+      : [...selectedIds, key];
     onChange(next);
   };
 
   const handleSelectAll = () => {
     if (disabled) return;
     onModeChange('specific');
-    onChange(combinedAccounts.map((a) => a.id));
+    onChange(combinedAccounts.map((a) => deviceAccessKey(a)));
   };
 
   const handleClearSelection = () => {
@@ -208,39 +251,46 @@ export function DeviceAccessSelector({
             <p className="text-[11px] text-muted-foreground">{t.users.deviceAccessNoAccounts}</p>
           ) : (
             <div className="grid max-h-44 gap-1 overflow-y-auto pe-1">
-              {filteredAccounts.map((acc) => {
-                const checked = selectedIds.includes(acc.id);
-                const stateLabel =
-                  acc.source === 'cached'
-                    ? t.users.deviceAccessCachedTag
-                    : t.accounts.states[acc.state] || acc.state;
-                return (
-                  <label
-                    key={acc.id}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/40"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={disabled}
-                        onChange={() => toggleAccount(acc.id)}
-                        className="size-3.5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-ring"
-                      />
-                      <span className="truncate font-medium text-foreground">
-                        {acc.display_name}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span dir="ltr" className="font-mono">
-                        {acc.phone_number || acc.id}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{stateLabel}</span>
-                    </span>
-                  </label>
-                );
-              })}
+              {groupedAccounts.map((group) => (
+                <div key={group.heading}>
+                  <p className="px-2 pt-1.5 pb-0.5 text-[11px] font-semibold text-muted-foreground">
+                    {group.heading}
+                  </p>
+                  {group.accounts.map((acc) => {
+                    const checked = isAccountSelected(acc);
+                    const stateLabel =
+                      acc.source === 'cached'
+                        ? t.users.deviceAccessCachedTag
+                        : t.accounts.states[acc.state] || acc.state;
+                    return (
+                      <label
+                        key={deviceAccessKey(acc)}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/40"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleAccount(acc)}
+                            className="size-3.5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-ring"
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {acc.display_name}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span dir="ltr" className="font-mono">
+                            {acc.phone_number || acc.id}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{stateLabel}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           )}
 

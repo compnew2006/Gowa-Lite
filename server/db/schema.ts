@@ -34,6 +34,29 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Phase 2 (multi-gateway): the gateway registry. One row per GOWA
+  -- server; credentials are encrypted with encryptSettingSecret
+  -- (AES-256-GCM, enc:v1:) and are never returned to HTTP clients —
+  -- only has_password / has_webhook_secret flags leave the server.
+  CREATE TABLE IF NOT EXISTS gowa_connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE,
+    url TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    password_enc TEXT NOT NULL DEFAULT '',
+    webhook_secret_enc TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'unknown'
+      CHECK(status IN ('unknown', 'connected', 'connecting', 'unreachable', 'auth_failed', 'disabled')),
+    last_error TEXT NOT NULL DEFAULT '',
+    last_checked_at INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(name)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_gowa_connections_enabled ON gowa_connections(enabled);
+
   CREATE TABLE IF NOT EXISTS user_preferences (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light', 'dark', 'system')),
@@ -42,6 +65,7 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS contact_avatars (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     jid TEXT NOT NULL,
     avatar_url TEXT NOT NULL DEFAULT '',
@@ -49,11 +73,12 @@ db.exec(`
     content_type TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL CHECK(status IN ('ok', 'none')),
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, jid)
+    PRIMARY KEY (connection_id, device_id, jid)
   );
 
   CREATE TABLE IF NOT EXISTS chat_close_ratings (
     closed_event_id INTEGER PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     rated_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -69,17 +94,18 @@ db.exec(`
   );
 
   CREATE UNIQUE INDEX IF NOT EXISTS idx_close_rating_pending_chat
-    ON chat_close_ratings (device_id, chat_jid) WHERE status = 'pending';
+    ON chat_close_ratings (connection_id, device_id, chat_jid) WHERE status = 'pending';
   CREATE INDEX IF NOT EXISTS idx_close_rating_queued
     ON chat_close_ratings (closed_event_id) WHERE status = 'queued';
   CREATE INDEX IF NOT EXISTS idx_close_rating_pending_webhook
     ON chat_close_ratings (chat_jid, expires_at) WHERE status = 'pending';
   CREATE UNIQUE INDEX IF NOT EXISTS idx_close_rating_reply
-    ON chat_close_ratings (device_id, chat_jid, reply_message_id) WHERE reply_message_id IS NOT NULL;
+    ON chat_close_ratings (connection_id, device_id, chat_jid, reply_message_id) WHERE reply_message_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_close_rating_report
-    ON chat_close_ratings (device_id, rated_at DESC) WHERE status = 'rated';
+    ON chat_close_ratings (connection_id, device_id, rated_at DESC) WHERE status = 'rated';
 
   CREATE TABLE IF NOT EXISTS message_reaction_changes (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     message_id TEXT NOT NULL,
@@ -90,13 +116,14 @@ db.exec(`
     is_from_me INTEGER NOT NULL,
     timestamp_ms INTEGER NOT NULL,
     received_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, chat_jid, message_id, actor)
+    PRIMARY KEY (connection_id, device_id, chat_jid, message_id, actor)
   );
 
   CREATE INDEX IF NOT EXISTS idx_message_reaction_changes_expiry
     ON message_reaction_changes (received_at) WHERE is_from_me = 0;
 
   CREATE TABLE IF NOT EXISTS cached_messages (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -119,20 +146,21 @@ db.exec(`
     is_unread_candidate INTEGER NOT NULL DEFAULT 0,
     cached_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, chat_jid, id)
+    PRIMARY KEY (connection_id, device_id, chat_jid, id)
   );
 
   CREATE INDEX IF NOT EXISTS idx_cached_messages_chat_ts
-    ON cached_messages(device_id, chat_jid, timestamp_ms DESC);
+    ON cached_messages(connection_id, device_id, chat_jid, timestamp_ms DESC);
   CREATE INDEX IF NOT EXISTS idx_cached_messages_device_id
-    ON cached_messages(device_id, id);
+    ON cached_messages(connection_id, device_id, id);
   CREATE INDEX IF NOT EXISTS idx_cached_messages_seq
     ON cached_messages(seq DESC);
   CREATE INDEX IF NOT EXISTS idx_cached_messages_unread_active
-    ON cached_messages(device_id, chat_jid, seq, cached_at)
+    ON cached_messages(connection_id, device_id, chat_jid, seq, cached_at)
     WHERE is_from_me = 0 AND is_revoked = 0 AND is_unread_candidate = 1;
 
   CREATE TABLE IF NOT EXISTS chat_sync_state (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     last_message_time TEXT NOT NULL DEFAULT '',
@@ -140,24 +168,26 @@ db.exec(`
     needs_catchup INTEGER NOT NULL DEFAULT 0,
     catchup_prev_ms INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, chat_jid)
+    PRIMARY KEY (connection_id, device_id, chat_jid)
   );
 
   CREATE TABLE IF NOT EXISTS user_chat_read_states (
+    connection_id TEXT NOT NULL DEFAULT '',
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     last_read_seq INTEGER NOT NULL DEFAULT 0,
     last_read_at TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (user_id, device_id, chat_jid)
+    PRIMARY KEY (connection_id, user_id, device_id, chat_jid)
   );
 
   CREATE INDEX IF NOT EXISTS idx_user_chat_read_states_user
-    ON user_chat_read_states(user_id, device_id, chat_jid);
+    ON user_chat_read_states(connection_id, user_id, device_id, chat_jid);
 
   CREATE TABLE IF NOT EXISTS conversation_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     created_by_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -169,7 +199,7 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_conversation_notes_chat
-    ON conversation_notes(device_id, chat_jid, is_pinned DESC, updated_at DESC);
+    ON conversation_notes(connection_id, device_id, chat_jid, is_pinned DESC, updated_at DESC);
 
   -- P2-7: one row per real note content edit (editor + time + before/after).
   -- Pin-only toggles and unchanged-content edits record nothing, so the
@@ -177,6 +207,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS note_edit_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     note_id INTEGER NOT NULL REFERENCES conversation_notes(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     edited_by_id INTEGER NOT NULL,
@@ -207,15 +238,17 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS user_device_access (
+    connection_id TEXT NOT NULL DEFAULT '',
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     device_id TEXT NOT NULL,
-    PRIMARY KEY (user_id, device_id)
+    PRIMARY KEY (connection_id, user_id, device_id)
   );
 
   CREATE INDEX IF NOT EXISTS idx_user_device_access_user
-    ON user_device_access(user_id);
+    ON user_device_access(connection_id, user_id);
 
   CREATE TABLE IF NOT EXISTS chat_assignments (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'open', 'closed')),
@@ -228,16 +261,17 @@ db.exec(`
     cached_title TEXT NOT NULL DEFAULT '',
     last_activity_ms INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, chat_jid)
+    PRIMARY KEY (connection_id, device_id, chat_jid)
   );
 
   CREATE INDEX IF NOT EXISTS idx_chat_assignments_status_owner
     ON chat_assignments(status, assigned_user_id, last_activity_ms DESC);
   CREATE INDEX IF NOT EXISTS idx_chat_assignments_status_device_activity
-    ON chat_assignments(status, device_id, last_activity_ms DESC);
+    ON chat_assignments(connection_id, status, device_id, last_activity_ms DESC);
 
   CREATE TABLE IF NOT EXISTS chat_lifecycle_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     event_type TEXT NOT NULL,
@@ -251,9 +285,10 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_chat_lifecycle_events_chat
-    ON chat_lifecycle_events(device_id, chat_jid, id ASC);
+    ON chat_lifecycle_events(connection_id, device_id, chat_jid, id ASC);
 
   CREATE TABLE IF NOT EXISTS chat_device_states (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     is_pinned INTEGER NOT NULL DEFAULT 0,
@@ -264,24 +299,25 @@ db.exec(`
     cleared_before_ms INTEGER NOT NULL DEFAULT 0,
     deleted_before_ms INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (device_id, chat_jid)
+    PRIMARY KEY (connection_id, device_id, chat_jid)
   );
 
   CREATE INDEX IF NOT EXISTS idx_chat_device_states_pinned
-    ON chat_device_states(device_id, is_pinned DESC, pinned_at_ms DESC);
+    ON chat_device_states(connection_id, device_id, is_pinned DESC, pinned_at_ms DESC);
 
   CREATE TABLE IF NOT EXISTS user_chat_preferences (
+    connection_id TEXT NOT NULL DEFAULT '',
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     is_favourite INTEGER NOT NULL DEFAULT 0,
     muted_until_ms INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (user_id, device_id, chat_jid)
+    PRIMARY KEY (connection_id, user_id, device_id, chat_jid)
   );
 
   CREATE INDEX IF NOT EXISTS idx_user_chat_prefs_user
-    ON user_chat_preferences(user_id, is_favourite, muted_until_ms);
+    ON user_chat_preferences(connection_id, user_id, is_favourite, muted_until_ms);
 
   CREATE TABLE IF NOT EXISTS chat_lists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -296,28 +332,32 @@ db.exec(`
     ON chat_lists(user_id, id ASC);
 
   CREATE TABLE IF NOT EXISTS chat_list_items (
+    connection_id TEXT NOT NULL DEFAULT '',
     list_id INTEGER NOT NULL REFERENCES chat_lists(id) ON DELETE CASCADE,
     device_id TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
     added_at INTEGER NOT NULL,
-    PRIMARY KEY (list_id, device_id, chat_jid)
+    PRIMARY KEY (connection_id, list_id, device_id, chat_jid)
   );
 
   CREATE INDEX IF NOT EXISTS idx_chat_list_items_chat
-    ON chat_list_items(device_id, chat_jid);
+    ON chat_list_items(connection_id, device_id, chat_jid);
 
   CREATE TABLE IF NOT EXISTS device_daily_reset_settings (
-    device_id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 0,
     reset_hour INTEGER NOT NULL DEFAULT 2 CHECK(reset_hour BETWEEN 0 AND 23),
     timezone TEXT NOT NULL DEFAULT '',
     last_run_date TEXT NOT NULL DEFAULT '',
     last_run_at TEXT,
     last_reset_count INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (connection_id, device_id)
   );
 
   CREATE TABLE IF NOT EXISTS call_auto_reject_logs (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     call_id TEXT NOT NULL,
     caller_jid TEXT NOT NULL,
@@ -327,19 +367,21 @@ db.exec(`
     reply_message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (device_id, call_id)
+    PRIMARY KEY (connection_id, device_id, call_id)
   );
 
   CREATE INDEX IF NOT EXISTS idx_call_auto_reject_logs_device
-    ON call_auto_reject_logs(device_id, created_at_ms DESC);
+    ON call_auto_reject_logs(connection_id, device_id, created_at_ms DESC);
 
   CREATE TABLE IF NOT EXISTS schedule_ownership (
-    schedule_id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
+    schedule_id TEXT NOT NULL,
     device_id TEXT NOT NULL,
     created_by_user_id INTEGER NOT NULL,
     created_by_name TEXT NOT NULL DEFAULT '',
     chat_jid TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (connection_id, schedule_id)
   );
 
   CREATE INDEX IF NOT EXISTS idx_schedule_ownership_creator
@@ -364,17 +406,20 @@ db.exec(`
   -- JSON array of 1-4 variants; business_hour_windows holds one row per
   -- flexible window (days JSON, start/end HH:MM, end may be 24:00).
   CREATE TABLE IF NOT EXISTS device_business_settings (
-    device_id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 0,
     utc_offset_min INTEGER NOT NULL DEFAULT 180,
     away_messages TEXT NOT NULL DEFAULT '[]',
     min_delay_min INTEGER NOT NULL DEFAULT 2,
     max_delay_min INTEGER NOT NULL DEFAULT 5,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (connection_id, device_id)
   );
 
   CREATE TABLE IF NOT EXISTS business_hour_windows (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     days TEXT NOT NULL DEFAULT '[]',
     start_time TEXT NOT NULL,
@@ -382,23 +427,25 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_business_hour_windows_device
-    ON business_hour_windows(device_id);
+    ON business_hour_windows(connection_id, device_id);
 
   -- One row per (device, customer): last_sent_at is set at schedule time
   -- (the 12h cooldown is reserved when the reply is scheduled, not when
   -- it fires) and refreshed at send time; last_variant_idx drives the
   -- no-immediate-repeat rotation (-1 = nothing sent yet).
   CREATE TABLE IF NOT EXISTS away_reply_log (
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     jid TEXT NOT NULL,
     last_sent_at INTEGER NOT NULL,
     last_variant_idx INTEGER NOT NULL DEFAULT -1,
-    PRIMARY KEY (device_id, jid)
+    PRIMARY KEY (connection_id, device_id, jid)
   );
 
   -- One row per scheduled away reply; deleted after send or cancel.
   CREATE TABLE IF NOT EXISTS pending_away_replies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL,
     jid TEXT NOT NULL,
     scheduled_at INTEGER NOT NULL,
@@ -406,7 +453,7 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_pending_away_replies_device_jid
-    ON pending_away_replies(device_id, jid);
+    ON pending_away_replies(connection_id, device_id, jid);
   CREATE INDEX IF NOT EXISTS idx_pending_away_replies_scheduled
     ON pending_away_replies(scheduled_at);
 `);

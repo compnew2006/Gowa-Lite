@@ -199,8 +199,19 @@ export function inferForwardMimeType(
   return 'application/octet-stream';
 }
 
-export function resolveAccountDisplayName(device: GowaDevice, aliases: Record<string, string>): string {
+/**
+ * Phase 5 (multi-gateway): with a connectionId the alias is looked up
+ * scoped to that connection first (`connection::device`), then bare
+ * (legacy). Without it the lookup stays bare, exactly as before.
+ */
+export function resolveAccountDisplayName(
+  device: GowaDevice,
+  aliases: Record<string, string>,
+  connectionId = '',
+): string {
+  const scoped = connectionId ? aliases[`${connectionId}::${device.id}`] : undefined;
   return (
+    scoped ||
     aliases[device.id] ||
     device.display_name?.trim() ||
     device.phone_number?.trim() ||
@@ -287,8 +298,12 @@ export function handleUpstreamGowaEvent(
 ): ChatLifecycleWsPayload | null {
   if (!deviceId) return null;
   const code = (event.code || '').toUpperCase();
+  // Stage 6 (F1): the connection is stamped on the event by the relay
+  // (WS) or the webhook route — never inferred from the payload. Every
+  // write below is scoped to it; '' is the pre-migration scope only.
+  const connectionId = event.connection_id ?? '';
   if (isCallOfferEventCode(code)) {
-    void handleIncomingCallOffer(deviceId, event.result, onLifecycleEvent);
+    void handleIncomingCallOffer(deviceId, event.result, onLifecycleEvent, connectionId);
     return null;
   }
   const resultObj = asRecord(event.result);
@@ -345,11 +360,12 @@ export function handleUpstreamGowaEvent(
       new Date().toISOString();
 
     if (revokedId && chatJid && !isNewsletterJid(chatJid) && !isStatusBroadcastJid(chatJid)) {
-      markCachedMessageRevoked(deviceId, revokedId, {chatJid, revokedBy, revokedAt});
+      markCachedMessageRevoked(deviceId, revokedId, {chatJid, revokedBy, revokedAt, connectionId});
       onLifecycleEvent?.({
         code: 'MESSAGE_REVOKED',
         message: 'revoked',
         device_id: deviceId,
+        ...(connectionId ? {connection_id: connectionId} : {}),
         result: {
           device_id: deviceId,
           chat_jid: chatJid,
@@ -412,21 +428,23 @@ export function handleUpstreamGowaEvent(
       ? captureChatCloseRating(deviceId, chatJid, {
         id, text: msg.content, mediaType: msg.media_type,
         timestampMs: parseTimestampMs(timestamp), replyToId: repliedToId || undefined,
-      }, msg.sender_display_name)
+      }, msg.sender_display_name, connectionId)
       : undefined;
-    upsertCachedMessages(deviceId, chatJid, [msg], {markUnreadCandidate: !rating});
+    upsertCachedMessages(deviceId, chatJid, [msg], {markUnreadCandidate: !rating, connectionId});
     if (rating) {
       onRatingConsumed?.();
-      if (rating === 'recorded') onLifecycleEvent?.(buildCloseRatingUpdatedEvent(deviceId));
+      if (rating === 'recorded') onLifecycleEvent?.(buildCloseRatingUpdatedEvent(deviceId, connectionId));
       return null;
     }
-    syncChatWatermarks([{device_id: deviceId, chat_jid: chatJid, last_message_time: timestamp}]);
+    syncChatWatermarks([{device_id: deviceId, chat_jid: chatJid, last_message_time: timestamp}], {connectionId});
 
     if (!isFromMe && !isStatusBroadcastJid(chatJid) && !isGroupJid(chatJid)) {
       const lifecyclePayload = handleIncomingCustomerMessageLifecycle(
         deviceId,
         chatJid,
         parseTimestampMs(timestamp),
+        undefined,
+        connectionId,
       );
       if (lifecyclePayload) {
         onLifecycleEvent?.(lifecyclePayload);
@@ -465,7 +483,7 @@ export function handleUpstreamGowaEvent(
       // gateway can deliver the same edit twice (WS + webhook), so record
       // only when the cached content actually changes — a replay of the
       // same text is not a new event.
-      const cachedBeforeEdit = getCachedMessage(deviceId, chatJid, id);
+      const cachedBeforeEdit = getCachedMessage(deviceId, chatJid, id, connectionId);
       const isReplay =
         cachedBeforeEdit !== null && (cachedBeforeEdit.content ?? '') === editedBody;
       if (!isReplay) {
@@ -476,6 +494,7 @@ export function handleUpstreamGowaEvent(
         recordChatActionEvent({
           deviceId,
           chatJid,
+          connectionId,
           eventType: 'message_edited',
           actorUserId: null,
           actorName: editorName || '',
@@ -508,7 +527,7 @@ export function handleUpstreamGowaEvent(
             ? {}
             : {is_edited: true, edited_at: timestamp || new Date().toISOString()}),
         },
-      ]);
+      ], {connectionId});
     }
   }
   return null;

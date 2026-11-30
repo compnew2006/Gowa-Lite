@@ -24,6 +24,7 @@ import {
   type UserRole,
 } from '../db.ts';
 import {probeGowa, validateGowaUrl} from '../gowa-client.ts';
+import {resolveDefaultConnectionId} from '../services/gateway-binding.ts';
 import {
   getUserCloseRatings,
   listUsersCloseRatingSummaries,
@@ -44,6 +45,7 @@ import {
   hasPermissionKey,
   isAdminSubject,
   normalizeDeviceIdsInput,
+  parseDeviceAccessEntry,
 } from '../rbac.ts';
 import {AuthRateLimiter, canReuseSavedGowaCredentials, getClientIp} from '../security.ts';
 import type {AuthedRequest} from '../types.ts';
@@ -59,6 +61,41 @@ import {
   updateUserSchema,
 } from '../validation/schemas.ts';
 import {issueWsTicket, type GowaWsBridge} from '../ws-bridge.ts';
+import type {PublicUser} from '../db.ts';
+
+/**
+ * Stage 6 convergence (3c): a non-admin grant of device access is
+ * pair-based. A bare device id would be stamped to the FIRST connection
+ * by createUser/updateUser, so a granter holding (B,d1) only could hand
+ * out (A,d1) — an escalation across connections. Every granted id must
+ * therefore carry its connection (`connection::device`, else 400), and
+ * a device-restricted granter must hold the exact pair (else 403).
+ * Unrestricted granters pass the hold check by construction
+ * (hasDeviceAccess is true for them) — only the pair requirement bites.
+ */
+function nonAdminDeviceGrantError(
+  granter: PublicUser,
+  deviceIds: string[],
+): {status: number; code: string; message: string} | null {
+  for (const id of deviceIds) {
+    const pair = parseDeviceAccessEntry(id);
+    if (!pair.connectionId) {
+      return {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'حدد الاتصال لكل حساب واتساب (بصيغة connection::device)',
+      };
+    }
+    if (!hasDeviceAccess(granter, pair.deviceId, pair.connectionId)) {
+      return {
+        status: 403,
+        code: 'DEVICE_FORBIDDEN',
+        message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
+      };
+    }
+  }
+  return null;
+}
 
 export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
   const router = createApiRouter();
@@ -123,6 +160,7 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
       username,
       password,
       gowa_url: gowaUrl,
+      gowa_name: gowaName,
       gowa_username: gowaUsername,
       gowa_password: gowaPassword,
     } = parsedSetup;
@@ -131,7 +169,7 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
 
     try {
       const session = initializeFirstAdmin({
-        username, displayName, password, passwordHashOverride, gowaUrl, gowaUsername, gowaPassword,
+        username, displayName, password, passwordHashOverride, gowaUrl, gowaName, gowaUsername, gowaPassword,
       });
       if (!session) {
         authRateLimiter.recordFailure(clientIp);
@@ -146,7 +184,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
       setSessionCookie(req, res, session.token);
 
       if (gowaUrl) {
-        wsBridge.resetAndReconnect();
+        // Phase 4: setup creates the first connection — reset that one
+        // connection only, never the (empty) global relay set.
+        wsBridge.resetConnection(resolveDefaultConnectionId());
       }
 
       res.status(201).json({
@@ -345,17 +385,19 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
           });
           return;
         }
-        if (req.user!.allowed_device_ids.length > 0) {
-          if (
-            allowedDeviceIds.length === 0 ||
-            allowedDeviceIds.some((id) => !hasDeviceAccess(req.user!, id))
-          ) {
-            res.status(403).json({
-              code: 'DEVICE_FORBIDDEN',
-              message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
-            });
+        if (allowedDeviceIds.length > 0) {
+          const grantError = nonAdminDeviceGrantError(req.user!, allowedDeviceIds);
+          if (grantError) {
+            res.status(grantError.status).json({code: grantError.code, message: grantError.message});
             return;
           }
+        }
+        if (req.user!.allowed_device_ids.length > 0 && allowedDeviceIds.length === 0) {
+          res.status(403).json({
+            code: 'DEVICE_FORBIDDEN',
+            message: 'لا يمكنك منح وصول لحسابات واتساب غير مصرح لك بها',
+          });
+          return;
         }
       }
 
@@ -468,10 +510,17 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
           handleRouteError(res, err);
           return;
         }
-        if (!isAdminSubject(req.user!) && req.user!.allowed_device_ids.length > 0) {
+        if (!isAdminSubject(req.user!)) {
+          if (nextAllowedDeviceIds.length > 0) {
+            const grantError = nonAdminDeviceGrantError(req.user!, nextAllowedDeviceIds);
+            if (grantError) {
+              res.status(grantError.status).json({code: grantError.code, message: grantError.message});
+              return;
+            }
+          }
           if (
-            nextAllowedDeviceIds.length === 0 ||
-            nextAllowedDeviceIds.some((id) => !hasDeviceAccess(req.user!, id))
+            req.user!.allowed_device_ids.length > 0 &&
+            nextAllowedDeviceIds.length === 0
           ) {
             res.status(403).json({
               code: 'DEVICE_FORBIDDEN',
@@ -575,6 +624,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     },
   );
 
+  // @deprecated Single-gateway route — use GET /api/settings/gateways.
+  // Kept for compatibility; removed in a later cleanup once no caller
+  // remains (specs/migration.md).
   router.get('/api/settings/gowa', requireAuth, requirePermission('settings', 'read'), (_req, res) => {
     const config = getGowaConfig();
     res.json({
@@ -588,6 +640,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     });
   });
 
+  // @deprecated Single-gateway route — use POST/PATCH /api/settings/gateways.
+  // Kept for compatibility; removed in a later cleanup once no caller
+  // remains (specs/migration.md).
   router.put('/api/settings/gowa', requireAuth, requirePermission('settings', 'write'), (req, res) => {
     try {
       const body = parseSchema(updateGowaSettingsSchema, req.body ?? {});
@@ -610,7 +665,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
         username,
         password,
       });
-      wsBridge.resetAndReconnect();
+      // Phase 4: the legacy single-gateway settings edit the first
+      // (migrated) connection — reset that connection only.
+      wsBridge.resetConnection(resolveDefaultConnectionId());
 
       const updated = getGowaConfig();
       res.json({
@@ -627,6 +684,9 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     }
   });
 
+  // @deprecated Single-gateway route — use POST /api/settings/gateways/test
+  // (no id) or POST /api/settings/gateways/:id/test. Kept for
+  // compatibility; removed in a later cleanup once no caller remains.
   router.post(
     '/api/settings/gowa/test',
     requireAuth,

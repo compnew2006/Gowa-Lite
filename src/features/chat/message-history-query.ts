@@ -33,9 +33,9 @@ function computeNextMessagePageParam(
   return loadedCount;
 }
 
-export function messageHistoryOptions(deviceId: string, jid: string, search = '', mediaOnly = false) {
+export function messageHistoryOptions(connectionId: string, deviceId: string, jid: string, search = '', mediaOnly = false) {
   return infiniteQueryOptions({
-    queryKey: messageQueryKeys.history(deviceId, jid, search, mediaOnly),
+    queryKey: messageQueryKeys.history(connectionId, deviceId, jid, search, mediaOnly),
     initialPageParam: 0,
     queryFn: ({pageParam, signal}) =>
       getUnifiedChatMessages(deviceId, jid, {

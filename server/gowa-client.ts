@@ -2,7 +2,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import {getGowaConfig, type GowaConfig} from './db.ts';
+import {getGowaConfig, getGowaConnectionWithCredentials, type GowaConfig} from './db.ts';
 import {GowaError} from './errors.ts';
 
 export {GowaError};
@@ -178,6 +178,13 @@ function buildAuthHeader(config: GowaConfig): string | null {
   return `Basic ${encoded}`;
 }
 
+/**
+ * @deprecated Single-gateway compatibility only — new code routes by
+ * connection id (resolveConnectionConfig) and passes `connectionId` to
+ * gowaFetch/gowaFetchRaw/gowaFetchBinary. Kept for the probe/migration
+ * paths, which use candidate values directly, and as the read behind
+ * the transitional connection id '' (see resolveConnectionConfig).
+ */
 export function resolveSafeGowaConfig(override?: Partial<GowaConfig>): GowaConfig {
   const base = getGowaConfig();
   const merged: GowaConfig = {
@@ -194,6 +201,81 @@ export function resolveSafeGowaConfig(override?: Partial<GowaConfig>): GowaConfi
 
 const MAX_GOWA_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_GOWA_ASSET_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Phase 3 (multi-gateway) — resolve one named connection to the
+ * config a gateway call runs with: read the row, decrypt the
+ * password server-side, validate the URL. Pure registry read — no
+ * network request, so a disabled connection fails before any fetch.
+ *
+ * - Unknown id → 404 CONNECTION_NOT_FOUND.
+ * - Disabled connection → 503 CONNECTION_DISABLED.
+ * - '' (the transitional id, TRANSITIONAL_CONNECTION_ID) → the legacy
+ *   single-gateway config (`getGowaConfig()`: legacy keys, else the
+ *   first enabled registry connection, else env bootstrap values).
+ *   '' is never a real registry id (UUIDs), so it cannot collide with
+ *   a row; it is the pre-migration single gateway by definition.
+ * Errors carry `connectionId` (see GowaError) for server-side logging;
+ * handleRouteError never serializes it to HTTP responses.
+ */
+export function resolveConnectionConfig(connectionId: string): GowaConfig {
+  const clean = connectionId.trim();
+  if (!clean) {
+    const legacy = getGowaConfig();
+    if (!legacy.url) {
+      throw new GowaError(503, 'GOWA_NOT_CONFIGURED', 'لم يتم إعداد عنوان خادم gowa بعد');
+    }
+    return {...legacy, url: validateGowaUrl(legacy.url)};
+  }
+  const conn = getGowaConnectionWithCredentials(clean);
+  if (!conn) {
+    throw new GowaError(404, 'CONNECTION_NOT_FOUND', `الاتصال ${clean} غير موجود`, undefined, clean);
+  }
+  if (!conn.enabled) {
+    throw new GowaError(503, 'CONNECTION_DISABLED', `الاتصال «${conn.name}» معطّل`, undefined, clean);
+  }
+  if (!conn.url) {
+    throw new GowaError(503, 'GOWA_NOT_CONFIGURED', 'لم يتم إعداد عنوان خادم gowa بعد', undefined, clean);
+  }
+  return {
+    url: validateGowaUrl(conn.url),
+    username: conn.username,
+    password: conn.password,
+  };
+}
+
+interface FetchConfigOptions {
+  configOverride?: Partial<GowaConfig>;
+  connectionId?: string;
+}
+
+/**
+ * Which config one fetch runs with. Precedence: an explicit named
+ * `connectionId` wins (the auditable route); a raw `configOverride`
+ * is used only without one (probe/migration candidate values); with
+ * neither, the legacy global read applies (probe/migration only —
+ * every production call site passes a connection by phase 3).
+ */
+function resolveFetchConfig(
+  options?: FetchConfigOptions,
+): {config: GowaConfig; connectionId?: string} {
+  const connectionId = options?.connectionId?.trim();
+  if (connectionId) {
+    return {config: resolveConnectionConfig(connectionId), connectionId};
+  }
+  if (options?.configOverride !== undefined) {
+    return {config: resolveSafeGowaConfig(options.configOverride)};
+  }
+  return {config: resolveSafeGowaConfig()};
+}
+
+/** Stamp the routed connection on an error that does not carry one yet. */
+function stampConnectionId(err: unknown, connectionId?: string): unknown {
+  if (connectionId && err instanceof GowaError && err.connectionId === undefined) {
+    err.connectionId = connectionId;
+  }
+  return err;
+}
 
 async function fetchGowaResponse(
   url: URL, init: RequestInit, timeoutMs: number, maxBytes: number, readErrorBody: boolean,
@@ -239,19 +321,18 @@ async function fetchGowaResponse(
   }
 }
 
-export async function gowaFetch<T>(
+async function gowaFetchWithConfig<T>(
   routePath: string,
+  config: GowaConfig,
   options?: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     deviceId?: string;
     query?: Record<string, string | number | boolean | undefined>;
     body?: unknown;
     formData?: FormData;
-    configOverride?: Partial<GowaConfig>;
     timeoutMs?: number;
   },
 ): Promise<T> {
-  const config = resolveSafeGowaConfig(options?.configOverride);
   const url = new URL(`${config.url}${routePath.startsWith('/') ? routePath : `/${routePath}`}`);
   if (options?.query) {
     for (const [key, value] of Object.entries(options.query)) {
@@ -335,15 +416,48 @@ export async function gowaFetch<T>(
   return parsed.results as T;
 }
 
-export async function gowaFetchRaw(
+/**
+ * Phase 3 (multi-gateway): `connectionId` routes the call to one named
+ * connection (resolved via resolveConnectionConfig); `configOverride`
+ * keeps the raw candidate-values form for the probe/migration paths.
+ * When both are given, the named connection wins. Errors thrown here
+ * carry `connectionId` when the call was routed to one.
+ */
+export async function gowaFetch<T>(
   routePath: string,
+  options?: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    deviceId?: string;
+    query?: Record<string, string | number | boolean | undefined>;
+    body?: unknown;
+    formData?: FormData;
+    configOverride?: Partial<GowaConfig>;
+    connectionId?: string;
+    timeoutMs?: number;
+  },
+): Promise<T> {
+  let resolved: {config: GowaConfig; connectionId?: string};
+  try {
+    resolved = resolveFetchConfig(options);
+  } catch (err) {
+    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+  }
+  try {
+    return await gowaFetchWithConfig<T>(routePath, resolved.config, options);
+  } catch (err) {
+    throw stampConnectionId(err, resolved.connectionId);
+  }
+}
+
+async function gowaFetchRawWithConfig(
+  routePath: string,
+  config: GowaConfig,
   options?: {
     deviceId?: string;
     query?: Record<string, string | number | boolean | undefined>;
     timeoutMs?: number;
   },
 ): Promise<{contentType: string; buffer: Buffer; filename?: string}> {
-  const config = resolveSafeGowaConfig();
   const url = new URL(`${config.url}${routePath.startsWith('/') ? routePath : `/${routePath}`}`);
   if (options?.query) {
     for (const [key, value] of Object.entries(options.query)) {
@@ -378,11 +492,38 @@ export async function gowaFetchRaw(
   };
 }
 
-export async function gowaFetchBinary(
+/**
+ * Phase 3 (multi-gateway): same routing options as gowaFetch —
+ * `connectionId` (named connection wins) or raw `configOverride`.
+ */
+export async function gowaFetchRaw(
+  routePath: string,
+  options?: {
+    deviceId?: string;
+    query?: Record<string, string | number | boolean | undefined>;
+    configOverride?: Partial<GowaConfig>;
+    connectionId?: string;
+    timeoutMs?: number;
+  },
+): Promise<{contentType: string; buffer: Buffer; filename?: string}> {
+  let resolved: {config: GowaConfig; connectionId?: string};
+  try {
+    resolved = resolveFetchConfig(options);
+  } catch (err) {
+    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+  }
+  try {
+    return await gowaFetchRawWithConfig(routePath, resolved.config, options);
+  } catch (err) {
+    throw stampConnectionId(err, resolved.connectionId);
+  }
+}
+
+async function gowaFetchBinaryWithConfig(
   relativeOrAppPath: string,
+  config: GowaConfig,
   options?: {deviceId?: string},
 ): Promise<{contentType: string; buffer: Buffer; filename?: string}> {
-  const config = resolveSafeGowaConfig();
   const raw = relativeOrAppPath.trim();
   if (!raw) {
     throw new GowaError(400, 'INVALID_ASSET_PATH', 'مسار الملف فارغ');
@@ -428,6 +569,29 @@ export async function gowaFetchBinary(
     buffer,
     filename: pathFromUrl(targetUrl.pathname),
   };
+}
+
+/**
+ * Phase 3 (multi-gateway): same routing options as gowaFetch. The
+ * origin check runs against the ROUTED connection's origin — an asset
+ * URL from another connection's gateway is rejected before any fetch,
+ * even when the global config points at that other gateway.
+ */
+export async function gowaFetchBinary(
+  relativeOrAppPath: string,
+  options?: {deviceId?: string; configOverride?: Partial<GowaConfig>; connectionId?: string},
+): Promise<{contentType: string; buffer: Buffer; filename?: string}> {
+  let resolved: {config: GowaConfig; connectionId?: string};
+  try {
+    resolved = resolveFetchConfig(options);
+  } catch (err) {
+    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+  }
+  try {
+    return await gowaFetchBinaryWithConfig(relativeOrAppPath, resolved.config, options);
+  } catch (err) {
+    throw stampConnectionId(err, resolved.connectionId);
+  }
 }
 
 function pathFromUrl(p: string): string | undefined {

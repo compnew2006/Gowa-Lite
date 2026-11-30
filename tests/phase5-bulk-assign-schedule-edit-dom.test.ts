@@ -201,7 +201,7 @@ describe('P2-8 BulkAssignDialog', () => {
         },
       }),
       (client) => {
-        client.setQueryData(['assignable-agents', 'dev-alpha'], [agentSara, agentOmar]);
+        client.setQueryData(['assignable-agents', '', 'dev-alpha'], [agentSara, agentOmar]);
       },
     );
     await flushTimers();
@@ -238,8 +238,8 @@ describe('P2-8 BulkAssignDialog', () => {
         onConfirm: () => undefined,
       }),
       (client) => {
-        client.setQueryData(['assignable-agents', 'dev-alpha'], [agentSara, agentOmar]);
-        client.setQueryData(['assignable-agents', 'dev-beta'], [agentOmar]);
+        client.setQueryData(['assignable-agents', '', 'dev-alpha'], [agentSara, agentOmar]);
+        client.setQueryData(['assignable-agents', '', 'dev-beta'], [agentOmar]);
       },
     );
     await flushTimers();

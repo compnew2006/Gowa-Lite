@@ -1,4 +1,5 @@
 import {useCallback, useRef} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQueryClient, type InfiniteData} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -62,7 +63,7 @@ export function useMessageActions({
       pendingKey: string;
     }) => sendUnifiedMessageReaction(deviceId, chatJid, messageId, emoji),
     onMutate: async ({deviceId, chatJid, messageId, emoji}) => {
-      const queryKey = messageQueryKeys.chat(deviceId, chatJid);
+      const queryKey = messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid);
       await queryClient.cancelQueries({queryKey});
       const previous = queryClient.getQueriesData<InfiniteData<MessagesPage>>({queryKey});
       const optimistic = {emoji, sender_jid: deviceId, is_from_me: true, timestamp: new Date().toISOString()};
@@ -98,7 +99,7 @@ export function useMessageActions({
   const revokeMutation = useMutation({
     mutationFn: (messageId: string) => revokeUnifiedMessage(chat.device_id, chat.jid, messageId),
     onMutate: async (messageId) => {
-      const queryKey = messageQueryKeys.chat(chat.device_id, chat.jid);
+      const queryKey = messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid);
       await queryClient.cancelQueries({queryKey});
       const previous = queryClient.getQueriesData<InfiniteData<MessagesPage>>({queryKey});
       const revokedAt = new Date().toISOString();
@@ -135,7 +136,7 @@ export function useMessageActions({
     },
     onSettled: () => {
       void queryClient.invalidateQueries({
-        queryKey: messageQueryKeys.chat(chat.device_id, chat.jid),
+        queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
       });
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
     },

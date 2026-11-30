@@ -1,23 +1,12 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowRight,
-  Camera,
-  Check,
-  Copy,
-  Download,
-  Link2,
   Lock,
   LogOut,
   Megaphone,
-  RefreshCw,
-  ShieldCheck,
-  ShieldMinus,
-  Trash2,
-  UserCheck,
-  UserPlus,
-  UserX,
 } from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
@@ -41,18 +30,16 @@ import type {UnifiedChat, UnifiedGroupItem} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
-import {Input} from '@/components/ui/input';
-import {Label} from '@/components/ui/label';
-import {Skeleton} from '@/components/ui/skeleton';
-import {Switch} from '@/components/ui/switch';
 import {accountDotTone, shortAccountWidgetLabel} from '@/features/accounts/account-display';
 import {MessageView} from '@/features/chat/message-view';
+import {GroupOverviewPanel} from '@/features/groups/group-overview-panel';
+import {GroupParticipantsPanel} from '@/features/groups/group-participants-panel';
+import {GroupSettingsPanel} from '@/features/groups/group-settings-panel';
 import {copyTextWithFallback} from '@/lib/clipboard';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
 import {buildGroupDeepLink} from '@/lib/deep-links';
-import {parseParticipantsList} from '@/lib/participants';
 import {cn} from '@/lib/utils';
 import {hasUserPermission, useAuthStore} from '@/stores/auth';
 
@@ -82,7 +69,6 @@ export function GroupWorkspacePanel({
   const [addParticipantsRaw, setAddParticipantsRaw] = useState('');
   const [nameInput, setNameInput] = useState('');
   const [topicInput, setTopicInput] = useState('');
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const infoQuery = useQuery({
     queryKey: ['group-info', deviceId, groupId],
@@ -293,7 +279,7 @@ export function GroupWorkspacePanel({
         to: buildGroupDeepLink(deviceId, groupId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, deviceId, groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -449,7 +435,7 @@ export function GroupWorkspacePanel({
       {tab === 'messages' ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <MessageView
-            key={`${deviceId}::${groupId}`}
+            key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, deviceId, groupId)}
             chat={groupAsChat}
             embeddedInGroup
           />
@@ -458,409 +444,66 @@ export function GroupWorkspacePanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto max-w-3xl space-y-5">
           {tab === 'overview' && (
-            <>
-              <dl className="divide-y divide-border rounded-xl border border-border bg-card text-xs">
-                <div className="flex items-center justify-between gap-4 px-4 py-3">
-                  <dt className="text-muted-foreground">{t.groups.groupIdLabel}</dt>
-                  <dd className="truncate font-mono text-foreground" dir="ltr">
-                    {activeGroup.JID}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3">
-                  <dt className="text-muted-foreground">{t.groups.ownerLabel}</dt>
-                  <dd className="truncate font-mono text-foreground" dir="ltr">
-                    {activeGroup.OwnerJID || '—'}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3">
-                  <dt className="text-muted-foreground">{t.groups.tabParticipants}</dt>
-                  <dd className="font-semibold tabular-nums text-foreground">
-                    {t.groups.membersCount(memberCount)}
-                  </dd>
-                </div>
-                {activeGroup.Topic && (
-                  <div className="px-4 py-3">
-                    <dt className="text-muted-foreground">{t.groups.topicLabel}</dt>
-                    <dd className="mt-1.5 whitespace-pre-wrap text-foreground">
-                      {activeGroup.Topic}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-
-              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    {t.groups.inviteLinkSection}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={inviteLinkMutation.isPending}
-                      onClick={() => inviteLinkMutation.mutate(false)}
-                    >
-                      <Link2 className="size-3.5" />
-                      <span>{t.groups.loadInviteLink}</span>
-                    </Button>
-                    {canManageGroups && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={inviteLinkMutation.isPending}
-                        onClick={() => inviteLinkMutation.mutate(true)}
-                      >
-                        <RefreshCw className="size-3.5" />
-                        <span>{t.groups.resetInviteLink}</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {inviteLink && (
-                  <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
-                      dir="ltr"
-                    >
-                      {inviteLink}
-                    </span>
-                    <Button variant="ghost" size="sm" onClick={handleCopyInviteLink}>
-                      {copiedLink ? (
-                        <Check className="size-3.5 text-live" />
-                      ) : (
-                        <Copy className="size-3.5" />
-                      )}
-                      <span>{copiedLink ? t.groups.copiedLink : t.groups.copyLink}</span>
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </>
+            <GroupOverviewPanel
+              activeGroup={activeGroup}
+              memberCount={memberCount}
+              inviteLink={inviteLink}
+              copiedLink={copiedLink}
+              canManageGroups={canManageGroups}
+              isInvitePending={inviteLinkMutation.isPending}
+              onLoadInviteLink={() => inviteLinkMutation.mutate(false)}
+              onResetInviteLink={() => inviteLinkMutation.mutate(true)}
+              onCopyInviteLink={handleCopyInviteLink}
+            />
           )}
 
           {tab === 'participants' && (
-            <>
-              {canManageGroups && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const parsed = parseParticipantsList(addParticipantsRaw);
-                    if (parsed.length === 0) return;
-                    participantActionMutation.mutate({action: 'add', participants: parsed});
-                  }}
-                  className="space-y-2.5 rounded-xl border border-border bg-card p-4"
-                >
-                  <Label htmlFor="add-members-input">{t.groups.addParticipantsTitle}</Label>
-                  <div className="flex flex-wrap items-start gap-2">
-                    <textarea
-                      id="add-members-input"
-                      rows={2}
-                      dir="ltr"
-                      value={addParticipantsRaw}
-                      onChange={(e) => setAddParticipantsRaw(e.target.value)}
-                      placeholder={t.groups.addParticipantsPlaceholder}
-                      className="min-w-[200px] flex-1 rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={
-                        participantActionMutation.isPending ||
-                        parseParticipantsList(addParticipantsRaw).length === 0
-                      }
-                    >
-                      <UserPlus className="size-3.5" />
-                      <span>{t.groups.addParticipantsBtn}</span>
-                    </Button>
-                  </div>
-                </form>
-              )}
-
-              <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold tabular-nums text-foreground">
-                    {t.groups.membersCount(participantList.length || memberCount)}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={exportCsvMutation.isPending}
-                    onClick={() => exportCsvMutation.mutate()}
-                  >
-                    <Download className="size-3.5" />
-                    <span>{t.groups.exportCsv}</span>
-                  </Button>
-                </div>
-
-                {participantsQuery.isLoading ? (
-                  <div className="space-y-2">
-                    {[0, 1, 2].map((i) => (
-                      <Skeleton key={i} className="h-11 w-full" />
-                    ))}
-                  </div>
-                ) : participantsQuery.error ? (
-                  <p className="text-xs text-destructive">
-                    {toApiError(participantsQuery.error).message}
-                  </p>
-                ) : (
-                  <div className="divide-y divide-border rounded-lg border border-border">
-                    {participantList.map((member) => {
-                      const roleText = member.is_super_admin
-                        ? t.groups.roleSuperAdmin
-                        : member.is_admin
-                          ? t.groups.roleAdmin
-                          : t.groups.roleMember;
-                      return (
-                        <div
-                          key={member.jid}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <ContactAvatar
-                              deviceId={deviceId}
-                              jid={member.jid}
-                              name={member.display_name || member.phone_number || member.jid}
-                              sizeClass="size-8"
-                              textClass="text-xs"
-                            />
-                            <div className="min-w-0">
-                              <p className="truncate font-medium text-foreground">
-                                {member.display_name || member.phone_number || member.jid}
-                              </p>
-                              <p
-                                className="truncate font-mono text-[11px] text-muted-foreground"
-                                dir="ltr"
-                              >
-                                {member.jid} · {roleText}
-                              </p>
-                            </div>
-                          </div>
-                          {canManageGroups && !member.is_super_admin && (
-                            <div className="flex items-center gap-1">
-                              {member.is_admin ? (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={participantActionMutation.isPending}
-                                  onClick={() =>
-                                    participantActionMutation.mutate({
-                                      action: 'demote',
-                                      participants: [member.jid],
-                                    })
-                                  }
-                                  title={t.groups.demote}
-                                >
-                                  <ShieldMinus className="size-3.5" />
-                                  <span className="hidden sm:inline">{t.groups.demote}</span>
-                                </Button>
-                              ) : (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={participantActionMutation.isPending}
-                                  onClick={() =>
-                                    participantActionMutation.mutate({
-                                      action: 'promote',
-                                      participants: [member.jid],
-                                    })
-                                  }
-                                  title={t.groups.promote}
-                                >
-                                  <ShieldCheck className="size-3.5" />
-                                  <span className="hidden sm:inline">{t.groups.promote}</span>
-                                </Button>
-                              )}
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                disabled={participantActionMutation.isPending}
-                                onClick={() =>
-                                  participantActionMutation.mutate({
-                                    action: 'remove',
-                                    participants: [member.jid],
-                                  })
-                                }
-                                title={t.groups.removeMember}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-                <p className="text-xs font-semibold text-foreground">{t.groups.joinRequestsTitle}</p>
-                {requestsQuery.isLoading ? (
-                  <Skeleton className="h-10 w-full" />
-                ) : requestsQuery.error ? (
-                  <p className="text-xs text-muted-foreground">
-                    {toApiError(requestsQuery.error).message}
-                  </p>
-                ) : (requestsQuery.data ?? []).length === 0 ? (
-                  <p className="text-xs text-muted-foreground">{t.groups.noJoinRequests}</p>
-                ) : (
-                  <div className="divide-y divide-border rounded-lg border border-border">
-                    {(requestsQuery.data ?? []).map((req) => (
-                      <div
-                        key={req.jid}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-foreground">
-                            {req.display_name || req.phone_number || req.jid}
-                          </p>
-                          <p className="font-mono text-[11px] text-muted-foreground" dir="ltr">
-                            {req.jid}
-                          </p>
-                        </div>
-                        {canManageGroups && (
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={decideRequestMutation.isPending}
-                              onClick={() =>
-                                decideRequestMutation.mutate({decision: 'approve', jid: req.jid})
-                              }
-                            >
-                              <UserCheck className="size-3.5" />
-                              <span>{t.groups.approve}</span>
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                              disabled={decideRequestMutation.isPending}
-                              onClick={() =>
-                                decideRequestMutation.mutate({decision: 'reject', jid: req.jid})
-                              }
-                            >
-                              <UserX className="size-3.5" />
-                              <span>{t.groups.reject}</span>
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </>
+            <GroupParticipantsPanel
+              deviceId={deviceId}
+              canManageGroups={canManageGroups}
+              addParticipantsRaw={addParticipantsRaw}
+              onAddParticipantsRawChange={setAddParticipantsRaw}
+              onAddParticipants={(parsed) =>
+                participantActionMutation.mutate({action: 'add', participants: parsed})
+              }
+              isParticipantActionPending={participantActionMutation.isPending}
+              participantList={participantList}
+              memberCount={memberCount}
+              isExportPending={exportCsvMutation.isPending}
+              onExport={() => exportCsvMutation.mutate()}
+              participantsIsLoading={participantsQuery.isLoading}
+              participantsError={participantsQuery.error}
+              requestsIsLoading={requestsQuery.isLoading}
+              requestsError={requestsQuery.error}
+              requests={requestsQuery.data ?? []}
+              isDecidePending={decideRequestMutation.isPending}
+              onDecide={(decision, jid) => decideRequestMutation.mutate({decision, jid})}
+              onParticipantAction={(action, jid) =>
+                participantActionMutation.mutate({action, participants: [jid]})
+              }
+            />
           )}
 
           {tab === 'settings' && canManageGroups && (
-            <div className="space-y-4 rounded-xl border border-border bg-card p-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!nameInput.trim()) return;
-                  nameMutation.mutate();
-                }}
-              >
-                <Label htmlFor="group-name-edit">{t.groups.renameGroupLabel}</Label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <Input
-                    id="group-name-edit"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    required
-                  />
-                  <Button type="submit" disabled={nameMutation.isPending || !nameInput.trim()}>
-                    {t.groups.saveName}
-                  </Button>
-                </div>
-              </form>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  topicMutation.mutate();
-                }}
-              >
-                <Label htmlFor="group-topic-edit">{t.groups.topicLabel}</Label>
-                <textarea
-                  id="group-topic-edit"
-                  rows={3}
-                  value={topicInput}
-                  onChange={(e) => setTopicInput(e.target.value)}
-                  placeholder={t.groups.topicPlaceholder}
-                  className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                />
-                <div className="mt-2 flex justify-end">
-                  <Button type="submit" size="sm" disabled={topicMutation.isPending}>
-                    {t.groups.saveTopic}
-                  </Button>
-                </div>
-              </form>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                <span className="text-sm font-medium text-foreground">{t.groups.photoLabel}</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (file) photoMutation.mutate(file);
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={photoMutation.isPending}
-                    onClick={() => photoInputRef.current?.click()}
-                  >
-                    <Camera className="size-3.5" />
-                    <span>{t.groups.uploadPhoto}</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={photoMutation.isPending}
-                    onClick={() => photoMutation.mutate(undefined)}
-                  >
-                    {t.groups.removePhoto}
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-3 border-t border-border pt-3">
-                <div className="flex items-center justify-between gap-4">
-                  <Label htmlFor="group-locked-switch" className="cursor-pointer">
-                    {t.groups.lockedSettingLabel}
-                  </Label>
-                  <Switch
-                    id="group-locked-switch"
-                    checked={Boolean(activeGroup.IsLocked)}
-                    disabled={lockedMutation.isPending}
-                    onCheckedChange={(checked) => lockedMutation.mutate(checked)}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-4">
-                  <Label htmlFor="group-announce-switch" className="cursor-pointer">
-                    {t.groups.announceSettingLabel}
-                  </Label>
-                  <Switch
-                    id="group-announce-switch"
-                    checked={Boolean(activeGroup.IsAnnounce)}
-                    disabled={announceMutation.isPending}
-                    onCheckedChange={(checked) => announceMutation.mutate(checked)}
-                  />
-                </div>
-              </div>
-            </div>
+            <GroupSettingsPanel
+              nameInput={nameInput}
+              onNameChange={setNameInput}
+              onSaveName={() => nameMutation.mutate()}
+              isNameSaving={nameMutation.isPending}
+              topicInput={topicInput}
+              onTopicChange={setTopicInput}
+              onSaveTopic={() => topicMutation.mutate()}
+              isTopicSaving={topicMutation.isPending}
+              isPhotoPending={photoMutation.isPending}
+              onUploadPhoto={(file) => photoMutation.mutate(file)}
+              onRemovePhoto={() => photoMutation.mutate(undefined)}
+              isLocked={Boolean(activeGroup.IsLocked)}
+              isAnnounce={Boolean(activeGroup.IsAnnounce)}
+              isLockedPending={lockedMutation.isPending}
+              isAnnouncePending={announceMutation.isPending}
+              onLockedChange={(checked) => lockedMutation.mutate(checked)}
+              onAnnounceChange={(checked) => announceMutation.mutate(checked)}
+            />
           )}
         </div>
       </div>

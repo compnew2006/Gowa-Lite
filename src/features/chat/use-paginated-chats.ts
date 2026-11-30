@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {listUnifiedChats} from '@/api/client';
 import type {UnifiedChat, UnifiedChatTab} from '@/api/types';
@@ -17,11 +18,11 @@ export function mergePaginatedChats(
   if (extraChats.length === 0) return firstPageChats;
   const byKey = new Map<string, UnifiedChat>();
   for (const chat of extraChats) {
-    byKey.set(`${chat.device_id}::${chat.jid}`, chat);
+    byKey.set(scopedChatKey(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
   }
   // Page 0 items overwrite stale duplicates with freshest server state
   for (const chat of firstPageChats) {
-    byKey.set(`${chat.device_id}::${chat.jid}`, chat);
+    byKey.set(scopedChatKey(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
   }
   const merged = Array.from(byKey.values());
   merged.sort((a, b) => {
@@ -152,12 +153,17 @@ export function usePaginatedChats({
     return query.refetch();
   }, [filterSignature, query]);
 
-  const markExtraChatRead = useCallback((deviceId: string, jid: string) => {
+  const markExtraChatRead = useCallback((deviceId: string, jid: string, connectionId?: string) => {
     setExtraState((prev) => {
       if (prev.chats.length === 0) return prev;
       let changed = false;
       const nextChats = prev.chats.map((c) => {
-        if (c.device_id === deviceId && c.jid === jid && (c.unread_count ?? 0) > 0) {
+        if (
+          c.device_id === deviceId &&
+          c.jid === jid &&
+          (connectionId === undefined || (c.connection_id ?? '') === connectionId) &&
+          (c.unread_count ?? 0) > 0
+        ) {
           changed = true;
           return {...c, unread_count: 0};
         }
@@ -172,6 +178,8 @@ export function usePaginatedChats({
     chats: mergedChats,
     accounts: query.data?.accounts ?? [],
     deviceErrors: query.data?.device_errors ?? [],
+    connectionErrors: query.data?.connection_errors ?? [],
+    noEnabledConnections: query.data?.no_enabled_connections ?? false,
     tabCounts: query.data?.tab_counts,
     totalUnread: query.data?.total_unread,
     chatLists: query.data?.chat_lists ?? [],

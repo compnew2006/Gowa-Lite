@@ -40,6 +40,10 @@ export interface UnifiedChat extends ChatInfo {
   device_id: string;
   device_display_name: string;
   device_state: DeviceState;
+  // Phase 5: the connection this chat came from. Absent on legacy rows and
+  // on chats built client-side (fallback/ad-hoc) — those read as ''.
+  connection_id?: string;
+  connection_name?: string;
   has_messages?: boolean;
   unread_count?: number;
   lifecycle?: ChatAssignmentSummary;
@@ -82,7 +86,17 @@ export interface UnifiedChatsResponse {
     device_id: string;
     display_name: string;
     message: string;
+    connection_id?: string;
+    connection_name?: string;
   }>;
+  // Phase 5: one entry per enabled connection whose fetch failed; the
+  // response still carries the surviving connections' chats.
+  connection_errors?: Array<{
+    connection_id: string;
+    connection_name: string;
+    message: string;
+  }>;
+  no_enabled_connections?: boolean;
 }
 
 export interface ReactionInfo {

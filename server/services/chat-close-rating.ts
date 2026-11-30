@@ -21,6 +21,7 @@ import {
   upsertCachedMessages,
 } from '../db.ts';
 import {GowaError, gowaFetch} from '../gowa-client.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 
 const RATING_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -120,21 +121,24 @@ export function queueChatCloseRating(
     ratedUserName?: string;
     closedByUserId?: number | null;
   },
+  // Stage 6 (F3): the connection the closed chat lives on — the queued
+  // rating, its expiry and the block check are all scoped to it.
+  connectionId = '',
 ): void {
   if (!/@(s\.whatsapp\.net|lid)$/.test(chatJid) ||
       getSetting(ratingSettingKey(deviceId)) !== 'true' ||
-      isChatBlocked(deviceId, chatJid)) return;
+      isChatBlocked(deviceId, chatJid, connectionId)) return;
 
-  expireChatCloseRatings(deviceId, chatJid);
-  insertQueuedRating(deviceId, chatJid, closedEventId, nowMs + RATING_WINDOW_MS, attribution);
+  expireChatCloseRatings(deviceId, chatJid, connectionId);
+  insertQueuedRating(deviceId, chatJid, closedEventId, nowMs + RATING_WINDOW_MS, attribution, connectionId);
 }
 
 export async function sendChatCloseRatingPrompt(closedEventId: number): Promise<'sent' | 'failed' | undefined> {
   const target = claimQueuedRating(closedEventId, Date.now());
   if (!target) return;
-  const {device_id: deviceId, chat_jid: chatJid} = target;
-  if (getSetting(ratingSettingKey(deviceId)) !== 'true' || isChatBlocked(deviceId, chatJid)) {
-    expireChatCloseRatings(deviceId, chatJid);
+  const {connection_id: connectionId, device_id: deviceId, chat_jid: chatJid} = target;
+  if (getSetting(ratingSettingKey(deviceId)) !== 'true' || isChatBlocked(deviceId, chatJid, connectionId)) {
+    expireChatCloseRatings(deviceId, chatJid, connectionId);
     return;
   }
   const {prompt} = getRatingPrompt(deviceId);
@@ -145,6 +149,7 @@ export async function sendChatCloseRatingPrompt(closedEventId: number): Promise<
     const sent = await gowaFetch<{message_id: string}>('/send/message', {
       method: 'POST',
       deviceId,
+      connectionId: resolveRoutingConnectionId(deviceId, connectionId),
       timeoutMs: 5_000,
       body: {phone: chatJid, message: prompt},
     });
@@ -167,7 +172,7 @@ export async function sendChatCloseRatingPrompt(closedEventId: number): Promise<
     filename: '',
     url: '',
     file_length: 0,
-  }]);
+  }], {connectionId});
   return 'sent';
 }
 
@@ -202,19 +207,24 @@ export function captureChatCloseRating(
   chatJid: string,
   message: RatingMessage,
   actorName?: string,
+  // Stage 6 (F1/F3): the connection the message arrived on. The pending
+  // rating, the recorded reply and the block check are all scoped to it;
+  // '' is the pre-migration scope only.
+  connectionId = '',
 ): 'recorded' | 'duplicate' | undefined {
   if (!message.id || message.mediaType) return;
   const number = /^([1-5])(?:\s*\/\s*5)?$/u.exec(normalizeArabicDigits(message.text.trim()))?.[1];
   if (!number) return;
   const score = Number(number);
 
-  if (hasRecordedRatingReply(deviceId, chatJid, message.id)) return 'duplicate';
+  if (hasRecordedRatingReply(deviceId, chatJid, message.id, connectionId)) return 'duplicate';
 
-  if (!message.timestampMs || isChatBlocked(deviceId, chatJid)) return;
+  if (!message.timestampMs || isChatBlocked(deviceId, chatJid, connectionId)) return;
   const now = Date.now();
   const quote = quotedMessageId(message) ?? null;
   const recorded = recordPendingRating({
     score, messageId: message.id, deviceId, chatJid, now, timestampMs: message.timestampMs, quote,
+    connectionId,
   });
   if (!recorded) return undefined;
   // P2-11: the submitted rating shows as a system line in the chat
@@ -223,6 +233,7 @@ export function captureChatCloseRating(
   recordChatActionEvent({
     deviceId,
     chatJid,
+    connectionId,
     eventType: 'rating_submitted',
     actorUserId: null,
     actorName: (actorName ?? '').trim(),
@@ -231,11 +242,12 @@ export function captureChatCloseRating(
   return 'recorded';
 }
 
-export function buildCloseRatingUpdatedEvent(deviceId: string) {
+export function buildCloseRatingUpdatedEvent(deviceId: string, connectionId = '') {
   return {
     code: 'CHAT_CLOSE_RATING_UPDATED',
     message: 'updated',
     device_id: deviceId,
+    ...(connectionId ? {connection_id: connectionId} : {}),
     result: {device_id: deviceId},
   };
 }

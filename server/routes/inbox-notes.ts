@@ -9,15 +9,21 @@ import {
 } from '../db.ts';
 import {
   handleRouteError,
+  readRequestConnectionId,
   requireAnyPermission,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
-import {hasPermission, isAdminSubject} from '../rbac.ts';
+import {
+  assertCanDeleteNote,
+  assertCanEditNote,
+  requireInboxChatAccess,
+} from '../middleware/inbox-guard.ts';
 import {decodeRouteParam} from '../security.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
-import {assertChatContentAccess, getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
   conversationNoteCreateSchema,
@@ -37,7 +43,11 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
       const deviceId = decodeRouteParam(req.params.deviceId);
       const chatJid = decodeRouteParam(req.params.jid);
       try {
-        const access = getChatContentAccessState(req.user!, deviceId, chatJid);
+        // Stage 6 convergence: notes are per-connection — resolve the
+        // scope strictly (400 when the device is known on several
+        // connections and none was given) and read that scope only.
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const access = getChatContentAccessState(req.user!, deviceId, chatJid, connectionId);
         if (!access.allowed) {
           res.json({
             code: 'SUCCESS',
@@ -51,7 +61,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           });
           return;
         }
-        const notes = listConversationNotes(deviceId, chatJid);
+        const notes = listConversationNotes(deviceId, chatJid, connectionId);
         res.json({
           code: 'SUCCESS',
           message: 'ok',
@@ -73,7 +83,8 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
       const deviceId = decodeRouteParam(req.params.deviceId);
       const chatJid = decodeRouteParam(req.params.jid);
       try {
-        const access = getChatContentAccessState(req.user!, deviceId, chatJid);
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const access = getChatContentAccessState(req.user!, deviceId, chatJid, connectionId);
         if (!access.allowed) {
           res.json({
             code: 'SUCCESS',
@@ -88,12 +99,12 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           return;
         }
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
-        const existing = getConversationNoteById(noteId, deviceId, chatJid);
+        const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
         if (!existing) {
           res.status(404).json({code: 'NOT_FOUND', message: 'الملاحظة غير موجودة'});
           return;
         }
-        const history = listNoteEditHistory(noteId, deviceId, chatJid);
+        const history = listNoteEditHistory(noteId, deviceId, chatJid, connectionId);
         res.json({
           code: 'SUCCESS',
           message: 'ok',
@@ -109,12 +120,12 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes',
     requireAuth,
     requirePermission('notes', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
         const parsed = parseSchema(conversationNoteCreateSchema, req.body ?? {});
         const note = createConversationNote({
           deviceId,
@@ -123,12 +134,14 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           createdByName: req.user!.display_name,
           content: parsed.content,
           isPinned: parsed.is_pinned === true,
+          connectionId,
         });
         // P2-11: the add shows as a system line in the chat timeline
         // (recorded server-side, with a short excerpt of the note text).
         recordChatActionEvent({
           deviceId,
           chatJid,
+          connectionId,
           eventType: 'note_added',
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
@@ -138,6 +151,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           code: 'CONVERSATION_NOTE_UPDATED',
           message: 'created',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid, note_id: note.id},
         });
         res.status(201).json({code: 'SUCCESS', message: 'تمت إضافة الملاحظة', results: note});
@@ -151,15 +165,15 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes/:noteId',
     requireAuth,
     requirePermission('notes', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
 
-        const existing = getConversationNoteById(noteId, deviceId, chatJid);
+        const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
         if (!existing) {
           res.status(404).json({code: 'NOT_FOUND', message: 'الملاحظة غير موجودة'});
           return;
@@ -169,12 +183,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
         const hasContent = parsed.content !== undefined;
         const hasPin = typeof parsed.is_pinned === 'boolean';
 
-        const canModerateNotes =
-          isAdminSubject(req.user!) || hasPermission(req.user!, 'notes', 'delete');
-        if (hasContent && existing.created_by_id !== req.user!.id && !canModerateNotes) {
-          res.status(403).json({code: 'FORBIDDEN', message: 'يمكنك تعديل ملاحظاتك فقط'});
-          return;
-        }
+        assertCanEditNote(req.user!, existing, hasContent);
 
         const updated = updateConversationNote(
           noteId,
@@ -186,6 +195,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           },
           // P2-7: the editor is recorded with the history row.
           {id: req.user!.id, name: req.user!.display_name},
+          connectionId,
         );
         // P2-11: a content change shows as a system line. A pin-only
         // toggle is not a content edit — it records nothing (no noise).
@@ -193,6 +203,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           recordChatActionEvent({
             deviceId,
             chatJid,
+            connectionId,
             eventType: 'note_edited',
             actorUserId: req.user!.id,
             actorName: req.user!.display_name,
@@ -203,6 +214,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           code: 'CONVERSATION_NOTE_UPDATED',
           message: 'updated',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid, note_id: noteId},
         });
         res.json({code: 'SUCCESS', message: 'تم تحديث الملاحظة', results: updated});
@@ -216,32 +228,28 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
     '/api/unified/chats/:deviceId/:jid/notes/:noteId',
     requireAuth,
     requireAnyPermission(['notes:write', 'notes:delete']),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
 
-        const existing = getConversationNoteById(noteId, deviceId, chatJid);
+        const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
         if (!existing) {
           res.status(404).json({code: 'NOT_FOUND', message: 'الملاحظة غير موجودة'});
           return;
         }
-        const canDeleteOthers =
-          isAdminSubject(req.user!) || hasPermission(req.user!, 'notes', 'delete');
-        if (existing.created_by_id !== req.user!.id && !canDeleteOthers) {
-          res.status(403).json({code: 'FORBIDDEN', message: 'يمكنك حذف ملاحظاتك فقط'});
-          return;
-        }
+        assertCanDeleteNote(req.user!, existing);
 
-        deleteConversationNote(noteId, deviceId, chatJid);
+        deleteConversationNote(noteId, deviceId, chatJid, connectionId);
         // P2-11: the deletion shows as a system line carrying an excerpt
         // of the deleted text, so the removal itself leaves a trace.
         recordChatActionEvent({
           deviceId,
           chatJid,
+          connectionId,
           eventType: 'note_deleted',
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
@@ -251,6 +259,7 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
           code: 'CONVERSATION_NOTE_UPDATED',
           message: 'deleted',
           device_id: deviceId,
+          connection_id: connectionId,
           result: {chat_jid: chatJid, note_id: noteId},
         });
         res.json({code: 'SUCCESS', message: 'تم حذف الملاحظة'});

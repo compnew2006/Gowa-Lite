@@ -453,11 +453,11 @@ describe('P2-7 DOM: notes drawer shows the per-note edit history', () => {
 
   it('expands the history and shows editor, time, before and after', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['unified-chat-notes', 'dev-tayba', chatJid], {
+    client.setQueryData(['unified-chat-notes', '', 'dev-tayba', chatJid], {
       notes: [note],
       total: 1,
     });
-    client.setQueryData(['unified-chat-notes-history', 'dev-tayba', chatJid, 1], {
+    client.setQueryData(['unified-chat-notes-history', '', 'dev-tayba', chatJid, 1], {
       history,
       total: 2,
     });
@@ -491,11 +491,11 @@ describe('P2-7 DOM: notes drawer shows the per-note edit history', () => {
 
   it('shows the empty-history state for a never-edited note', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['unified-chat-notes', 'dev-tayba', chatJid], {
+    client.setQueryData(['unified-chat-notes', '', 'dev-tayba', chatJid], {
       notes: [note],
       total: 1,
     });
-    client.setQueryData(['unified-chat-notes-history', 'dev-tayba', chatJid, 1], {
+    client.setQueryData(['unified-chat-notes-history', '', 'dev-tayba', chatJid, 1], {
       history: [],
       total: 0,
     });

@@ -344,7 +344,7 @@ describe('P2-4: an invalid free-text date blocks submitting the schedule', () =>
   it('scheduled page: submit with a bad free-text date toasts the error and stays open', async () => {
     setAuthUser(adminUser);
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceOnline]);
+    client.setQueryData(['devices', ''], [deviceOnline]);
     await renderWithProviders(el(ScheduledPage, {}), client);
     await flushTimers();
     await flushTimers();
@@ -451,7 +451,7 @@ describe('P2-5: reconnect button in the account list row', () => {
   it('shows a reconnect button only on disconnected rows and opens the QR dialog', async () => {
     setAuthUser(adminUser);
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceOnline, deviceOffline]);
+    client.setQueryData(['devices', ''], [deviceOnline, deviceOffline]);
     await renderWithProviders(el(AccountsPage, {}), client);
     await flushTimers();
     await flushTimers();
@@ -466,7 +466,7 @@ describe('P2-5: reconnect button in the account list row', () => {
   it('shows no reconnect button without accounts:write', async () => {
     setAuthUser(readOnlyUser);
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceOnline, deviceOffline]);
+    client.setQueryData(['devices', ''], [deviceOnline, deviceOffline]);
     await renderWithProviders(el(AccountsPage, {}), client);
     await flushTimers();
     await flushTimers();
@@ -482,12 +482,12 @@ describe('P2-6: one shared devices query for chats and scheduled', () => {
   }
 
   function devicesObservers(client: QueryClient): number {
-    return client.getQueryCache().find({queryKey: ['devices']})?.getObserversCount() ?? 0;
+    return client.getQueryCache().find({queryKey: ['devices', '']})?.getObserversCount() ?? 0;
   }
 
   it('useDevicesQuery serves the shared ["devices"] key', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceOnline, deviceOffline]);
+    client.setQueryData(['devices', ''], [deviceOnline, deviceOffline]);
     await renderWithProviders(el(DevicesProbe, {}), client);
     await flushTimers();
     assert.ok(
@@ -504,13 +504,13 @@ describe('P2-6: one shared devices query for chats and scheduled', () => {
     // must trigger a devices refetch. (staleTime is Infinity in this test
     // client, so React Query's automatic mount refetch does NOT fire for
     // seeded data; only the page's explicit entry refetch can fetch here.)
-    client.setQueryData(['devices'], [deviceOnline], {
+    client.setQueryData(['devices', ''], [deviceOnline], {
       updatedAt: Date.now() - 60_000,
     });
     await renderWithProviders(el(ScheduledPage, {}), client);
     await flushTimers();
     await flushTimers();
-    const entry = client.getQueryCache().find({queryKey: ['devices']});
+    const entry = client.getQueryCache().find({queryKey: ['devices', '']});
     assert.ok(
       (entry?.state.fetchFailureCount ?? 0) >= 1,
       'entering the scheduled page triggers a devices refetch for a stale cache',
@@ -523,11 +523,11 @@ describe('P2-6: one shared devices query for chats and scheduled', () => {
     // Fresh cached data (just fetched): the shared query already
     // guarantees this page sees the same list as chats, so no refetch —
     // and the P1-9 refresh button stays usable while the page loads.
-    client.setQueryData(['devices'], [deviceOnline]);
+    client.setQueryData(['devices', ''], [deviceOnline]);
     await renderWithProviders(el(ScheduledPage, {}), client);
     await flushTimers();
     await flushTimers();
-    const entry = client.getQueryCache().find({queryKey: ['devices']});
+    const entry = client.getQueryCache().find({queryKey: ['devices', '']});
     assert.ok(
       (entry?.state.fetchFailureCount ?? 0) === 0,
       'a fresh devices cache is trusted on entry (no refetch)',
@@ -537,7 +537,7 @@ describe('P2-6: one shared devices query for chats and scheduled', () => {
   it('chats page subscribes to the same ["devices"] query', async () => {
     setAuthUser(adminUser);
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceOnline, deviceOffline]);
+    client.setQueryData(['devices', ''], [deviceOnline, deviceOffline]);
     const emptyInbox: UnifiedChatsResponse = {
       data: [],
       total: 0,

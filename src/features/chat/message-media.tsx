@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   Check,
@@ -79,7 +80,7 @@ export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceI
   const isLink = isLinkMessage(message);
   const linkHref = isLink ? normalizeHref(message.url || message.content) : null;
   const autoFetch = shouldAutoFetch(message);
-  const messageKey = `${deviceId}::${message.chat_jid}::${message.id}`;
+  const messageKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, deviceId, message.chat_jid)}::${message.id}`;
   const initialCached = autoFetch ? getCachedMedia(messageKey) : null;
 
   const [inView, setInView] = useState(!autoFetch || Boolean(initialCached));

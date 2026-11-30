@@ -1,4 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, PhoneOff, RotateCcw} from 'lucide-react';
 import {toast} from 'sonner';
@@ -34,7 +35,7 @@ export function RejectCallPanel({deviceId}: {deviceId: string}) {
   const navigate = useNavigate();
   const copy = t.misc.callAutoReject;
   const queryClient = useQueryClient();
-  const queryKey = ['call-auto-reject', deviceId] as const;
+  const queryKey = ['call-auto-reject', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const settingsQuery = useQuery({
     queryKey,

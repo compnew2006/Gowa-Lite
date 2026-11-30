@@ -42,6 +42,9 @@ export interface BusinessHoursSettingsInput {
 
 export interface PendingAwayReply {
   id: number;
+  // Stage 6 (F1): the connection the inbound message arrived on — the
+  // fire path sends, caches and logs under this scope.
+  connection_id: string;
   device_id: string;
   jid: string;
   scheduled_at: number;
@@ -119,16 +122,29 @@ function toWindowRow(row: WindowRow): BusinessWindowRow {
   };
 }
 
-export function getBusinessHoursSettings(deviceId: string): BusinessHoursSettings {
-  const row = queryOne<SettingsRow>(
-    `SELECT device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min
-     FROM device_business_settings WHERE device_id = ?`,
-    deviceId,
-  );
+export function getBusinessHoursSettings(deviceId: string, connectionId = ''): BusinessHoursSettings {
+  // Stage 6 (F1): exact scope first, then the pre-migration '' scope —
+  // settings are still written '' by the settings route (single-gateway
+  // admin config), and the fire path must find them from the real
+  // connection too.
+  const read = (scope: string): SettingsRow | undefined =>
+    queryOne<SettingsRow>(
+      `SELECT device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min
+       FROM device_business_settings WHERE connection_id = ? AND device_id = ?`,
+      scope,
+      deviceId,
+    );
+  const exactRow = read(connectionId);
+  const row = exactRow ?? (connectionId ? read('') : undefined);
   if (!row) return defaultBusinessHoursSettings(deviceId);
+  // The windows live under the SAME scope the settings row was found in —
+  // reading them under the requested connection when the row came from ''
+  // would return an empty list (broken config reads as inside hours).
+  const effectiveScope = exactRow ? connectionId : '';
   const windows = queryAll<WindowRow>(
     `SELECT id, days, start_time, end_time FROM business_hour_windows
-     WHERE device_id = ? ORDER BY id ASC`,
+     WHERE connection_id = ? AND device_id = ? ORDER BY id ASC`,
+    effectiveScope,
     deviceId,
   ).map(toWindowRow);
   return {
@@ -145,14 +161,15 @@ export function getBusinessHoursSettings(deviceId: string): BusinessHoursSetting
 export function upsertBusinessHoursSettings(
   deviceId: string,
   input: BusinessHoursSettingsInput,
+  connectionId = '',
 ): BusinessHoursSettings {
   const nowIso = new Date().toISOString();
   withImmediateTransaction(() => {
     db.prepare(
       `INSERT INTO device_business_settings
-         (device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(device_id) DO UPDATE SET
+         (connection_id, device_id, enabled, utc_offset_min, away_messages, min_delay_min, max_delay_min, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(connection_id, device_id) DO UPDATE SET
          enabled = excluded.enabled,
          utc_offset_min = excluded.utc_offset_min,
          away_messages = excluded.away_messages,
@@ -160,6 +177,7 @@ export function upsertBusinessHoursSettings(
          max_delay_min = excluded.max_delay_min,
          updated_at = excluded.updated_at`,
     ).run(
+      connectionId,
       deviceId,
       input.enabled ? 1 : 0,
       input.utc_offset_min,
@@ -168,16 +186,16 @@ export function upsertBusinessHoursSettings(
       input.max_delay_min,
       nowIso,
     );
-    db.prepare('DELETE FROM business_hour_windows WHERE device_id = ?').run(deviceId);
+    db.prepare('DELETE FROM business_hour_windows WHERE connection_id = ? AND device_id = ?').run(connectionId, deviceId);
     const insertWindow = db.prepare(
-      `INSERT INTO business_hour_windows (device_id, days, start_time, end_time)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT INTO business_hour_windows (connection_id, device_id, days, start_time, end_time)
+       VALUES (?, ?, ?, ?, ?)`,
     );
     for (const window of input.windows) {
-      insertWindow.run(deviceId, JSON.stringify(window.days), window.start_time, window.end_time);
+      insertWindow.run(connectionId, deviceId, JSON.stringify(window.days), window.start_time, window.end_time);
     }
   });
-  return getBusinessHoursSettings(deviceId);
+  return getBusinessHoursSettings(deviceId, connectionId);
 }
 
 /**
@@ -192,10 +210,12 @@ export function claimPendingAwayReply(
   jid: string,
   scheduledAtMs: number,
   nowMs: number,
+  connectionId = '',
 ): PendingAwayReply | null {
   return withImmediateTransaction(() => {
     const log = queryOne<{last_sent_at: number}>(
-      'SELECT last_sent_at FROM away_reply_log WHERE device_id = ? AND jid = ?',
+      'SELECT last_sent_at FROM away_reply_log WHERE connection_id = ? AND device_id = ? AND jid = ?',
+      connectionId,
       deviceId,
       jid,
     );
@@ -207,24 +227,26 @@ export function claimPendingAwayReply(
       return null;
     }
     const existing = queryOne<{id: number}>(
-      'SELECT id FROM pending_away_replies WHERE device_id = ? AND jid = ? LIMIT 1',
+      'SELECT id FROM pending_away_replies WHERE connection_id = ? AND device_id = ? AND jid = ? LIMIT 1',
+      connectionId,
       deviceId,
       jid,
     );
     if (existing) return null;
     const info = db
       .prepare(
-        `INSERT INTO pending_away_replies (device_id, jid, scheduled_at, created_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO pending_away_replies (connection_id, device_id, jid, scheduled_at, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(deviceId, jid, scheduledAtMs, nowMs);
+      .run(connectionId, deviceId, jid, scheduledAtMs, nowMs);
     db.prepare(
-      `INSERT INTO away_reply_log (device_id, jid, last_sent_at, last_variant_idx)
-       VALUES (?, ?, ?, -1)
-       ON CONFLICT(device_id, jid) DO UPDATE SET last_sent_at = excluded.last_sent_at`,
-    ).run(deviceId, jid, nowMs);
+      `INSERT INTO away_reply_log (connection_id, device_id, jid, last_sent_at, last_variant_idx)
+       VALUES (?, ?, ?, ?, -1)
+       ON CONFLICT(connection_id, device_id, jid) DO UPDATE SET last_sent_at = excluded.last_sent_at`,
+    ).run(connectionId, deviceId, jid, nowMs);
     return {
       id: Number(info.lastInsertRowid),
+      connection_id: connectionId,
       device_id: deviceId,
       jid,
       scheduled_at: scheduledAtMs,
@@ -235,14 +257,14 @@ export function claimPendingAwayReply(
 
 export function listPendingAwayReplies(): PendingAwayReply[] {
   return queryAll<PendingAwayReply>(
-    `SELECT id, device_id, jid, scheduled_at, created_at
+    `SELECT id, connection_id, device_id, jid, scheduled_at, created_at
      FROM pending_away_replies ORDER BY scheduled_at ASC`,
   );
 }
 
 export function getPendingAwayReply(id: number): PendingAwayReply | undefined {
   return queryOne<PendingAwayReply>(
-    `SELECT id, device_id, jid, scheduled_at, created_at
+    `SELECT id, connection_id, device_id, jid, scheduled_at, created_at
      FROM pending_away_replies WHERE id = ?`,
     id,
   );
@@ -252,10 +274,11 @@ export function deletePendingAwayReply(id: number): boolean {
   return db.prepare('DELETE FROM pending_away_replies WHERE id = ?').run(id).changes > 0;
 }
 
-export function getAwayReplyLog(deviceId: string, jid: string): AwayReplyLogEntry | undefined {
+export function getAwayReplyLog(deviceId: string, jid: string, connectionId = ''): AwayReplyLogEntry | undefined {
   return queryOne<AwayReplyLogEntry>(
     `SELECT device_id, jid, last_sent_at, last_variant_idx
-     FROM away_reply_log WHERE device_id = ? AND jid = ?`,
+     FROM away_reply_log WHERE connection_id = ? AND device_id = ? AND jid = ?`,
+    connectionId,
     deviceId,
     jid,
   );
@@ -265,25 +288,27 @@ export function updateAwayReplyLog(
   deviceId: string,
   jid: string,
   patch: {lastSentAtMs?: number; lastVariantIdx?: number},
+  connectionId = '',
 ): void {
-  const existing = getAwayReplyLog(deviceId, jid);
+  const existing = getAwayReplyLog(deviceId, jid, connectionId);
   const nextSentAt = patch.lastSentAtMs ?? existing?.last_sent_at ?? Date.now();
   const nextVariant = patch.lastVariantIdx ?? existing?.last_variant_idx ?? -1;
   db.prepare(
-    `INSERT INTO away_reply_log (device_id, jid, last_sent_at, last_variant_idx)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(device_id, jid) DO UPDATE SET
+    `INSERT INTO away_reply_log (connection_id, device_id, jid, last_sent_at, last_variant_idx)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(connection_id, device_id, jid) DO UPDATE SET
        last_sent_at = excluded.last_sent_at,
        last_variant_idx = excluded.last_variant_idx`,
-  ).run(deviceId, jid, nextSentAt, nextVariant);
+  ).run(connectionId, deviceId, jid, nextSentAt, nextVariant);
 }
 
 /** True when an outgoing (agent or system) message was cached after `sinceMs`. */
-export function hasAgentRepliedSince(deviceId: string, jid: string, sinceMs: number): boolean {
+export function hasAgentRepliedSince(deviceId: string, jid: string, sinceMs: number, connectionId = ''): boolean {
   const row = queryOne<{found: number}>(
     `SELECT 1 AS found FROM cached_messages
-     WHERE device_id = ? AND chat_jid = ? AND is_from_me = 1 AND timestamp_ms > ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND is_from_me = 1 AND timestamp_ms > ?
      LIMIT 1`,
+    connectionId,
     deviceId,
     jid,
     sinceMs,

@@ -1,4 +1,5 @@
 import type {ScheduleRecurrence, ScheduleStatus} from '@/api/types';
+import {normalizeArabicDigits} from '../../../shared/whatsapp-identity.ts';
 
 export type SchedulePreset = '5m' | '30m' | '1h' | 'tomorrow' | 'monday';
 
@@ -30,11 +31,7 @@ export function minScheduleDateTimeLocal(nowMs = Date.now()): string {
  * validate with `validateScheduleFutureMs`.
  */
 export function parseFreeTextDateTimeLocal(input: string): string | null {
-  const text = input
-    .trim()
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
-    .replace(/\s+/g, ' ');
+  const text = normalizeArabicDigits(input.trim()).replace(/\s+/g, ' ');
   if (!text) return null;
   const timePart = '(?:[T ](\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*([AP]M)?)?';
   const ymd = new RegExp(`^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})${timePart}$`, 'i').exec(text);

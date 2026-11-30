@@ -51,6 +51,7 @@ export {
   cleanupExpiredRecords,
   deleteCachedAvatars,
   deleteSetting,
+  getAccountAlias,
   getAccountAliases,
   getCachedAvatar,
   getGowaConfig,
@@ -62,30 +63,34 @@ export {
   upsertCachedAvatar,
   type CachedAvatarRow,
   type GowaConfig,
+  type KnownDevicePair,
 } from './db/config-repo.ts';
 
 export {initializeFirstAdmin} from './db/bootstrap-repo.ts';
 
 export {
-  clearChatCatchup,
   getCachedMessage,
+  markCachedMessageRevoked,
+  storeMessageReaction,
+  syncAndMergeChatMessages,
+  upsertCachedMessages,
+  type CachedMessagePayload,
+  type CachedReactionLike,
+} from './db/messages-repo.ts';
+
+export {
+  clearChatCatchup,
   getChatsMessagePresenceMap,
   getGroupUnreadSummaryForUser,
   getLastMessagePreviews,
   getUnreadCountsForUser,
   listPendingCatchupChats,
-  markCachedMessageRevoked,
   markChatReadForUser,
   markChatUnreadForUser,
   setChatMessagePresence,
-  storeMessageReaction,
-  syncAndMergeChatMessages,
   syncChatWatermarks,
-  upsertCachedMessages,
-  type CachedMessagePayload,
-  type CachedReactionLike,
   type PendingCatchupChat,
-} from './db/messages-repo.ts';
+} from './db/messages-read-repo.ts';
 
 export {
   clearChatHistoryInDb,
@@ -180,3 +185,49 @@ export {
   type BusinessWindowRow,
   type PendingAwayReply,
 } from './db/business-hours-repo.ts';
+
+export {
+  countClosedChatsToday,
+  countMessagesToday,
+  countOpenChats,
+  countWaitingChats,
+  listAssignedChatCountsByUser,
+  listClosedChatCountsByActor,
+  type AssignedChatCountRow,
+  type ClosedChatCountRow,
+} from './db/analytics-repo.ts';
+
+export {
+  createGowaConnection,
+  defaultConnectionNameForUrl,
+  deleteDeviceLocalRows,
+  deleteGowaConnection,
+  getConnectionByName,
+  getFirstEnabledConnectionId,
+  getGowaConnection,
+  getGowaConnectionWithCredentials,
+  getMigrationMarker,
+  listGowaConnections,
+  purgeConnectionRows,
+  setGowaConnectionEnabled,
+  setGowaConnectionStatus,
+  updateGowaConnection,
+  DEVICE_TABLES,
+  type CreateGowaConnectionInput,
+  type GowaConnection,
+  type GowaConnectionStatus,
+  type GowaConnectionWithCredentials,
+  type UpdateGowaConnectionPatch,
+} from './db/gateway-registry-repo.ts';
+
+export {
+  deleteScheduleOwnership,
+  getScheduleChatJid,
+  getScheduleOwnership,
+  listScheduleOwnersByDevice,
+  recordScheduleOwnership,
+  transferScheduleOwnership,
+  type ScheduleCreator,
+  type ScheduleOwner,
+  type ScheduleOwnershipRow,
+} from './db/schedule-ownership-repo.ts';

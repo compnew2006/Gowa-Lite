@@ -76,7 +76,7 @@ function makeQueryClient(): QueryClient {
     // stays alive for 5 minutes after every DOM test.
     defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 0}},
   });
-  client.setQueryData(['devices'], devices);
+  client.setQueryData(['devices', ''], devices);
   return client;
 }
 

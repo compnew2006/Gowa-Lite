@@ -1,4 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from 'react-router-dom';
 import {CalendarClock, Loader2, Paperclip} from 'lucide-react';
@@ -53,7 +54,7 @@ export function ScheduleMessageDialog({
   const navigate = useNavigate();
 
   // The sending account is the open chat's device. Look it up by exact id in
-  // the shared devices list (P2-6: the same ['devices'] query the device
+  // the shared devices list (P2-6: the same ['devices', connectionId] query the device
   // selector bar uses); never fall back to another device — a wrong account
   // here would send the message from an account the operator did not intend.
   const devicesQuery = useDevicesQuery();
@@ -146,7 +147,7 @@ export function ScheduleMessageDialog({
       onOpenChange(false);
       onScheduled?.(message.trim(), Boolean(attachment));
       void queryClient.invalidateQueries({
-        queryKey: ['unified-chat-schedules', chat.device_id, chat.jid],
+        queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
       });
       void queryClient.invalidateQueries({queryKey: ['schedules', chat.device_id]});
     },

@@ -321,7 +321,7 @@ describe('WS event batching (P2)', () => {
 
   it('applies a whole batch of incoming messages with one coalesced inbox invalidation', () => {
     const client = new QueryClient();
-    const baseKey = messageHistoryOptions('one', jid).queryKey;
+    const baseKey = messageHistoryOptions('', 'one', jid).queryKey;
     const chatInfo = {
       jid,
       name: 'Test',
@@ -340,7 +340,7 @@ describe('WS event batching (P2)', () => {
       }],
     };
     client.setQueryData(baseKey, initial);
-    client.setQueryData(['unified-chats', ['one']], {stored: true});
+    client.setQueryData(['unified-chats', [{connectionId: '', deviceId: 'one'}]], {stored: true});
 
     let inboxInvalidations = 0;
     const originalInvalidate = client.invalidateQueries.bind(client);

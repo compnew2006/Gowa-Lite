@@ -6,13 +6,16 @@ import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {GowaError, gowaFetch, type GowaDevice, type GowaPagination} from '../gowa-client.ts';
 import {
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
-import {assertChatContentAccess, getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
+import {resolveDefaultConnectionId, resolveRoutingConnectionId, resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
+import {requireInboxChatAccess} from '../middleware/inbox-guard.ts';
 import {
   MAX_MEDIA_UPLOAD_BYTES,
   normalizePhoneQueryForGowa,
@@ -58,12 +61,16 @@ async function fetchDeviceChatSchedules(
   chatJid: string,
   searchKey: string,
   status: string | undefined,
+  // Stage 6 convergence (3e): the connection to fetch from. Without it
+  // the resolver below 400s on a dual-known device.
+  connectionId?: string,
 ): Promise<Array<Record<string, unknown> & {id: string}>> {
   const raw = await gowaFetch<{
     data?: Array<Record<string, unknown>>;
     pagination?: GowaPagination;
   }>('/send/schedules', {
     deviceId,
+    connectionId: connectionId ?? resolveRoutingConnectionId(deviceId),
     query: {
       status: status && status !== 'all' ? status : undefined,
       search: normalizePhoneQueryForGowa(searchKey) || searchKey,
@@ -165,7 +172,12 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
       const scanAllDevices = req.query.all_devices === '1' || req.query.all_devices === 'true';
 
       try {
-        const access = getChatContentAccessState(req.user!, deviceId, chatJid);
+        // Stage 6 convergence (3e): resolve the connection once,
+        // strictly, and pass it through — a bare content check or a bare
+        // schedule fetch on a dual-known device leaks/400s across
+        // connections.
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const access = getChatContentAccessState(req.user!, deviceId, chatJid, connectionId);
         if (!access.allowed) {
           res.json({
             code: 'SUCCESS',
@@ -187,6 +199,7 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
             chatJid,
             searchKey,
             status,
+            connectionId,
           );
           items = annotateSchedulesWithCanManage(req.user!, deviceId, rows) as ChatScheduleRow[];
         } else {
@@ -194,14 +207,31 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
           // that fails (offline gateway entry, timeout) is skipped rather
           // than failing the whole drawer.
           let allowedDevices: GowaDevice[] = [];
+          let defaultConnectionId = '';
           try {
-            const allDevices = (await gowaFetch<GowaDevice[]>('/devices')) ?? [];
-            allowedDevices = filterAllowedDevices(req.user!, allDevices);
+            // Phase 3: device-less list — the default connection only
+            // (the multi-connection merge lands in phase 5).
+            // Stage 6 (F2): default-connection-only fetch (see
+            // group-directory.ts); tag so the pair check is exact.
+            defaultConnectionId = resolveDefaultConnectionId();
+            const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
+              connectionId: defaultConnectionId,
+            })) ?? [];
+            allowedDevices = filterAllowedDevices(
+              req.user!,
+              allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+            );
           } catch {
             allowedDevices = [];
           }
           const aliases = getAccountAliases();
           const byId = new Map(allowedDevices.map((dev) => [dev.id, dev]));
+          // The scanned devices came from the default-connection list,
+          // so each one carries that connection (typed map: GowaDevice
+          // itself has no connection_id field).
+          const connectionById = new Map(
+            allowedDevices.map((dev) => [dev.id, defaultConnectionId]),
+          );
           const orderedIds = [deviceId, ...allowedDevices.map((dev) => dev.id)].filter(
             (id, index, list) => id && list.indexOf(id) === index,
           );
@@ -215,6 +245,10 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
                 chatJid,
                 searchKey,
                 status,
+                // The current device uses the route-resolved connection;
+                // the rest came from the default-connection list and carry
+                // its tag.
+                id === deviceId ? connectionId : connectionById.get(id),
               );
               return annotateSchedulesWithCanManage(
                 req.user!,
@@ -267,12 +301,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules',
     requireAuth,
     requirePermission('schedules', 'write'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         if (!(await parseScheduleUpload(req, res))) return;
         const uploaded = req.file;
         const body = normalizeScheduleBody(
@@ -325,12 +358,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules/:id',
     requireAuth,
     requirePermission('schedules', 'manage'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const scheduleId = decodeRouteParam(req.params.id);
         if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
@@ -348,12 +380,11 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
     '/api/unified/chats/:deviceId/:jid/schedules/:id/:action',
     requireAuth,
     requirePermission('schedules', 'manage'),
-    requireDeviceParamAccess,
+    requireInboxChatAccess,
     async (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
-        assertChatContentAccess(req.user!, deviceId, chatJid);
         const scheduleId = decodeRouteParam(req.params.id);
         if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');

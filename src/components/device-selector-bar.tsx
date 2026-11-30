@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {AlertCircle, RefreshCw, Smartphone} from 'lucide-react';
 import {Link} from 'react-router-dom';
@@ -6,20 +7,28 @@ import {listDevices} from '@/api/client';
 import type {RegistryDevice} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
-import {readSavedActiveDeviceId, saveActiveDeviceId} from '@/lib/active-device';
+import {
+  parseScopedDeviceKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
+import {
+  readSavedActiveDevicePair,
+  saveActiveDeviceId,
+  saveActiveDevicePair,
+} from '@/lib/active-device';
 import {useI18n} from '@/lib/i18n';
 import {toApiError} from '@/lib/http';
 
 /**
  * P2-6: the one shared devices query. Every page that needs the device
  * list (chats, scheduled, accounts, account, misc, schedule dialogs)
- * subscribes to this `['devices']` key instead of issuing its own fetch,
+ * subscribes to this `['devices', connectionId]` key instead of issuing its own fetch,
  * so all of them see the same list from the same fetch. `refetchInterval`
  * is only used by the accounts page's live polling.
  */
-export function useDevicesQuery(options?: {refetchInterval?: number}) {
+export function useDevicesQuery(options?: {refetchInterval?: number; connectionId?: string}) {
   return useQuery({
-    queryKey: ['devices'],
+    queryKey: ['devices', options?.connectionId ?? TRANSITIONAL_CONNECTION_ID],
     queryFn: listDevices,
     retry: 1,
     ...(options?.refetchInterval !== undefined
@@ -29,19 +38,26 @@ export function useDevicesQuery(options?: {refetchInterval?: number}) {
 }
 
 export function useActiveDevice(preferredDeviceId?: string) {
-  // P1-8: the last explicitly (or automatically) selected device is
-  // restored from localStorage on navigation instead of always resetting
-  // to the first logged-in device.
-  const [selectedDeviceId, setSelectedDeviceIdState] = useState<string>(() => {
-    if (preferredDeviceId) return preferredDeviceId;
-    return readSavedActiveDeviceId() ?? '';
+  // Stage 6 (multi-gateway): the active device is a
+  // (connectionId, deviceId) pair — the same device id can exist on two
+  // connections. `selectedDeviceId` stays bare for existing callers
+  // (page queries are device-scoped server-side); the pair is what the
+  // selectors and the persisted choice use.
+  const [selectedPair, setSelectedPairState] = useState<{
+    connectionId: string;
+    deviceId: string;
+  }>(() => {
+    if (preferredDeviceId) return {connectionId: '', deviceId: preferredDeviceId};
+    return readSavedActiveDevicePair() ?? {connectionId: '', deviceId: ''};
   });
+  const selectedDeviceId = selectedPair.deviceId;
+  const selectedConnectionId = selectedPair.connectionId;
   // A device passed explicitly (URL param / user pick) stays selected even
   // while offline; a device restored from storage must still be logged in.
   const userChoseRef = useRef(Boolean(preferredDeviceId));
-  const setSelectedDeviceId = useCallback((id: string) => {
+  const setSelectedDevicePair = useCallback((connectionId: string, deviceId: string) => {
     userChoseRef.current = true;
-    setSelectedDeviceIdState(id);
+    setSelectedPairState({connectionId, deviceId});
   }, []);
   const {
     data: devices = [],
@@ -51,44 +67,109 @@ export function useActiveDevice(preferredDeviceId?: string) {
     refetch,
   } = useDevicesQuery();
 
+  // Accepts a bare id (legacy callers) or a scoped `connection::device`
+  // key (what the selectors now emit). A bare id keeps the current
+  // connection when the device exists on it, else the device's known
+  // connection from the list, else ''.
+  const setSelectedDeviceId = useCallback(
+    (id: string) => {
+      const parsed = parseScopedDeviceKey(id);
+      if (parsed) {
+        setSelectedDevicePair(parsed.connectionId, parsed.deviceId);
+        return;
+      }
+      userChoseRef.current = true;
+      setSelectedPairState((prev) => {
+        if (prev.deviceId === id) return prev;
+        const match =
+          devices.find(
+            (d) => d.id === id && (d.connection_id ?? '') === prev.connectionId,
+          ) ?? devices.find((d) => d.id === id);
+        return {connectionId: match?.connection_id ?? '', deviceId: id};
+      });
+    },
+    [devices, setSelectedDevicePair],
+  );
+
   useEffect(() => {
-    if (selectedDeviceId) saveActiveDeviceId(selectedDeviceId);
-  }, [selectedDeviceId]);
+    if (selectedPair.deviceId) {
+      saveActiveDevicePair(selectedPair.connectionId, selectedPair.deviceId);
+    } else {
+      saveActiveDeviceId('');
+    }
+  }, [selectedPair]);
 
   useEffect(() => {
     if (isLoading) return;
     if (devices.length === 0) {
-      if (selectedDeviceId) setSelectedDeviceIdState('');
+      if (selectedPair.deviceId) setSelectedPairState({connectionId: '', deviceId: ''});
       return;
     }
     if (preferredDeviceId && devices.some((d) => d.id === preferredDeviceId)) {
-      if (selectedDeviceId !== preferredDeviceId) {
+      const preferred =
+        devices.find(
+          (d) => d.id === preferredDeviceId && (d.connection_id ?? '') === selectedPair.connectionId,
+        ) ?? devices.find((d) => d.id === preferredDeviceId)!;
+      if (
+        selectedPair.deviceId !== preferredDeviceId ||
+        selectedPair.connectionId !== (preferred.connection_id ?? '')
+      ) {
         userChoseRef.current = true;
-        setSelectedDeviceIdState(preferredDeviceId);
+        setSelectedPairState({
+          connectionId: preferred.connection_id ?? '',
+          deviceId: preferredDeviceId,
+        });
       }
       return;
     }
-    const current = devices.find((d) => d.id === selectedDeviceId);
+    const current =
+      devices.find(
+        (d) => d.id === selectedPair.deviceId && (d.connection_id ?? '') === selectedPair.connectionId,
+      ) ??
+      (selectedPair.connectionId === ''
+        ? devices.find((d) => d.id === selectedPair.deviceId)
+        : undefined);
     if (current && (userChoseRef.current || current.state === 'logged_in')) return;
-    const saved = readSavedActiveDeviceId();
+    const saved = readSavedActiveDevicePair();
     const fallback =
-      (saved ? devices.find((d) => d.id === saved && d.state === 'logged_in') : undefined) ??
+      (saved
+        ? devices.find(
+            (d) =>
+              d.id === saved.deviceId &&
+              (d.connection_id ?? '') === saved.connectionId &&
+              d.state === 'logged_in',
+          )
+        : undefined) ??
       devices.find((d) => d.state === 'logged_in') ??
       devices[0];
-    if (fallback && fallback.id !== selectedDeviceId) {
+    if (
+      fallback &&
+      (fallback.id !== selectedPair.deviceId ||
+        (fallback.connection_id ?? '') !== selectedPair.connectionId)
+    ) {
       userChoseRef.current = false;
-      setSelectedDeviceIdState(fallback.id);
+      setSelectedPairState({
+        connectionId: fallback.connection_id ?? '',
+        deviceId: fallback.id,
+      });
     }
-  }, [devices, isLoading, preferredDeviceId, selectedDeviceId]);
+  }, [devices, isLoading, preferredDeviceId, selectedPair]);
 
   const selectedDevice: RegistryDevice | null =
-    devices.find((d) => d.id === selectedDeviceId) ?? null;
+    devices.find(
+      (d) => d.id === selectedDeviceId && (d.connection_id ?? '') === selectedConnectionId,
+    ) ??
+    devices.find((d) => d.id === selectedDeviceId) ??
+    null;
 
   return {
     devices,
     selectedDevice,
     selectedDeviceId,
+    selectedConnectionId,
+    selectedDevicePair: selectedPair,
     setSelectedDeviceId,
+    setSelectedDevicePair,
     isLoading,
     isFetching,
     error,
@@ -110,6 +191,12 @@ export function SidebarAccountSelect({
   const {t} = useI18n();
   if (devices.length === 0) return null;
   const isOffline = selectedDevice && selectedDevice.state !== 'logged_in';
+  // Stage 6 (multi-gateway): option values are scoped `connection::device`
+  // keys — the same device id on two connections is two distinct options,
+  // labelled with the connection name.
+  const selectedKey = selectedDevice
+    ? scopedDeviceKey(selectedDevice.connection_id ?? '', selectedDevice.id)
+    : '';
 
   return (
     <div className="space-y-1.5">
@@ -117,19 +204,21 @@ export function SidebarAccountSelect({
         <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
         <select
           aria-label={t.deviceSelector.label}
-          value={selectedDeviceId}
+          value={selectedKey}
           onChange={(e) => onSelectDevice(e.target.value)}
           className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-secondary/70 px-2.5 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           {devices.map((dev) => {
+            const key = scopedDeviceKey(dev.connection_id ?? '', dev.id);
             const title = dev.resolved_name || dev.alias || dev.display_name || dev.id;
             const statusText =
               dev.state === 'logged_in'
                 ? t.deviceSelector.stateLoggedIn
                 : t.deviceSelector.stateOffline;
             return (
-              <option key={dev.id} value={dev.id}>
-                {title} ({dev.phone_number || dev.id}) · {statusText}
+              <option key={key} value={key}>
+                {title} ({dev.phone_number || dev.id})
+                {dev.connection_name ? ` — ${dev.connection_name}` : ''} · {statusText}
               </option>
             );
           })}

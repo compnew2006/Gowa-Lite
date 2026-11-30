@@ -6,6 +6,7 @@ const DEFAULT_RESET_HOUR = 2;
 
 export interface DailyResetSettings {
   device_id: string;
+  connection_id: string;
   enabled: boolean;
   reset_hour: number;
   timezone: string;
@@ -17,6 +18,7 @@ export interface DailyResetSettings {
 
 export interface DailyResetResult {
   device_id: string;
+  connection_id?: string;
   reset_count: number;
   chat_jids: string[];
   run_at: string;
@@ -25,6 +27,7 @@ export interface DailyResetResult {
 }
 
 interface DailyResetRow {
+  connection_id: string;
   device_id: string;
   enabled: number;
   reset_hour: number;
@@ -41,12 +44,13 @@ interface TargetAssignedChatRow {
   assigned_user_name: string | null;
 }
 
-const DAILY_RESET_COLUMNS = `device_id, enabled, reset_hour, timezone, last_run_date,
+const DAILY_RESET_COLUMNS = `connection_id, device_id, enabled, reset_hour, timezone, last_run_date,
   last_run_at, last_reset_count, updated_at`;
 
-function getDailyResetRow(deviceId: string): DailyResetRow | undefined {
+function getDailyResetRow(deviceId: string, connectionId = ''): DailyResetRow | undefined {
   return queryOne<DailyResetRow>(
-    `SELECT ${DAILY_RESET_COLUMNS} FROM device_daily_reset_settings WHERE device_id = ?`,
+    `SELECT ${DAILY_RESET_COLUMNS} FROM device_daily_reset_settings WHERE connection_id = ? AND device_id = ?`,
+    connectionId,
     deviceId,
   );
 }
@@ -59,6 +63,7 @@ export function listEnabledDailyResets(): DailyResetSettings[] {
 
 function hydrateDailyResetRow(row: DailyResetRow): DailyResetSettings {
   return {
+    connection_id: row.connection_id ?? '',
     device_id: row.device_id,
     enabled: Boolean(row.enabled),
     reset_hour: Number(row.reset_hour),
@@ -70,15 +75,16 @@ function hydrateDailyResetRow(row: DailyResetRow): DailyResetSettings {
   };
 }
 
-export function getDailyResetSettings(rawDeviceId: string): DailyResetSettings {
+export function getDailyResetSettings(rawDeviceId: string, connectionId = ''): DailyResetSettings {
   const deviceId = rawDeviceId.trim();
   if (!deviceId) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف الحساب مطلوب');
   }
-  const row = getDailyResetRow(deviceId);
+  const row = getDailyResetRow(deviceId, connectionId);
 
   if (!row) {
     return {
+      connection_id: connectionId,
       device_id: deviceId,
       enabled: false,
       reset_hour: DEFAULT_RESET_HOUR,
@@ -96,6 +102,7 @@ export function updateDailyResetSettings(
   rawDeviceId: string,
   input: {enabled: boolean; reset_hour: number; timezone?: string},
   now = new Date(),
+  connectionId = '',
 ): DailyResetSettings {
   const deviceId = rawDeviceId.trim();
   if (!deviceId) {
@@ -110,7 +117,7 @@ export function updateDailyResetSettings(
   }
 
   return withImmediateTransaction(() => {
-    const existing = getDailyResetRow(deviceId);
+    const existing = getDailyResetRow(deviceId, connectionId);
 
     let nextLastRunDate = existing?.last_run_date ?? '';
     const scheduleChanged =
@@ -133,16 +140,17 @@ export function updateDailyResetSettings(
     const updatedAt = now.toISOString();
     db.prepare(
       `INSERT INTO device_daily_reset_settings (
-         device_id, enabled, reset_hour, timezone,
+         connection_id, device_id, enabled, reset_hour, timezone,
          last_run_date, last_run_at, last_reset_count, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(device_id) DO UPDATE SET
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(connection_id, device_id) DO UPDATE SET
          enabled = excluded.enabled,
          reset_hour = excluded.reset_hour,
          timezone = excluded.timezone,
          last_run_date = excluded.last_run_date,
          updated_at = excluded.updated_at`,
     ).run(
+      connectionId,
       deviceId,
       input.enabled ? 1 : 0,
       input.reset_hour,
@@ -153,7 +161,7 @@ export function updateDailyResetSettings(
       updatedAt,
     );
 
-    return getDailyResetSettings(deviceId);
+    return getDailyResetSettings(deviceId, connectionId);
   });
 }
 
@@ -165,6 +173,7 @@ export function resetAssignedChatsForDevice(
     trigger?: 'schedule' | 'manual';
     now?: Date;
     requiredDateKey?: string;
+    connectionId?: string;
   },
 ): DailyResetResult | null {
   const deviceId = rawDeviceId.trim();
@@ -179,8 +188,9 @@ export function resetAssignedChatsForDevice(
   const actorUserId = options?.actorUserId ?? null;
   const actorName = (options?.actorName ?? '').trim() || 'System';
 
+  const connectionId = options?.connectionId ?? '';
   return withImmediateTransaction(() => {
-    const settingsRow = getDailyResetRow(deviceId);
+    const settingsRow = getDailyResetRow(deviceId, connectionId);
 
     if (options?.requiredDateKey) {
       if (!settingsRow || !settingsRow.enabled || settingsRow.last_run_date === options.requiredDateKey) {
@@ -193,14 +203,14 @@ export function resetAssignedChatsForDevice(
         `SELECT ca.chat_jid, ca.assigned_user_id, u.display_name AS assigned_user_name
          FROM chat_assignments ca
          LEFT JOIN users u ON u.id = ca.assigned_user_id
-         WHERE ca.device_id = ?
+         WHERE ca.connection_id = ? AND ca.device_id = ?
            AND ca.status = 'open'
            AND ca.assigned_user_id IS NOT NULL
            AND LOWER(ca.chat_jid) <> 'status@broadcast'
            AND LOWER(ca.chat_jid) NOT LIKE '%@newsletter'
            AND LOWER(ca.chat_jid) NOT LIKE '%@g.us'`,
       )
-      .all(deviceId) as unknown as TargetAssignedChatRow[];
+      .all(connectionId, deviceId) as unknown as TargetAssignedChatRow[];
 
     const chatJids = targets.map((t) => t.chat_jid);
     if (targets.length > 0) {
@@ -214,13 +224,13 @@ export function resetAssignedChatsForDevice(
              closed_at = NULL,
              close_reason = '',
              updated_at = ?
-         WHERE device_id = ?
+         WHERE connection_id = ? AND device_id = ?
            AND status = 'open'
            AND assigned_user_id IS NOT NULL
            AND LOWER(chat_jid) <> 'status@broadcast'
            AND LOWER(chat_jid) NOT LIKE '%@newsletter'
            AND LOWER(chat_jid) NOT LIKE '%@g.us'`,
-      ).run(nowMs, deviceId);
+      ).run(nowMs, connectionId, deviceId);
 
       const note =
         trigger === 'manual'
@@ -229,14 +239,15 @@ export function resetAssignedChatsForDevice(
 
       const insertEvent = db.prepare(
         `INSERT INTO chat_lifecycle_events (
-           device_id, chat_jid, event_type,
+           connection_id, device_id, chat_jid, event_type,
            actor_user_id, actor_name,
            target_user_id, target_name,
            note, created_at, created_at_ms
-         ) VALUES (?, ?, 'released', ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, 'released', ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const target of targets) {
         insertEvent.run(
+          connectionId,
           deviceId,
           target.chat_jid,
           actorUserId,
@@ -261,23 +272,24 @@ export function resetAssignedChatsForDevice(
              last_run_at = ?,
              last_reset_count = ?,
              updated_at = ?
-         WHERE device_id = ?`,
-      ).run(runDate, nowIso, targets.length, nowIso, deviceId);
+         WHERE connection_id = ? AND device_id = ?`,
+      ).run(runDate, nowIso, targets.length, nowIso, connectionId, deviceId);
     } else {
       db.prepare(
         `INSERT INTO device_daily_reset_settings (
-           device_id, enabled, reset_hour, timezone,
+           connection_id, device_id, enabled, reset_hour, timezone,
            last_run_date, last_run_at, last_reset_count, updated_at
-         ) VALUES (?, 0, ?, '', '', ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET
+         ) VALUES (?, ?, 0, ?, '', '', ?, ?, ?)
+         ON CONFLICT(connection_id, device_id) DO UPDATE SET
            last_run_at = excluded.last_run_at,
            last_reset_count = excluded.last_reset_count,
            updated_at = excluded.updated_at`,
-      ).run(deviceId, DEFAULT_RESET_HOUR, nowIso, targets.length, nowIso);
+      ).run(connectionId, deviceId, DEFAULT_RESET_HOUR, nowIso, targets.length, nowIso);
     }
 
     return {
       device_id: deviceId,
+      connection_id: connectionId,
       reset_count: targets.length,
       chat_jids: chatJids,
       run_at: nowIso,

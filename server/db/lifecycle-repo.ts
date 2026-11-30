@@ -1,5 +1,14 @@
 import {isGroupJid, isNewsletterJid, isStatusBroadcastJid} from '../../shared/whatsapp-identity.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {db, parseTimestampMs, queryAll, queryOne, withImmediateTransaction} from './connection.ts';
+import {
+  isScopedChatRefList,
+  normalizeScopedDeviceRefs,
+  scopedChatTripleParams,
+  scopedDevicePairParams,
+  type ScopedChatRef,
+  type ScopedDeviceRef,
+} from './scoped-read.ts';
 
 export type ChatLifecycleStatus = 'pending' | 'open' | 'closed';
 
@@ -27,6 +36,8 @@ export type ChatLifecycleEventType =
   | 'rating_submitted';
 
 export interface ChatAssignmentInfo {
+  /** Phase 5: the connection this assignment row belongs to ('' = transitional/unscoped). */
+  connection_id?: string;
   device_id: string;
   chat_jid: string;
   status: ChatLifecycleStatus;
@@ -63,10 +74,13 @@ export interface DbLifecycleChatEntry {
   last_message_time: string;
   last_activity_ms: number;
   device_id: string;
+  /** Phase 5: the connection this entry belongs to ('' = transitional/unscoped). */
+  connection_id: string;
   assignment: ChatAssignmentInfo;
 }
 
 interface AssignmentJoinRow {
+  connection_id?: string;
   device_id: string;
   chat_jid: string;
   status: ChatLifecycleStatus;
@@ -104,7 +118,8 @@ const LIFECYCLE_EVENT_COLUMNS = `
 `;
 
 const ASSIGNMENT_SELECT_SQL = `
-  SELECT ca.device_id,
+  SELECT ca.connection_id,
+         ca.device_id,
          ca.chat_jid,
          ca.status,
          ca.assigned_user_id,
@@ -125,6 +140,7 @@ const ASSIGNMENT_SELECT_SQL = `
 
 export function defaultChatAssignment(deviceId: string, chatJid: string): ChatAssignmentInfo {
   return {
+    connection_id: '',
     device_id: deviceId,
     chat_jid: chatJid,
     status: 'pending',
@@ -146,6 +162,7 @@ function hydrateAssignmentRow(row: AssignmentJoinRow): ChatAssignmentInfo {
   const effectiveStatus: ChatLifecycleStatus =
     row.status === 'open' && row.assigned_user_id === null ? 'pending' : row.status;
   return {
+    connection_id: row.connection_id ?? '',
     device_id: row.device_id,
     chat_jid: row.chat_jid,
     status: effectiveStatus,
@@ -163,16 +180,36 @@ function hydrateAssignmentRow(row: AssignmentJoinRow): ChatAssignmentInfo {
   };
 }
 
-export function readChatAssignmentRow(deviceId: string, chatJid: string): ChatAssignmentInfo | null {
+export function readChatAssignmentRow(deviceId: string, chatJid: string, connectionId = ''): ChatAssignmentInfo | null {
   const row = queryOne<AssignmentJoinRow>(
-    `${ASSIGNMENT_SELECT_SQL} WHERE ca.device_id = ? AND ca.chat_jid = ?`,
+    `${ASSIGNMENT_SELECT_SQL} WHERE ca.connection_id = ? AND ca.device_id = ? AND ca.chat_jid = ?`,
+    connectionId,
     deviceId,
     chatJid,
   );
   return row ? hydrateAssignmentRow(row) : null;
 }
 
+/**
+ * Stage 6 (F2): read an assignment by its exact connection first,
+ * falling back to the transitional '' row (pre-migration rows). Writers
+ * use the FOUND row's connection, never the requested one, so a path
+ * never forks a second row for the same chat.
+ */
+export function readChatAssignmentRowWithFallback(
+  deviceId: string,
+  chatJid: string,
+  connectionId = '',
+): ChatAssignmentInfo | null {
+  if (connectionId) {
+    const exact = readChatAssignmentRow(deviceId, chatJid, connectionId);
+    if (exact) return exact;
+  }
+  return readChatAssignmentRow(deviceId, chatJid, '');
+}
+
 export interface ClosedChatReopenCandidate {
+  connection_id: string;
   device_id: string;
   chat_jid: string;
   newest_customer_ms: number;
@@ -186,25 +223,59 @@ export interface ClosedChatReopenCandidate {
  * message is newer than the closed_at floor. Callers still run the
  * rating-aware helper per row; the scan only finds candidates.
  */
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — candidates
+ * carry connection_id '' and the message join stays bare) or scoped
+ * (connection, device) pairs. In scoped mode the assignment scan matches
+ * the exact pairs plus the transitional ('', device) pairs, and the
+ * message join accepts the assignment's connection or '' — a '' message
+ * is unscoped and may belong to any connection carrying that chat, while
+ * an exact-connection message never leaks across connections.
+ */
 export function listClosedChatsWithNewerCachedCustomerMessage(
-  deviceIds: string[],
+  deviceIds: string[] | ScopedDeviceRef[],
   limit = 50,
 ): ClosedChatReopenCandidate[] {
-  if (deviceIds.length === 0) return [];
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return [];
   const safeLimit = Math.max(1, Math.min(limit, 100));
-  const placeholders = deviceIds.map(() => '?').join(', ');
+  if (!scoped) {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    return queryAll<ClosedChatReopenCandidate>(
+      `SELECT '' AS connection_id, a.device_id, a.chat_jid, MAX(m.timestamp_ms) AS newest_customer_ms
+       FROM chat_assignments a
+       JOIN cached_messages m
+         ON m.device_id = a.device_id AND m.chat_jid = a.chat_jid AND m.is_from_me = 0
+       WHERE a.status = 'closed'
+         AND a.device_id IN (${placeholders})
+         AND m.timestamp_ms >= CAST(strftime('%s', a.closed_at) AS INTEGER) * 1000
+       GROUP BY a.device_id, a.chat_jid
+       ORDER BY newest_customer_ms DESC
+       LIMIT ?`,
+      ...cleanIds,
+      safeLimit,
+    );
+  }
+  const triple = scopedDevicePairParams(pairs);
+  if (!triple) return [];
   return queryAll<ClosedChatReopenCandidate>(
-    `SELECT a.device_id, a.chat_jid, MAX(m.timestamp_ms) AS newest_customer_ms
+    `SELECT a.connection_id, a.device_id, a.chat_jid, MAX(m.timestamp_ms) AS newest_customer_ms
      FROM chat_assignments a
      JOIN cached_messages m
        ON m.device_id = a.device_id AND m.chat_jid = a.chat_jid AND m.is_from_me = 0
+       -- Stage 6 (F1): an unscoped '' assignment matches messages from any
+       -- scope (and a scoped one still matches '' messages); without the
+       -- third arm a close written before its connection was known never
+       -- sees a message cached under the real connection.
+       AND (m.connection_id = a.connection_id OR m.connection_id = '' OR a.connection_id = '')
      WHERE a.status = 'closed'
-       AND a.device_id IN (${placeholders})
+       AND (a.connection_id, a.device_id) IN (${triple.placeholders})
        AND m.timestamp_ms >= CAST(strftime('%s', a.closed_at) AS INTEGER) * 1000
-     GROUP BY a.device_id, a.chat_jid
+     GROUP BY a.connection_id, a.device_id, a.chat_jid
      ORDER BY newest_customer_ms DESC
      LIMIT ?`,
-    ...deviceIds,
+    ...triple.params,
     safeLimit,
   );
 }
@@ -213,14 +284,17 @@ export function resolveKnownChatActivityMs(
   deviceId: string,
   chatJid: string,
   fallbackMs: number,
+  connectionId = '',
 ): number {
   const cachedRow = queryOne<{max_ms: number}>(
-    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ms FROM cached_messages WHERE device_id = ? AND chat_jid = ?',
+    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ms FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
     deviceId,
     chatJid,
   );
   const syncRow = queryOne<{last_message_ms: number}>(
-    'SELECT last_message_ms FROM chat_sync_state WHERE device_id = ? AND chat_jid = ?',
+    'SELECT last_message_ms FROM chat_sync_state WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+    connectionId,
     deviceId,
     chatJid,
   );
@@ -234,6 +308,7 @@ export function resolveKnownChatActivityMs(
 export function upsertChatAssignmentRow(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   status: ChatLifecycleStatus;
   assignedUserId: number | null;
   assignedAt: string | null;
@@ -247,12 +322,12 @@ export function upsertChatAssignmentRow(params: {
 }): ChatAssignmentInfo {
   db.prepare(`
     INSERT INTO chat_assignments (
-      device_id, chat_jid, status,
+      connection_id, device_id, chat_jid, status,
       assigned_user_id, assigned_at, claimed_at,
       closed_by_id, closed_at, close_reason,
       cached_title, last_activity_ms, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, chat_jid) DO UPDATE SET
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
       status = excluded.status,
       assigned_user_id = excluded.assigned_user_id,
       assigned_at = excluded.assigned_at,
@@ -267,6 +342,7 @@ export function upsertChatAssignmentRow(params: {
       last_activity_ms = MAX(chat_assignments.last_activity_ms, excluded.last_activity_ms),
       updated_at = excluded.updated_at
   `).run(
+    params.connectionId ?? '',
     params.deviceId,
     params.chatJid,
     params.status,
@@ -280,7 +356,7 @@ export function upsertChatAssignmentRow(params: {
     params.lastActivityMs,
     params.updatedAt,
   );
-  return readChatAssignmentRow(params.deviceId, params.chatJid) ??
+  return readChatAssignmentRow(params.deviceId, params.chatJid, params.connectionId ?? '') ??
     defaultChatAssignment(params.deviceId, params.chatJid);
 }
 
@@ -289,18 +365,20 @@ export function updateChatAssignmentActivityAndTitle(
   chatJid: string,
   activityMs: number,
   cachedTitle: string,
+  connectionId = '',
 ): void {
   db.prepare(
     `UPDATE chat_assignments
      SET last_activity_ms = MAX(last_activity_ms, ?),
          cached_title = CASE WHEN cached_title = '' THEN ? ELSE cached_title END
-     WHERE device_id = ? AND chat_jid = ?`,
-  ).run(activityMs, cachedTitle.trim(), deviceId, chatJid);
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+  ).run(activityMs, cachedTitle.trim(), connectionId, deviceId, chatJid);
 }
 
 export function insertChatLifecycleEventRow(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   eventType: ChatLifecycleEventType;
   actorUserId: number | null;
   actorName: string;
@@ -316,13 +394,14 @@ export function insertChatLifecycleEventRow(params: {
   const info = db
     .prepare(
       `INSERT INTO chat_lifecycle_events (
-         device_id, chat_jid, event_type,
+         connection_id, device_id, chat_jid, event_type,
          actor_user_id, actor_name,
          target_user_id, target_name,
          note, created_at, created_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
+      params.connectionId ?? '',
       params.deviceId,
       params.chatJid,
       params.eventType,
@@ -356,16 +435,57 @@ export function insertChatLifecycleEventRow(params: {
   };
 }
 
+/**
+ * Phase 5 (multi-gateway): chat keys may carry `connection_id`. Without it
+ * the legacy bare behaviour is unchanged. With it the query matches the
+ * exact triples plus the transitional ('', device, chat) triples (see
+ * scoped-read.ts) and map keys are `connection::device::chat`: an
+ * exact-connection row wins, a '' row fills requested keys that have no
+ * exact row.
+ */
 export function getChatLifecycleMap(
-  chats: Array<{device_id: string; chat_jid: string}>,
+  chats: ScopedChatRef[],
 ): Map<string, ChatAssignmentInfo> {
   const out = new Map<string, ChatAssignmentInfo>();
   if (chats.length === 0) return out;
 
+  if (isScopedChatRefList(chats)) {
+    const triple = scopedChatTripleParams(chats);
+    if (!triple) return out;
+    const requestedKeys = new Set(
+      chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+    );
+    const rows = queryAll<AssignmentJoinRow>(
+      `${ASSIGNMENT_SELECT_SQL} WHERE (ca.connection_id, ca.device_id, ca.chat_jid) IN (${triple.placeholders})`,
+      ...triple.params,
+    );
+    for (const row of rows) {
+      if (!row.connection_id) continue;
+      const key = scopedChatKey(row.connection_id, row.device_id, row.chat_jid);
+      if (requestedKeys.has(key)) out.set(key, hydrateAssignmentRow(row));
+    }
+    for (const row of rows) {
+      if (row.connection_id) continue;
+      for (const chat of chats) {
+        if (chat.device_id !== row.device_id || chat.chat_jid !== row.chat_jid) continue;
+        const key = scopedChatKey(chat.connection_id ?? '', chat.device_id, chat.chat_jid);
+        if (requestedKeys.has(key) && !out.has(key)) out.set(key, hydrateAssignmentRow(row));
+      }
+    }
+    return out;
+  }
+
   const deviceIds = Array.from(new Set(chats.map((c) => c.device_id).filter(Boolean)));
   if (deviceIds.length === 0) return out;
 
-  const requestedKeys = new Set(chats.map((c) => `${c.device_id}::${c.chat_jid}`));
+  // Bare callers pass no connection: rows are still keyed by their OWN
+  // scoped triple (row.connection_id ?? ''), so a scoped lookup for the
+  // transitional '' scope — the live scope every writer stamps today —
+  // finds them, and a second connection's row stays a separate entry
+  // instead of overwriting the first (the old bare-key behaviour).
+  const requestedKeys = new Set(
+    chats.map((c) => scopedChatKey(c.connection_id ?? '', c.device_id, c.chat_jid)),
+  );
   const placeholders = deviceIds.map(() => '?').join(', ');
   const rows = queryAll<AssignmentJoinRow>(
     `${ASSIGNMENT_SELECT_SQL} WHERE ca.device_id IN (${placeholders})`,
@@ -373,7 +493,7 @@ export function getChatLifecycleMap(
   );
 
   for (const row of rows) {
-    const key = `${row.device_id}::${row.chat_jid}`;
+    const key = scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid);
     if (requestedKeys.has(key)) {
       out.set(key, hydrateAssignmentRow(row));
     }
@@ -381,32 +501,81 @@ export function getChatLifecycleMap(
   return out;
 }
 
-export function listAssignmentsForDevices(deviceIds: string[]): Map<string, ChatAssignmentInfo> {
+export function listAssignmentsForDevices(
+  deviceIds: string[] | ScopedDeviceRef[],
+): Map<string, ChatAssignmentInfo> {
   const out = new Map<string, ChatAssignmentInfo>();
-  const cleanIds = Array.from(new Set(deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return out;
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return out;
 
+  if (scoped) {
+    const triple = scopedDevicePairParams(pairs);
+    if (!triple) return out;
+    const rows = queryAll<AssignmentJoinRow>(
+      `${ASSIGNMENT_SELECT_SQL} WHERE (ca.connection_id, ca.device_id) IN (${triple.placeholders})`,
+      ...triple.params,
+    );
+    for (const row of rows) {
+      if (!row.connection_id) continue;
+      out.set(
+        scopedChatKey(row.connection_id, row.device_id, row.chat_jid),
+        hydrateAssignmentRow(row),
+      );
+    }
+    for (const row of rows) {
+      if (row.connection_id) continue;
+      for (const pair of pairs) {
+        if (pair.deviceId !== row.device_id) continue;
+        const key = scopedChatKey(pair.connectionId, row.device_id, row.chat_jid);
+        if (!out.has(key)) out.set(key, hydrateAssignmentRow(row));
+      }
+    }
+    return out;
+  }
+
+  const cleanIds = pairs.map((p) => p.deviceId);
   const placeholders = cleanIds.map(() => '?').join(', ');
   const rows = queryAll<AssignmentJoinRow>(
     `${ASSIGNMENT_SELECT_SQL} WHERE ca.device_id IN (${placeholders})`,
     ...cleanIds,
   );
 
+  // Bare device ids: rows are keyed by their OWN scoped triple (see
+  // getChatLifecycleMap above) — never by the bare pair.
   for (const row of rows) {
-    out.set(`${row.device_id}::${row.chat_jid}`, hydrateAssignmentRow(row));
+    out.set(
+      scopedChatKey(row.connection_id ?? '', row.device_id, row.chat_jid),
+      hydrateAssignmentRow(row),
+    );
   }
   return out;
 }
 
 export function getAssignmentStatsForDevices(
-  deviceIds: string[],
+  deviceIds: string[] | ScopedDeviceRef[],
   meOwnerUserId: number | null,
   closedOwnerUserId?: number | null,
 ): {allOpen: number; closed: number; meOpen: number} {
-  const cleanIds = Array.from(new Set(deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return {allOpen: 0, closed: 0, meOpen: 0};
+  const {scoped, pairs} = normalizeScopedDeviceRefs(deviceIds);
+  if (pairs.length === 0) return {allOpen: 0, closed: 0, meOpen: 0};
 
-  const placeholders = cleanIds.map(() => '?').join(', ');
+  // Phase 5 (multi-gateway): in scoped mode each row is counted once —
+  // the exact pairs plus the transitional ('', device) pairs — so totals
+  // match the legacy bare-device counts when the pairs cover every
+  // connection of each device, and stay correct for a per-connection
+  // subset (a bare-device filter would over-count the other connection).
+  let where: string;
+  let params: string[];
+  if (scoped) {
+    const triple = scopedDevicePairParams(pairs);
+    if (!triple) return {allOpen: 0, closed: 0, meOpen: 0};
+    where = `(connection_id, device_id) IN (${triple.placeholders})`;
+    params = triple.params;
+  } else {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    where = `device_id IN (${cleanIds.map(() => '?').join(', ')})`;
+    params = cleanIds;
+  }
   const rows = queryAll<{
     status: ChatLifecycleStatus;
     assigned_user_id: number | null;
@@ -415,12 +584,12 @@ export function getAssignmentStatsForDevices(
   }>(
     `SELECT status, assigned_user_id, closed_by_id, COUNT(*) AS total
      FROM chat_assignments
-     WHERE device_id IN (${placeholders})
+     WHERE ${where}
        AND LOWER(chat_jid) <> 'status@broadcast'
        AND LOWER(chat_jid) NOT LIKE '%@newsletter'
        AND LOWER(chat_jid) NOT LIKE '%@g.us'
      GROUP BY status, assigned_user_id, closed_by_id`,
-    ...cleanIds,
+    ...params,
   );
 
   let allOpen = 0;
@@ -450,7 +619,7 @@ export function getAssignmentStatsForDevices(
 }
 
 export function batchUpdateAssignmentMetadata(
-  updates: Array<{device_id: string; chat_jid: string; title: string; activityMs: number}>,
+  updates: Array<{device_id: string; chat_jid: string; title: string; activityMs: number; connectionId?: string}>,
 ): void {
   if (updates.length === 0) return;
   withImmediateTransaction(() => {
@@ -458,26 +627,45 @@ export function batchUpdateAssignmentMetadata(
       UPDATE chat_assignments
       SET cached_title = CASE WHEN cached_title = '' AND ? <> '' THEN ? ELSE cached_title END,
           last_activity_ms = MAX(last_activity_ms, ?)
-      WHERE device_id = ? AND chat_jid = ?
+      WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
     `);
     for (const row of updates) {
-      stmt.run(row.title, row.title, row.activityMs, row.device_id, row.chat_jid);
+      stmt.run(row.title, row.title, row.activityMs, row.connectionId ?? '', row.device_id, row.chat_jid);
     }
   });
 }
 
+/**
+ * Phase 5 (multi-gateway): accepts bare device ids (legacy — rows carry
+ * connection_id '' and the joins stay bare) or scoped (connection,
+ * device) pairs. In scoped mode the assignment scan matches the exact
+ * pairs plus the transitional ('', device) pairs, the sync/message joins
+ * accept the assignment's connection or '' (an exact-connection row
+ * never leaks across connections), and duplicate join rows for one
+ * assignment are collapsed keeping the newest effective activity.
+ */
 export function listDbChatsByLifecycleStatus(params: {
-  deviceIds: string[];
+  deviceIds: string[] | ScopedDeviceRef[];
   status: 'closed' | 'open';
   ownerUserId?: number | null;
   limit?: number;
   offset?: number;
 }): DbLifecycleChatEntry[] {
-  const cleanIds = Array.from(new Set(params.deviceIds.map((d) => d.trim()).filter(Boolean)));
-  if (cleanIds.length === 0) return [];
+  const {scoped, pairs} = normalizeScopedDeviceRefs(params.deviceIds);
+  if (pairs.length === 0) return [];
 
-  const placeholders = cleanIds.map(() => '?').join(', ');
-  const args: Array<string | number> = [params.status, ...cleanIds];
+  let deviceWhere: string;
+  const args: Array<string | number> = [params.status];
+  if (scoped) {
+    const triple = scopedDevicePairParams(pairs);
+    if (!triple) return [];
+    deviceWhere = `(ca.connection_id, ca.device_id) IN (${triple.placeholders})`;
+    args.push(...triple.params);
+  } else {
+    const cleanIds = pairs.map((p) => p.deviceId);
+    deviceWhere = `ca.device_id IN (${cleanIds.map(() => '?').join(', ')})`;
+    args.push(...cleanIds);
+  }
   let ownerClause = '';
   if (params.status === 'open') {
     ownerClause = ' AND ca.assigned_user_id IS NOT NULL';
@@ -500,6 +688,15 @@ export function listDbChatsByLifecycleStatus(params: {
     args.push(Math.floor(params.limit), Math.max(0, Math.floor(params.offset ?? 0)));
   }
 
+  // In scoped mode the sync/message joins accept the assignment's own
+  // connection or the transitional '' scope; in legacy mode they stay
+  // bare (device + chat only), exactly as before.
+  const scopeJoin = scoped
+    ? `AND cm.connection_id IN (ca.connection_id, '')`
+    : '';
+  const syncScopeJoin = scoped
+    ? `AND css.connection_id IN (ca.connection_id, '')`
+    : '';
   const rows = queryAll<
     AssignmentJoinRow & {
       sync_last_time: string | null;
@@ -508,7 +705,8 @@ export function listDbChatsByLifecycleStatus(params: {
       cached_max_ms: number | null;
     }
   >(
-    `SELECT ca.device_id,
+    `SELECT ca.connection_id,
+            ca.device_id,
             ca.chat_jid,
             ca.status,
             ca.assigned_user_id,
@@ -531,6 +729,7 @@ export function listDbChatsByLifecycleStatus(params: {
                 AND cm.chat_jid = ca.chat_jid
                 AND cm.is_from_me = 0
                 AND cm.sender_display_name <> ''
+                ${scopeJoin}
               ORDER BY cm.timestamp_ms DESC, cm.seq DESC
               LIMIT 1
             ) ELSE NULL END AS cached_sender_name,
@@ -539,13 +738,14 @@ export function listDbChatsByLifecycleStatus(params: {
               FROM cached_messages cm
               WHERE cm.device_id = ca.device_id
                 AND cm.chat_jid = ca.chat_jid
+                ${scopeJoin}
             ) ELSE NULL END AS cached_max_ms
      FROM chat_assignments ca
      LEFT JOIN users ua ON ua.id = ca.assigned_user_id
      LEFT JOIN users uc ON uc.id = ca.closed_by_id
-     LEFT JOIN chat_sync_state css ON css.device_id = ca.device_id AND css.chat_jid = ca.chat_jid
+     LEFT JOIN chat_sync_state css ON css.device_id = ca.device_id AND css.chat_jid = ca.chat_jid ${syncScopeJoin}
      WHERE ca.status = ?
-       AND ca.device_id IN (${placeholders})
+       AND ${deviceWhere}
        AND LOWER(ca.chat_jid) <> 'status@broadcast'
        AND LOWER(ca.chat_jid) NOT LIKE '%@newsletter'
        AND LOWER(ca.chat_jid) NOT LIKE '%@g.us'${ownerClause}
@@ -553,7 +753,7 @@ export function listDbChatsByLifecycleStatus(params: {
     ...args,
   );
 
-  return rows
+  const entries = rows
     .filter(
       (row) =>
         !isStatusBroadcastJid(row.chat_jid) &&
@@ -586,10 +786,20 @@ export function listDbChatsByLifecycleStatus(params: {
         last_message_time: lastMessageTime,
         last_activity_ms: effectiveMs,
         device_id: row.device_id,
+        connection_id: row.connection_id ?? '',
         assignment,
       };
-    })
-    .sort((a, b) => b.last_activity_ms - a.last_activity_ms);
+    });
+  // A scoped sync join can match both the exact and the transitional sync
+  // row for one assignment — collapse to one entry per scoped chat,
+  // keeping the newest activity.
+  const deduped = new Map<string, (typeof entries)[number]>();
+  for (const entry of entries) {
+    const key = scopedChatKey(entry.connection_id, entry.device_id, entry.jid);
+    const prev = deduped.get(key);
+    if (!prev || entry.last_activity_ms > prev.last_activity_ms) deduped.set(key, entry);
+  }
+  return Array.from(deduped.values()).sort((a, b) => b.last_activity_ms - a.last_activity_ms);
 }
 
 /**
@@ -607,6 +817,7 @@ export function listDbChatsByLifecycleStatus(params: {
 export function recordChatActionEvent(params: {
   deviceId: string;
   chatJid: string;
+  connectionId?: string;
   eventType: ChatLifecycleEventType;
   actorUserId: number | null;
   actorName: string;
@@ -629,6 +840,7 @@ export function recordChatActionEvent(params: {
     return insertChatLifecycleEventRow({
       deviceId,
       chatJid,
+      connectionId: params.connectionId ?? '',
       eventType: params.eventType,
       actorUserId: params.actorUserId,
       actorName: params.actorName,
@@ -646,13 +858,15 @@ export function listChatLifecycleEventRows(
   deviceId: string,
   chatJid: string,
   limit = 100,
+  connectionId = '',
 ): ChatLifecycleEvent[] {
   const safeLimit = Math.min(Math.max(limit, 1), 300);
   const rows = queryAll<LifecycleEventRow>(
     `SELECT ${LIFECYCLE_EVENT_COLUMNS} FROM chat_lifecycle_events
-     WHERE device_id = ? AND chat_jid = ?
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
      ORDER BY id DESC
      LIMIT ?`,
+    connectionId,
     deviceId,
     chatJid,
     safeLimit,

@@ -1,4 +1,5 @@
 import type {MessageInfo, ReactionInfo} from '@/api/types';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import type {QueryClient} from '@tanstack/react-query';
 import {formatJidPhone} from '@/features/chat/display-name';
 import type {WsRevokeTarget} from '@/lib/events';
@@ -140,8 +141,8 @@ export function patchRevokedMessage(client: QueryClient, revoke: WsRevokeTarget)
   if (!revoke.deviceId || !revoke.chatJid) return;
   const chatJid = toWhatsAppJid(revoke.chatJid) || revoke.chatJid;
   client.setQueriesData<InfiniteMessagePagesShape>({
-    queryKey: messageQueryKeys.device(revoke.deviceId),
-    predicate: ({queryKey: [, , rawJid]}) =>
+    queryKey: messageQueryKeys.device(revoke.connectionId ?? TRANSITIONAL_CONNECTION_ID, revoke.deviceId),
+    predicate: ({queryKey: [, , , rawJid]}) =>
       typeof rawJid === 'string' && (toWhatsAppJid(rawJid) || rawJid) === chatJid,
   }, (data) => applyRevokeToMessagePages(data, revoke));
 }

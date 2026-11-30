@@ -1,3 +1,4 @@
+import {parseScopedDeviceKey, scopedDeviceKey} from '../shared/gateway-identity.ts';
 import {isGroupJid, isNewsletterJid, isStatusBroadcastJid} from '../shared/whatsapp-identity.ts';
 
 import {GowaError} from './errors.ts';
@@ -186,7 +187,65 @@ export interface RbacSubject {
   role: 'admin' | 'agent';
   role_slug?: string;
   permissions: string[];
+  /** Bare device ids (wire/display shape — deduped, connection-agnostic). */
   allowed_device_ids: string[];
+  /**
+   * Stage 6 (F2): the composite allow-list — scoped keys
+   * `connection_id::device_id` from `user_device_access`. Present on
+   * every user hydrated from the DB; absent only on hand-built test
+   * subjects, which keep the legacy bare semantics.
+   */
+  allowed_device_pairs?: string[];
+}
+
+/** One (connection_id, device_id) pair parsed from an allow-list entry. */
+export interface DeviceAccessPair {
+  connectionId: string;
+  deviceId: string;
+}
+
+/**
+ * Parse an allow-list entry: a scoped key `connection::device` splits,
+ * a bare id is the legacy ('', device) pair. '' connection = a row
+ * written before the migration or via a bare-id API call.
+ */
+export function parseDeviceAccessEntry(entry: string): DeviceAccessPair {
+  const parsed = parseScopedDeviceKey(entry.trim());
+  if (parsed) return parsed;
+  return {connectionId: '', deviceId: entry.trim()};
+}
+
+/** Validate + dedupe an allow-list input, keeping scoped keys intact. */
+export function parseDeviceAccessEntries(ids: unknown): DeviceAccessPair[] {
+  const clean = normalizeDeviceIdsInput(ids);
+  const seen = new Set<string>();
+  const out: DeviceAccessPair[] = [];
+  for (const entry of clean) {
+    const pair = parseDeviceAccessEntry(entry);
+    if (!pair.deviceId) continue;
+    const key = scopedDeviceKey(pair.connectionId, pair.deviceId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pair);
+  }
+  return out;
+}
+
+/**
+ * The pairs a subject is allowed, as scoped keys. Prefers
+ * `allowed_device_pairs` (DB-hydrated); a subject without it falls back
+ * to its bare list read as ('', device) pairs — legacy test subjects
+ * only, never a live user.
+ */
+export function deviceAccessPairKeys(user: Pick<RbacSubject, 'allowed_device_ids' | 'allowed_device_pairs'>): string[] {
+  if (user.allowed_device_pairs !== undefined) return user.allowed_device_pairs;
+  // Legacy subjects built by hand (tests, old callers) carry only the bare
+  // list — parse it the same way: a scoped 'conn::device' entry is a pair,
+  // a bare id is a ('', device) legacy pair. Never treat a scoped key as
+  // one bare device id.
+  return parseDeviceAccessEntries(user.allowed_device_ids ?? []).map((pair) =>
+    scopedDeviceKey(pair.connectionId, pair.deviceId),
+  );
 }
 
 export function isValidPermissionKey(key: string): boolean {
@@ -261,20 +320,53 @@ export function hasAnyPermission(user: RbacSubject, keys: string[]): boolean {
   return keys.some((key) => user.permissions.includes(key));
 }
 
+/**
+ * Stage 6 (F2, task 6.5): the allow-list is composite. The scoped key
+ * `connection_id::device_id` is checked FIRST and a bare device id NEVER
+ * matches when a connection is specified — an agent allowed `(A, d1)`
+ * does not see `(B, d1)` on any path. An unrestricted user (empty list)
+ * passes for every connection.
+ *
+ * No connection given: the check is "allowed on at least one
+ * connection" (any pair with this device id). That is the only possible
+ * semantics for call sites that genuinely do not know the connection
+ * (legacy routes); it is not a bare fallback for a specified connection.
+ */
 export function hasDeviceAccess(
-  user: Pick<RbacSubject, 'allowed_device_ids'>,
+  user: Pick<RbacSubject, 'allowed_device_ids' | 'allowed_device_pairs'>,
   deviceId: string,
+  connectionId?: string,
 ): boolean {
   if (!deviceId) return false;
-  if (user.allowed_device_ids.length === 0) return true;
-  return user.allowed_device_ids.includes(deviceId);
+  const pairs = deviceAccessPairKeys(user);
+  if (pairs.length === 0) return true;
+  // An empty connection is "no connection given" (every caller that does
+  // not know one passes ''), never the legacy '' scope: only a NON-EMPTY
+  // connection does the exact pair match. A bare ('', device) pair still
+  // satisfies the any-pair check below — that is how a legacy grant keeps
+  // working on routes that carry no connection.
+  if (connectionId !== undefined && connectionId !== '') {
+    return pairs.includes(scopedDeviceKey(connectionId, deviceId));
+  }
+  return pairs.some((key) => parseDeviceAccessEntry(key).deviceId === deviceId);
 }
 
-export function filterAllowedDevices<T extends {id: string}>(
-  user: Pick<RbacSubject, 'allowed_device_ids'>,
+export function filterAllowedDevices<T extends {id: string; connection_id?: string}>(
+  user: Pick<RbacSubject, 'allowed_device_ids' | 'allowed_device_pairs'>,
   devices: T[],
 ): T[] {
-  if (user.allowed_device_ids.length === 0) return devices;
-  const allowed = new Set(user.allowed_device_ids);
-  return devices.filter((dev) => allowed.has(dev.id));
+  const pairs = deviceAccessPairKeys(user);
+  if (pairs.length === 0) return devices;
+  const allowed = new Set(pairs);
+  return devices.filter((dev) => {
+    // A tagged device matches only its exact pair; an untagged device
+    // matches when the user holds it on any connection.
+    if (dev.connection_id !== undefined && dev.connection_id !== '') {
+      return allowed.has(scopedDeviceKey(dev.connection_id, dev.id));
+    }
+    if (dev.connection_id === '') {
+      return allowed.has(scopedDeviceKey('', dev.id));
+    }
+    return pairs.some((key) => parseDeviceAccessEntry(key).deviceId === dev.id);
+  });
 }

@@ -93,8 +93,13 @@ describe('Phase 9 User Account Access Helpers & DB Catalog (TDD)', () => {
       allowed_device_ids: ['assigned-support', 'cached-sales'],
     });
     const known = dbMod.listKnownDeviceIds();
-    assert.ok(known.includes('cached-sales'));
-    assert.ok(known.includes('assigned-support'));
+    // Phase 1 (multi-gateway): pairs — legacy rows carry connection ''.
+    assert.ok(
+      known.some((p) => p.connectionId === '' && p.deviceId === 'cached-sales'),
+    );
+    assert.ok(
+      known.some((p) => p.connectionId === '' && p.deviceId === 'assigned-support'),
+    );
   });
 });
 

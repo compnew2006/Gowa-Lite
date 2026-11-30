@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Clock, Loader2, Plus, Save, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -58,7 +59,7 @@ export function AccountBusinessHoursPanel({
   const navigate = useNavigate();
   const copy = t.accounts.businessHours;
   const queryClient = useQueryClient();
-  const queryKey = ['account-business-hours', deviceId] as const;
+  const queryKey = ['account-business-hours', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const query = useQuery({
     queryKey,

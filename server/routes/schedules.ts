@@ -10,6 +10,7 @@ import {
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
 import {normalizePhoneQueryForGowa} from '../services/chat-sync.ts';
+import {resolveRoutingConnectionId} from '../services/gateway-binding.ts';
 import {
   createScheduleViaGowa,
   executeScheduleAction,
@@ -49,6 +50,7 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const data = await gowaFetch('/send/schedules', {
           deviceId,
+          connectionId: resolveRoutingConnectionId(deviceId),
           query: {
             status: status && status !== 'all' ? status : undefined,
             search: search || undefined,

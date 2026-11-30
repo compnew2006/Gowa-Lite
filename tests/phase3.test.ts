@@ -105,10 +105,15 @@ describe('Phase 3 Production Server Smoke Check (PROD-01)', () => {
       ['/api/users', 200],
       ['/api/settings/gowa', 200],
       ['/api/unified/chats/dev1/123@s.whatsapp.net/notes', 200],
-      ['/api/unified/accounts', 503],
-      ['/api/unified/chats', 503],
+      // Phase 5 (multi-gateway) contract change: with no gateway
+      // configured the unified lists no longer 503 — the inbox answers
+      // 200 with `no_enabled_connections: true` (the empty state of 5.3
+      // cannot render on a 503), and /api/devices + /api/unified/accounts
+      // merge to an empty 200 list. Device-scoped routes still 503.
+      ['/api/unified/accounts', 200],
+      ['/api/unified/chats', 200],
       ['/api/unified/groups', 503],
-      ['/api/devices', 503],
+      ['/api/devices', 200],
       ['/api/devices/dev1/schedules', 503],
       ['/api/devices/dev1/groups', 503],
       ['/api/devices/dev1/user/info?phone=123', 503],

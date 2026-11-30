@@ -40,6 +40,7 @@ export const setupAuthSchema = z.object({
     .string({error: 'كلمة المرور يجب أن لا تقل عن 8 أحرف'})
     .min(8, {message: 'كلمة المرور يجب أن لا تقل عن 8 أحرف'}),
   gowa_url: z.string().trim().optional().default(''),
+  gowa_name: z.string().trim().optional().default(''),
   gowa_username: z.string().trim().optional().default(''),
   gowa_password: z.string().optional().default(''),
 });
@@ -76,6 +77,59 @@ export const testGowaSettingsSchema = z.object({
   gowa_url: z.string().trim().optional(),
   gowa_username: z.string().trim().optional(),
   gowa_password: z.string().optional(),
+});
+
+// Phase 2 (multi-gateway) — gateway registry API (/api/settings/gateways).
+export const createGatewayConnectionSchema = z.object({
+  name: z
+    .string({error: 'اسم الاتصال مطلوب'})
+    .trim()
+    .min(1, {message: 'اسم الاتصال مطلوب'})
+    .max(100, {message: 'اسم الاتصال يجب ألا يتجاوز 100 حرف'}),
+  url: z
+    .string({error: 'عنوان خادم gowa مطلوب'})
+    .trim()
+    .min(1, {message: 'عنوان خادم gowa مطلوب'}),
+  username: z.string().trim().optional().default(''),
+  password: z.string().optional().default(''),
+  webhook_secret: z.string().optional().default(''),
+  enabled: z.boolean().optional().default(true),
+});
+
+export const updateGatewayConnectionSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, {message: 'اسم الاتصال مطلوب'})
+      .max(100, {message: 'اسم الاتصال يجب ألا يتجاوز 100 حرف'})
+      .optional(),
+    url: z.string().trim().min(1, {message: 'عنوان خادم gowa مطلوب'}).optional(),
+    username: z.string().trim().optional(),
+    // undefined = keep the saved password; '' = clear it.
+    password: z.string().optional(),
+    // undefined = keep the saved webhook secret; '' = clear it.
+    webhook_secret: z.string().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.url !== undefined ||
+      data.username !== undefined ||
+      data.password !== undefined ||
+      data.webhook_secret !== undefined ||
+      data.enabled !== undefined,
+    {message: 'لا توجد تعديلات لحفظها'},
+  );
+
+// Candidate values for an interactive probe. `url` is optional here
+// because /:id/test falls back to the saved URL; the no-id test route
+// rejects an empty URL with INVALID_GOWA_URL before any network call.
+export const testGatewayConnectionSchema = z.object({
+  url: z.string().trim().optional(),
+  username: z.string().trim().optional(),
+  password: z.string().optional(),
 });
 
 export const createUserSchema = z.object({

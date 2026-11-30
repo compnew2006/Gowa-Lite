@@ -45,9 +45,13 @@ export interface WsEvent {
   message: string;
   result: unknown;
   device_id?: string;
+  // Phase 1 (multi-gateway): stamped by the server from phase 4 on;
+  // undefined until then, and extractors treat it as the transitional id.
+  connection_id?: string;
 }
 
 export interface WsRevokeTarget {
+  connectionId?: string;
   deviceId?: string;
   chatJid?: string;
   messageId: string;
@@ -55,14 +59,16 @@ export interface WsRevokeTarget {
   revokedAt?: string;
 }
 
-export function extractWsReaction(event: WsEvent): {deviceId: string; chatJid: string; messageId: string; reaction: ReactionInfo} | null {
+export function extractWsReaction(event: WsEvent): {connectionId?: string; deviceId: string; chatJid: string; messageId: string; reaction: ReactionInfo} | null {
   if (event.code !== 'MESSAGE_REACTION') return null;
   const result = asRecord(event.result);
   if (!result || result.content_redacted === true || !event.device_id ||
       typeof result.chat_jid !== 'string' || typeof result.message_id !== 'string' ||
       typeof result.emoji !== 'string' || typeof result.sender_jid !== 'string' ||
       typeof result.is_from_me !== 'boolean' || typeof result.timestamp !== 'string') return null;
+  const connectionId = firstNonEmptyString(event.connection_id, result.connection_id) || undefined;
   return {
+    ...(connectionId ? {connectionId} : {}),
     deviceId: event.device_id,
     chatJid: result.chat_jid,
     messageId: result.message_id,
@@ -76,7 +82,7 @@ export function extractWsReaction(event: WsEvent): {deviceId: string; chatJid: s
   };
 }
 
-export function extractWsEventTarget(event: WsEvent): {deviceId?: string; chatJid?: string} {
+export function extractWsEventTarget(event: WsEvent): {connectionId?: string; deviceId?: string; chatJid?: string} {
   const resultObj = asRecord(event.result);
   const payload = unwrapGowaPayload(event.result);
   const rawDeviceId = firstNonEmptyString(
@@ -85,10 +91,17 @@ export function extractWsEventTarget(event: WsEvent): {deviceId?: string; chatJi
     resultObj?.device_id,
   );
 
+  const rawConnectionId = firstNonEmptyString(
+    event.connection_id,
+    payload?.connection_id,
+    resultObj?.connection_id,
+  );
+
   const rawChat = readGowaPayloadChatJid(resultObj, payload);
   const chatJid = rawChat ? toWhatsAppJid(rawChat) || rawChat : '';
 
   return {
+    ...(rawConnectionId ? {connectionId: rawConnectionId} : {}),
     deviceId: rawDeviceId || undefined,
     chatJid: chatJid || undefined,
   };
@@ -104,6 +117,7 @@ const REVOKED_WS_CODES = new Set([
 ]);
 
 export interface ChatViewersFrame {
+  connectionId?: string;
   deviceId: string;
   chatJid: string;
   viewers: Array<{userId: number; displayName: string}>;
@@ -135,7 +149,8 @@ export function extractChatViewers(event: WsEvent): ChatViewersFrame | null {
     }
     viewers.push({userId: record.user_id, displayName: record.display_name});
   }
-  return {deviceId, chatJid, viewers};
+  const connectionId = firstNonEmptyString(event.connection_id, resultObj.connection_id) || undefined;
+  return {...(connectionId ? {connectionId} : {}), deviceId, chatJid, viewers};
 }
 
 export function extractWsRevokeTarget(event: WsEvent): WsRevokeTarget | null {
@@ -194,6 +209,7 @@ export function extractWsRevokeTarget(event: WsEvent): WsRevokeTarget | null {
   );
 
   return {
+    ...(target.connectionId ? {connectionId: target.connectionId} : {}),
     deviceId: target.deviceId,
     chatJid: target.chatJid,
     messageId,
@@ -204,7 +220,7 @@ export function extractWsRevokeTarget(event: WsEvent): WsRevokeTarget | null {
 
 export function extractWsIncomingMessage(
   event: WsEvent,
-): {deviceId: string; chatJid: string; message: MessageInfo} | null {
+): {connectionId?: string; deviceId: string; chatJid: string; message: MessageInfo} | null {
   const code = (event.code || '').toUpperCase();
   if (code !== 'MESSAGE_RECEIVED' && code !== 'MESSAGE') return null;
 
@@ -255,6 +271,7 @@ export function extractWsIncomingMessage(
   };
 
   return {
+    ...(target.connectionId ? {connectionId: target.connectionId} : {}),
     deviceId: target.deviceId,
     chatJid: target.chatJid,
     message,

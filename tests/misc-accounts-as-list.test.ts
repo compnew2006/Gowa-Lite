@@ -166,7 +166,11 @@ describe('misc accounts render as a list, not a widget (MISC-ACCOUNTS-LIST)', ()
       rows[1].click();
     });
     assert.equal(selected.length, 1);
-    assert.equal(selected[0], 'support-2');
+    // Stage 6 (multi-gateway): rows emit the scoped `connection::device`
+    // key — the fixture devices carry no connection, so the key is
+    // '::support-2'. Callers (misc.tsx) parse it back via
+    // setSelectedDeviceId.
+    assert.equal(selected[0], '::support-2');
   });
 
   it('search narrows the list and shows the no-matches state', async () => {

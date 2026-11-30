@@ -2,6 +2,8 @@ import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {Request, Response} from 'express';
 import {GowaError, gowaFetchBinary} from './gowa-client.ts';
 import {buildSafeMediaHeaders} from './security.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../shared/gateway-identity.ts';
+import {resolveRoutingConnectionId} from './services/gateway-binding.ts';
 
 type GowaBinaryAsset = Awaited<ReturnType<typeof gowaFetchBinary>>;
 
@@ -58,14 +60,19 @@ function setCachedAsset(key: string, asset: GowaBinaryAsset): void {
   assetCacheTotalBytes += size;
 }
 
-export async function fetchGowaAssetCached(deviceId: string, path: string): Promise<GowaBinaryAsset> {
-  const cacheKey = `${deviceId}::${path}`;
+export async function fetchGowaAssetCached(deviceId: string, path: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): Promise<GowaBinaryAsset> {
+  // Phase 3: an explicit connection wins; the '' default resolves from
+  // the device so a media URL signed without a connection still fetches
+  // from the device's own gateway (the cache key uses the same id, so
+  // two connections never share one cached asset).
+  const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
+  const cacheKey = `${scopedDeviceKey(routingConnectionId, deviceId)}::${path}`;
   const cached = getCachedAsset(cacheKey);
   if (cached) return cached;
 
   let pending = assetInflight.get(cacheKey);
   if (!pending) {
-    pending = gowaFetchBinary(path, {deviceId})
+    pending = gowaFetchBinary(path, {deviceId, connectionId: routingConnectionId})
       .then((asset) => {
         setCachedAsset(cacheKey, asset);
         return asset;
@@ -128,6 +135,11 @@ export function buildGowaAssetUrl(
 
 export async function sendGowaAsset(
   req: Request, res: Response, route: string, deviceId: string, chatJid: string,
+  // Stage 6 convergence: the connection the asset lives on. '' resolves
+  // from the device (legacy behaviour); callers that resolved the
+  // connection strictly (qr-image) pass it so a (B,d1) asset is never
+  // served from the (A,d1) gateway.
+  connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<void> {
   const {path, expires, signature} = req.query;
   const expiresAt = typeof expires === 'string' ? Number(expires) : NaN;
@@ -137,7 +149,7 @@ export async function sendGowaAsset(
     throw new GowaError(403, 'ASSET_FORBIDDEN', 'رابط الملف غير مصرح به أو انتهت صلاحيته');
   }
 
-  const asset = await fetchGowaAssetCached(deviceId, path);
+  const asset = await fetchGowaAssetCached(deviceId, path, connectionId);
   const safeHeaders = buildSafeMediaHeaders(asset.contentType, asset.filename);
   const totalLength = asset.buffer.byteLength;
   res.setHeader('Content-Type', asset.contentType);

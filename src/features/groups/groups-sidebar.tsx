@@ -27,6 +27,7 @@ export function getDirectoryItemAccounts(
   }
   return [
     {
+      connection_id: item.connection_id,
       device_id: item.device_id,
       device_display_name: item.device_display_name,
       device_state: item.device_state,

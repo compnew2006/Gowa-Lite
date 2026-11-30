@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {AlertTriangle, Check, Loader2, Search, UserCheck, UserMinus} from 'lucide-react';
 import {toast} from 'sonner';
@@ -53,7 +54,7 @@ export function AssignChatDialog({
   }, [open, currentAssigneeId, deviceId, chatJid]);
 
   const agentsQuery = useQuery({
-    queryKey: ['assignable-agents', deviceId],
+    queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId],
     queryFn: () => listAssignableAgents(deviceId),
     enabled: open && Boolean(deviceId),
     staleTime: 10_000,
@@ -84,15 +85,15 @@ export function AssignChatDialog({
         to: buildConversationDeepLink(deviceId, chatJid),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(deviceId, chatJid)});
+      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid)});
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
-      void queryClient.invalidateQueries({queryKey: ['assignable-agents', deviceId]});
+      void queryClient.invalidateQueries({queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId]});
       onCompleted?.();
       onOpenChange(false);
     },
     onError: (err) => {
       toast.error(toApiError(err).message);
-      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(deviceId, chatJid)});
+      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid)});
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
     },
   });

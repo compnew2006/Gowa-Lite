@@ -1,13 +1,18 @@
 import type {UnifiedChat} from '@/api/types';
+import {scopedDeviceKey} from '../../../shared/gateway-identity.ts';
+import {isNewsletterJid, isStatusBroadcastJid} from '../../../shared/whatsapp-identity.ts';
 
 export interface OtherAccountRef {
   device_id: string;
   device_display_name: string;
+  // Stage 6 (multi-gateway): the same device id on two connections is two
+  // refs — the switcher needs the pair, not the bare id.
+  connection_id?: string;
 }
 
 export function normalizeSharedChatJid(jid: string): string {
   const clean = jid.trim().toLowerCase();
-  if (!clean || clean === 'status@broadcast' || clean.endsWith('@newsletter')) {
+  if (!clean || isStatusBroadcastJid(clean) || isNewsletterJid(clean)) {
     return '';
   }
   if (clean.endsWith('@c.us')) {
@@ -17,7 +22,9 @@ export function normalizeSharedChatJid(jid: string): string {
 }
 
 export function buildJidAccountsMap(
-  chats: ReadonlyArray<Pick<UnifiedChat, 'device_id' | 'device_display_name' | 'jid'>>,
+  chats: ReadonlyArray<
+    Pick<UnifiedChat, 'device_id' | 'device_display_name' | 'jid'> & {connection_id?: string}
+  >,
 ): Map<string, OtherAccountRef[]> {
   const map = new Map<string, Map<string, OtherAccountRef>>();
   for (const chat of chats) {
@@ -28,10 +35,15 @@ export function buildJidAccountsMap(
       byDevice = new Map<string, OtherAccountRef>();
       map.set(normalizedJid, byDevice);
     }
-    if (!byDevice.has(chat.device_id)) {
-      byDevice.set(chat.device_id, {
+    const key = scopedDeviceKey(chat.connection_id ?? '', chat.device_id);
+    if (!byDevice.has(key)) {
+      // Only include connection_id when the chat carries one — a key
+      // present-but-undefined breaks deepStrictEqual callers that build
+      // the expected ref without it (phase4 CHAT-OVERLAP-01).
+      byDevice.set(key, {
         device_id: chat.device_id,
         device_display_name: chat.device_display_name || chat.device_id,
+        ...(chat.connection_id ? {connection_id: chat.connection_id} : {}),
       });
     }
   }
@@ -51,10 +63,16 @@ export function getOtherAccountsForChat(
   jidAccountsMap: Map<string, OtherAccountRef[]>,
   deviceId: string,
   jid: string,
+  connectionId?: string,
 ): OtherAccountRef[] {
   const normalizedJid = normalizeSharedChatJid(jid);
   if (!normalizedJid) return [];
   const all = jidAccountsMap.get(normalizedJid);
   if (!all || all.length < 2) return [];
-  return all.filter((acc) => acc.device_id !== deviceId);
+  // Exclude the current pair, not just the bare device id — the same
+  // device on another connection IS another account to switch to.
+  return all.filter(
+    (acc) =>
+      acc.device_id !== deviceId || (acc.connection_id ?? '') !== (connectionId ?? ''),
+  );
 }

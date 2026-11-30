@@ -101,7 +101,7 @@ describe('Chat Row Context Menu (Unit)', () => {
         user,
         deviceId: 'dev-1',
         chatJid: '966501112233@s.whatsapp.net',
-        mutedKeys: new Set(['dev-1::966501112233@s.whatsapp.net']),
+        mutedKeys: new Set(['::dev-1::966501112233@s.whatsapp.net']),
       }),
       false,
     );
@@ -111,7 +111,7 @@ describe('Chat Row Context Menu (Unit)', () => {
         user,
         deviceId: 'dev-1',
         chatJid: '966509998877@s.whatsapp.net',
-        mutedKeys: new Set(['dev-1::966501112233@s.whatsapp.net']),
+        mutedKeys: new Set(['::dev-1::966501112233@s.whatsapp.net']),
       }),
       true,
     );
@@ -199,7 +199,7 @@ describe('Chat Row Context Menu (Unit)', () => {
     // Mute per user
     const mutedAlways = dbMod.setUserChatMute(userA.id, devId, jid, 'always');
     assert.equal(mutedAlways, -1);
-    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`${devId}::${jid}`]);
+    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`::${devId}::${jid}`]);
     assert.deepEqual(dbMod.getUserMutedChatKeys(userB.id), []);
     dbMod.setUserChatMute(userA.id, devId, jid, 'unmute');
     assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), []);
@@ -208,18 +208,18 @@ describe('Chat Row Context Menu (Unit)', () => {
     dbMod.markChatUnreadForUser(userA.id, devId, jid);
     const countsA = dbMod.getUnreadCountsForUser(userA, [{device_id: devId, chat_jid: jid}]);
     const countsB = dbMod.getUnreadCountsForUser(userB, [{device_id: devId, chat_jid: jid}]);
-    assert.equal(countsA.get(`${devId}::${jid}`), 1);
-    assert.equal(countsB.get(`${devId}::${jid}`) ?? 0, 0);
+    assert.equal(countsA.get(`::${devId}::${jid}`), 1);
+    assert.equal(countsB.get(`::${devId}::${jid}`) ?? 0, 0);
     dbMod.markChatReadForUser(userA.id, devId, jid);
     const countsAAfterRead = dbMod.getUnreadCountsForUser(userA, [
       {device_id: devId, chat_jid: jid},
     ]);
-    assert.equal(countsAAfterRead.get(`${devId}::${jid}`) ?? 0, 0);
+    assert.equal(countsAAfterRead.get(`::${devId}::${jid}`) ?? 0, 0);
 
     // Favourite & custom lists
     dbMod.setUserChatFavourite(userA.id, devId, jid, true);
     const prefsA = dbMod.getUserChatPreferencesMap(userA.id, [devId]);
-    assert.equal(prefsA.get(`${devId}::${jid}`)?.is_favourite, true);
+    assert.equal(prefsA.get(`::${devId}::${jid}`)?.is_favourite, true);
 
     const vipList = dbMod.createChatListForUser(userA.id, 'VIP');
     assert.throws(() => dbMod.createChatListForUser(userA.id, 'vip'));
@@ -528,6 +528,15 @@ describe('Chat Row Context Menu (HTTP Integration)', () => {
     assert.equal(setupRes.status, 201);
     const adminToken = (setupRes.body?.results as {token: string}).token;
 
+    // Stage 6 (F3): chat-state writes land under the setup connection's
+    // real id, so muted_keys carry it — read it once for the assertions
+    // below instead of pinning the transitional '' scope.
+    const gatewaysRes = await api('/api/settings/gateways', {token: adminToken});
+    assert.equal(gatewaysRes.status, 200);
+    const gateways = (gatewaysRes.body?.results as Array<{id: string}>) || [];
+    assert.equal(gateways.length, 1);
+    const connectionId = gateways[0].id;
+
     const rolesRes = await api('/api/roles', {token: adminToken});
     const roles = (rolesRes.body?.results as Array<{id: number; slug: string}>) || [];
     const agentRoleId = roles.find((r) => r.slug === 'agent')!.id;
@@ -634,7 +643,7 @@ describe('Chat Row Context Menu (HTTP Integration)', () => {
     assert.deepEqual(listBody.data[0].list_ids, [listId]);
     assert.equal(listBody.data[1].jid, jidB);
     assert.equal(listBody.data[1].archived, true);
-    assert.deepEqual(listBody.muted_keys, [`dev-1::${jidA}`]);
+    assert.deepEqual(listBody.muted_keys, [`${connectionId}::dev-1::${jidA}`]);
     assert.equal(listBody.chat_lists[0]?.name, 'Priority Leads');
 
     // 4. Block chatA -> sending returns 403 CHAT_BLOCKED; unblock -> send succeeds

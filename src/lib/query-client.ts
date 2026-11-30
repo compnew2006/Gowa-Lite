@@ -1,10 +1,23 @@
 import {QueryClient} from '@tanstack/react-query';
+import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
 
+export interface ChatQueryTarget {
+  connectionId?: string;
+  deviceId?: string;
+  chatJid?: string;
+}
+
+// Phase 1 (multi-gateway): the built key is
+// [rootKey, connectionId, deviceId, chatJid] — connection first, so an
+// invalidation for (connection A, device d1) can never match connection
+// B's queries. Callers without a connection yet pass the transitional id
+// (''), which every key builder in this phase also uses.
 export function invalidateChatQueries(
-  client: QueryClient, rootKey: string, target: {deviceId?: string; chatJid?: string},
+  client: QueryClient, rootKey: string, target: ChatQueryTarget,
 ): void {
-  const queryKey = [rootKey];
+  const queryKey: unknown[] = [rootKey];
   if (target.deviceId) {
+    queryKey.push(target.connectionId ?? TRANSITIONAL_CONNECTION_ID);
     queryKey.push(target.deviceId);
     if (target.chatJid) queryKey.push(target.chatJid);
   }

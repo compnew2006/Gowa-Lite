@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {AlertTriangle, Forward, Loader2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -91,7 +92,7 @@ export function ForwardMessageDialog({
         navigate,
       });
       void queryClient.invalidateQueries({
-        queryKey: messageQueryKeys.chat(vars.targetDeviceId, vars.targetJid),
+        queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, vars.targetDeviceId, vars.targetJid),
       });
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
       onOpenChange(false);
@@ -182,7 +183,7 @@ export function ForwardMessageDialog({
                 const label = chatDisplayName(chat);
                 const phone = formatJidPhone(chat.jid);
                 return (
-                  <option key={`${chat.device_id}::${chat.jid}`} value={chat.jid}>
+                  <option key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)} value={chat.jid}>
                     {phone && phone !== label ? `${label} (${phone})` : label}
                   </option>
                 );

@@ -76,6 +76,9 @@ export function listDevices(): Promise<RegistryDevice[]> {
 export function createDevice(payload: {
   device_id?: string;
   display_name?: string;
+  // Stage 6 (multi-gateway): the connection the device is created on.
+  // Required server-side when more than one connection is enabled.
+  connection_id?: string;
 }): Promise<RegistryDevice> {
   return results(http.post('/devices', payload));
 }

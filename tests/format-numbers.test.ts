@@ -58,11 +58,15 @@ describe('P1-7 unified number/date formatting (Latin digits everywhere)', () => 
 
   it('every display site routes through the unified formatters', () => {
     const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-    const chatList = read('src/features/chat/chat-list.tsx');
-    assert.ok(chatList.includes('formatNumber(tabItem.count'));
-    assert.ok(chatList.includes('formatNumber(unreadCount'));
-    assert.ok(!chatList.includes('{String(unreadCount)}'));
-    assert.ok(!chatList.includes('{tabItem.count}'));
+    // Phase 5: the tab counts live in chat-list-toolbar.tsx and the unread
+    // badge in chat-list-row.tsx; the invariant (unified formatters, no raw
+    // counts) is unchanged, only the file each site lives in.
+    const chatListToolbar = read('src/features/chat/chat-list-toolbar.tsx');
+    assert.ok(chatListToolbar.includes('formatNumber(tabItem.count'));
+    assert.ok(!chatListToolbar.includes('{tabItem.count}'));
+    const chatListRow = read('src/features/chat/chat-list-row.tsx');
+    assert.ok(chatListRow.includes('formatNumber(unreadCount'));
+    assert.ok(!chatListRow.includes('{String(unreadCount)}'));
     const helpers = read('src/features/chat/chat-ui-helpers.ts');
     assert.ok(helpers.includes('formatNumber('));
     const appShell = read('src/components/layout/app-shell.tsx');

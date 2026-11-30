@@ -23,6 +23,7 @@ export default function SetupPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
 
   const [gowaUrl, setGowaUrl] = useState('');
+  const [gowaName, setGowaName] = useState('');
   const [gowaUsername, setGowaUsername] = useState('');
   const [gowaPassword, setGowaPassword] = useState('');
 
@@ -47,6 +48,7 @@ export default function SetupPage() {
         username: username.trim(),
         password,
         gowa_url: gowaUrl.trim() || undefined,
+        gowa_name: gowaName.trim() || undefined,
         gowa_username: gowaUsername.trim() || undefined,
         gowa_password: gowaPassword || undefined,
       });
@@ -174,6 +176,16 @@ export default function SetupPage() {
                 placeholder="http://localhost:3000"
                 value={gowaUrl}
                 onChange={(e) => setGowaUrl(e.target.value)}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="setup-gowa-name">{t.setup.gowaName}</Label>
+              <Input
+                id="setup-gowa-name"
+                placeholder={t.optional}
+                value={gowaName}
+                onChange={(e) => setGowaName(e.target.value)}
               />
             </div>
 

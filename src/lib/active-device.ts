@@ -11,6 +11,8 @@
  * storage access is guarded and any failure degrades to "nothing saved".
  */
 
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
+
 export const ACTIVE_DEVICE_STORAGE_KEY = 'gowa-lite:active-device';
 export const CHAT_DEVICE_FILTER_STORAGE_KEY = 'gowa-lite:chat-device-filter';
 
@@ -34,6 +36,19 @@ export function readSavedActiveDeviceId(): string | null {
   } catch {
     return null;
   }
+}
+
+// Stage 6 (multi-gateway): the active device is a (connectionId, deviceId)
+// pair, persisted as one scoped `connection::device` key in the existing
+// storage key. A bare id saved before stage 6 reads back as ('', id).
+export function readSavedActiveDevicePair(): {connectionId: string; deviceId: string} | null {
+  const saved = readSavedActiveDeviceId();
+  if (!saved) return null;
+  return parseScopedDeviceKey(saved) ?? {connectionId: '', deviceId: saved};
+}
+
+export function saveActiveDevicePair(connectionId: string, deviceId: string): void {
+  saveActiveDeviceId(deviceId ? scopedDeviceKey(connectionId, deviceId) : '');
 }
 
 export function saveActiveDeviceId(deviceId: string): void {

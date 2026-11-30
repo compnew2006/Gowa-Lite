@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
+import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQueries} from '@tanstack/react-query';
 import {AlertTriangle, Check, Loader2, Search, UserCheck} from 'lucide-react';
 import {listAssignableAgents} from '@/api/client';
@@ -75,7 +76,7 @@ export function BulkAssignDialog({
 
   const agentQueries = useQueries({
     queries: deviceIds.map((deviceId) => ({
-      queryKey: ['assignable-agents', deviceId],
+      queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId],
       queryFn: () => listAssignableAgents(deviceId),
       enabled: open && Boolean(deviceId),
       staleTime: 10_000,

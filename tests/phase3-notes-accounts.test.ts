@@ -191,7 +191,7 @@ describe('P1-11: edited notes show the edit time next to the "edited" marker', (
 
   it('shows formatDate(updated_at) next to the edited marker', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['unified-chat-notes', 'dev-tayba', chatJid], {
+    client.setQueryData(['unified-chat-notes', '', 'dev-tayba', chatJid], {
       notes: [editedNote, plainNote],
       total: 2,
     });
@@ -208,7 +208,7 @@ describe('P1-11: edited notes show the edit time next to the "edited" marker', (
 
   it('shows the edited marker exactly once: unedited notes show no edit time', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['unified-chat-notes', 'dev-tayba', chatJid], {
+    client.setQueryData(['unified-chat-notes', '', 'dev-tayba', chatJid], {
       notes: [editedNote, plainNote],
       total: 2,
     });
@@ -284,7 +284,7 @@ describe('P1-12: account phone falls back to the number derived from the JID', (
 
   it('accounts list: shows the JID-derived number, never a @lid number', async () => {
     const client = makeQueryClient();
-    client.setQueryData(['devices'], [deviceNoPhone, deviceLid]);
+    client.setQueryData(['devices', ''], [deviceNoPhone, deviceLid]);
     await renderWithProviders(el(AccountsPage, {}), client);
     await flushTimers();
 

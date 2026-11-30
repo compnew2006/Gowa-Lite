@@ -5,19 +5,20 @@ import {chatLifecycleQueryKeys, messageQueryKeys} from '../src/features/chat/mes
 import {messageHistoryOptions} from '../src/features/chat/message-history-query.ts';
 import {syncLiveQueryCache} from '../src/lib/live-query-sync.ts';
 
-const inbox = (devices: string[]) => ['unified-chats', devices] as const;
-const messages = (device: string, jid: string) => ['unified-messages', device, jid] as const;
+const inbox = (devices: string[]) =>
+  ['unified-chats', devices.map((deviceId) => ({connectionId: '', deviceId}))] as const;
+const messages = (device: string, jid: string) => ['unified-messages', '', device, jid] as const;
 const jid = '201000000001@s.whatsapp.net';
 const group = '1234@g.us';
 
 test('chat query key helpers preserve existing message and lifecycle key shapes', () => {
-  assert.deepEqual(messageHistoryOptions('one', jid).queryKey, [
-    'unified-messages', 'one', jid, '', false,
+  assert.deepEqual(messageHistoryOptions('', 'one', jid).queryKey, [
+    'unified-messages', '', 'one', jid, '', false,
   ]);
-  assert.deepEqual(messageQueryKeys.history('one', jid, 'invoice', true), [
-    'unified-messages', 'one', jid, 'invoice', true,
+  assert.deepEqual(messageQueryKeys.history('', 'one', jid, 'invoice', true), [
+    'unified-messages', '', 'one', jid, 'invoice', true,
   ]);
-  assert.deepEqual(chatLifecycleQueryKeys.chat('one', jid), ['chat-lifecycle', 'one', jid]);
+  assert.deepEqual(chatLifecycleQueryKeys.chat('', 'one', jid), ['chat-lifecycle', '', 'one', jid]);
 });
 
 test('message events invalidate only the matching account and conversation caches', () => {
@@ -26,8 +27,8 @@ test('message events invalidate only the matching account and conversation cache
     inbox([]),
     inbox(['one']),
     messages('one', jid),
-    messageQueryKeys.history('one', jid, 'invoice'),
-    messageQueryKeys.history('one', jid, '', true),
+    messageQueryKeys.history('', 'one', jid, 'invoice'),
+    messageQueryKeys.history('', 'one', jid, '', true),
   ];
   const unaffected = [
     inbox(['two']),
@@ -45,9 +46,9 @@ test('message events invalidate only the matching account and conversation cache
 
 test('lifecycle events invalidate only the matching account and conversation lifecycle key', () => {
   const client = new QueryClient();
-  const affected = chatLifecycleQueryKeys.chat('one', jid);
-  const otherAccount = chatLifecycleQueryKeys.chat('two', jid);
-  const otherChat = chatLifecycleQueryKeys.chat('one', group);
+  const affected = chatLifecycleQueryKeys.chat('', 'one', jid);
+  const otherAccount = chatLifecycleQueryKeys.chat('', 'two', jid);
+  const otherChat = chatLifecycleQueryKeys.chat('', 'one', group);
   for (const key of [affected, otherAccount, otherChat]) client.setQueryData(key, {stored: true});
 
   syncLiveQueryCache(client, {
@@ -68,13 +69,13 @@ test('reaction events patch only the target message and preserve the inbox cache
   const fixture = {pageParams: [0], pages: [{data: [message, {id: 'other', reactions: []}]}]};
   const targetVariants = [
     messages('one', jid),
-    messageQueryKeys.history('one', jid, 'invoice'),
-    messageQueryKeys.history('one', jid, '', true),
+    messageQueryKeys.history('', 'one', jid, 'invoice'),
+    messageQueryKeys.history('', 'one', jid, '', true),
   ];
   for (const key of targetVariants) client.setQueryData(key, fixture);
   client.setQueryData(messages('two', jid), fixture);
   const noTarget = {pageParams: [0], pages: [{data: [{id: 'other', reactions: []}]}]};
-  const noTargetKey = messageQueryKeys.history('one', jid, 'missing');
+  const noTargetKey = messageQueryKeys.history('', 'one', jid, 'missing');
   client.setQueryData(noTargetKey, noTarget);
   client.setQueryData(inbox([]), {stored: true});
 
@@ -109,8 +110,8 @@ test('reaction events patch only the target message and preserve the inbox cache
 
 test('incoming MESSAGE_RECEIVED patches multi-page unfiltered history without invalidating older pages', () => {
   const client = new QueryClient();
-  const baseKey = messageHistoryOptions('one', jid).queryKey;
-  const searchKey = messageQueryKeys.history('one', jid, 'invoice', false);
+  const baseKey = messageHistoryOptions('', 'one', jid).queryKey;
+  const searchKey = messageQueryKeys.history('', 'one', jid, 'invoice', false);
   const chatInfo = {
     jid,
     name: 'Test',
@@ -194,8 +195,8 @@ test('incoming MESSAGE_RECEIVED patches multi-page unfiltered history without in
 
 test('redacted incoming events revalidate the scoped history without patching it', () => {
   const client = new QueryClient();
-  const baseKey = messageHistoryOptions('one', jid).queryKey;
-  const otherAccountKey = messageHistoryOptions('two', jid).queryKey;
+  const baseKey = messageHistoryOptions('', 'one', jid).queryKey;
+  const otherAccountKey = messageHistoryOptions('', 'two', jid).queryKey;
   const initial = {
     pageParams: [0],
     pages: [{

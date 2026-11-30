@@ -52,13 +52,13 @@ describe('inbox query state', () => {
     );
     assert.deepEqual(
       unifiedChatsQueryKey({
-        deviceIds: ['device-1'],
+        deviceIds: [{connectionId: '', deviceId: 'device-1'}],
         search: 'Alice',
         hasMedia: true,
         tab: 'open',
         assignedTo: 'me',
       }),
-      ['unified-chats', ['device-1'], 'Alice', true, 'open', 'me'],
+      ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, 'open', 'me'],
     );
   });
 
@@ -83,7 +83,7 @@ describe('inbox query state', () => {
       },
     });
     assert.deepEqual(filteredOptions.queryKey, [
-      'unified-chats', ['device-1'], 'Alice', true, 'open', 'me',
+      'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, 'open', 'me',
     ]);
     assert.equal(Object.hasOwn(filteredOptions, 'staleTime'), true);
     assert.equal(filteredOptions.staleTime, undefined);
@@ -92,7 +92,7 @@ describe('inbox query state', () => {
   it('clears only the matching device and JID once in every inbox cache, leaving groups untouched', () => {
     const client = new QueryClient();
     const defaultKey = ['unified-chats', [], '', false] as const;
-    const filteredKey = ['unified-chats', ['device-1'], 'alice', false, 'open', ''] as const;
+    const filteredKey = ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'alice', false, 'open', ''] as const;
     const targetJid = 'alice@s.whatsapp.net';
     const defaultBefore = makeResponse([
       makeChat('device-1', targetJid, 3),

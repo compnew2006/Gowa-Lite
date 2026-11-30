@@ -18,6 +18,12 @@ import {
 } from '@/lib/events';
 import {toWhatsAppJid} from '@/lib/phone';
 import {invalidateChatQueries} from '@/lib/query-client';
+import {
+  TRANSITIONAL_CONNECTION_ID,
+  parseScopedDeviceKey,
+  scopedChatKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
 
 const MESSAGE_EVENTS = new Set([
   'MESSAGE_RECEIVED', 'MESSAGE', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE.EDITED',
@@ -27,7 +33,7 @@ const MESSAGE_EVENTS = new Set([
 const DEVICE_EVENTS = new Set(['LOGIN_SUCCESS', 'DEVICE_LOGGED_OUT', 'DEVICE_REMOVED', 'LIST_DEVICES']);
 
 function isUnfilteredPatchableMessageQuery(query: Query): boolean {
-  const [, , , search, mediaOnly] = query.queryKey;
+  const [, , , , search, mediaOnly] = query.queryKey;
   if (typeof search === 'string' && search !== '') return false;
   if (mediaOnly === true) return false;
   const data = query.state.data as
@@ -43,20 +49,36 @@ function isUnfilteredPatchableMessageQuery(query: Query): boolean {
   );
 }
 
-function invalidateInbox(client: QueryClient, deviceId: string | undefined): void {
+// Phase 1 (multi-gateway): the inbox key's device filter is a list of
+// (connectionId, deviceId) pairs; a bare device id must never match a pair
+// from another connection.
+type InboxDevicePair = {connectionId: string; deviceId: string};
+
+function invalidateInbox(client: QueryClient, devicePair: InboxDevicePair | undefined): void {
   void client.invalidateQueries({
     queryKey: UNIFIED_CHATS_QUERY_PREFIX,
     predicate: ({queryKey: [, devices]}) =>
-      !deviceId || !Array.isArray(devices) || devices.length === 0 || devices.includes(deviceId),
+      !devicePair || !Array.isArray(devices) || devices.length === 0 ||
+      devices.some((d) =>
+        d && typeof d === 'object' &&
+        (d as InboxDevicePair).connectionId === devicePair.connectionId &&
+        (d as InboxDevicePair).deviceId === devicePair.deviceId,
+      ),
   });
+}
+
+function targetInboxPair(target: {connectionId?: string; deviceId?: string}): InboxDevicePair | undefined {
+  return target.deviceId
+    ? {connectionId: target.connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId: target.deviceId}
+    : undefined;
 }
 
 function patchReaction(client: QueryClient, event: WsEvent): void {
   const change = extractWsReaction(event);
   if (!change) return;
   const filters: QueryFilters = {
-    queryKey: messageQueryKeys.device(change.deviceId),
-    predicate: ({queryKey: [, , jid], state}) =>
+    queryKey: messageQueryKeys.device(change.connectionId ?? TRANSITIONAL_CONNECTION_ID, change.deviceId),
+    predicate: ({queryKey: [, , , jid], state}) =>
       typeof jid === 'string' && (toWhatsAppJid(jid) || jid) === change.chatJid &&
       Boolean((state.data as InfiniteMessagePagesShape | undefined)?.pages.some((page) =>
         page.data.some((message) => message.id === change.messageId),
@@ -86,10 +108,11 @@ export function syncLiveQueryBatch(client: QueryClient, events: WsEvent[]): void
 }
 
 interface DeferredInvalidations {
-  inboxDevices: Set<string | undefined>;
+  // scoped device keys ('' for the whole inbox), never bare device ids
+  inboxDevices: Set<string>;
   roots: Set<string>;
-  chatTargets: Map<string, {root: string; target: {deviceId?: string; chatJid?: string}}>;
-  messageDevices: Map<string, {deviceId: string; chatJid: string}>;
+  chatTargets: Map<string, {root: string; target: {connectionId?: string; deviceId?: string; chatJid?: string}}>;
+  messageDevices: Map<string, {connectionId: string; deviceId: string; chatJid: string}>;
 }
 
 function newDeferredInvalidations(): DeferredInvalidations {
@@ -97,16 +120,19 @@ function newDeferredInvalidations(): DeferredInvalidations {
 }
 
 function flushDeferredInvalidations(client: QueryClient, deferred: DeferredInvalidations): void {
-  for (const deviceId of deferred.inboxDevices) invalidateInbox(client, deviceId);
+  for (const key of deferred.inboxDevices) {
+    const parsed = key ? parseScopedDeviceKey(key) : null;
+    invalidateInbox(client, parsed ? {connectionId: parsed.connectionId, deviceId: parsed.deviceId} : undefined);
+  }
   for (const root of deferred.roots) void client.invalidateQueries({queryKey: [root]});
   for (const {root, target} of deferred.chatTargets.values()) {
     invalidateChatQueries(client, root, target);
   }
-  for (const {deviceId, chatJid} of deferred.messageDevices.values()) {
+  for (const {connectionId, deviceId, chatJid} of deferred.messageDevices.values()) {
     void client.invalidateQueries({
-      queryKey: messageQueryKeys.device(deviceId),
+      queryKey: messageQueryKeys.device(connectionId, deviceId),
       predicate: (query) => {
-        const rawJid = query.queryKey[2];
+        const rawJid = query.queryKey[3];
         return (
           typeof rawJid === 'string' &&
           (toWhatsAppJid(rawJid) || rawJid) === chatJid &&
@@ -141,7 +167,7 @@ function syncLiveQueryCacheInternal(
     if (deferred) {
       for (const root of roots) {
         deferred.chatTargets.set(
-          JSON.stringify([root, target.deviceId ?? null, target.chatJid ?? null]),
+          JSON.stringify([root, target.connectionId ?? null, target.deviceId ?? null, target.chatJid ?? null]),
           {root, target},
         );
       }
@@ -149,22 +175,24 @@ function syncLiveQueryCacheInternal(
     }
     for (const root of roots) invalidateChatQueries(client, root, target);
   };
-  const invalidateInboxDeferred = (deviceId: string | undefined) => {
+  const invalidateInboxDeferred = (devicePair: InboxDevicePair | undefined) => {
     if (deferred) {
-      deferred.inboxDevices.add(deviceId);
+      deferred.inboxDevices.add(
+        devicePair ? scopedDeviceKey(devicePair.connectionId, devicePair.deviceId) : '',
+      );
       return;
     }
-    invalidateInbox(client, deviceId);
+    invalidateInbox(client, devicePair);
   };
-  const invalidateNonPatchableMessages = (deviceId: string, chatJid: string) => {
+  const invalidateNonPatchableMessages = (connectionId: string, deviceId: string, chatJid: string) => {
     if (deferred) {
-      deferred.messageDevices.set(`${deviceId}::${chatJid}`, {deviceId, chatJid});
+      deferred.messageDevices.set(scopedChatKey(connectionId, deviceId, chatJid), {connectionId, deviceId, chatJid});
       return;
     }
     void client.invalidateQueries({
-      queryKey: messageQueryKeys.device(deviceId),
+      queryKey: messageQueryKeys.device(connectionId, deviceId),
       predicate: (query) => {
-        const rawJid = query.queryKey[2];
+        const rawJid = query.queryKey[3];
         return (
           typeof rawJid === 'string' &&
           (toWhatsAppJid(rawJid) || rawJid) === chatJid &&
@@ -175,7 +203,7 @@ function syncLiveQueryCacheInternal(
   };
 
   if (DEVICE_EVENTS.has(code)) {
-    invalidateInboxDeferred(target.deviceId);
+    invalidateInboxDeferred(targetInboxPair(target));
     invalidateChat(messageQueryKeys.all[0]);
     invalidate('devices', 'unified-accounts', 'unified-accounts-assign',
       'unified-groups', 'unified-groups-unread', 'misc-statuses');
@@ -192,15 +220,15 @@ function syncLiveQueryCacheInternal(
 
   if (revoke || MESSAGE_EVENTS.has(code)) {
     if (!jid || jid.endsWith('@g.us')) invalidate('unified-groups', 'unified-groups-unread');
-    if (!jid?.endsWith('@g.us')) invalidateInboxDeferred(target.deviceId);
+    if (!jid?.endsWith('@g.us')) invalidateInboxDeferred(targetInboxPair(target));
 
     const incoming = !revoke ? extractWsIncomingMessage(event) : null;
     if (incoming) {
       const normalizedChatJid = toWhatsAppJid(incoming.chatJid) || incoming.chatJid;
       const patchFilters: QueryFilters = {
-        queryKey: messageQueryKeys.device(incoming.deviceId),
+        queryKey: messageQueryKeys.device(incoming.connectionId ?? TRANSITIONAL_CONNECTION_ID, incoming.deviceId),
         predicate: (query) => {
-          const rawJid = query.queryKey[2];
+          const rawJid = query.queryKey[3];
           return (
             typeof rawJid === 'string' &&
             (toWhatsAppJid(rawJid) || rawJid) === normalizedChatJid &&
@@ -218,7 +246,7 @@ function syncLiveQueryCacheInternal(
       if (incoming.message.is_from_me) {
         invalidateChat('unified-chat-schedules');
       }
-      invalidateNonPatchableMessages(incoming.deviceId, normalizedChatJid);
+      invalidateNonPatchableMessages(incoming.connectionId ?? TRANSITIONAL_CONNECTION_ID, incoming.deviceId, normalizedChatJid);
     } else {
       invalidateChat(messageQueryKeys.all[0]);
     }
@@ -241,7 +269,7 @@ function syncLiveQueryCacheInternal(
     invalidateChat(chatLifecycleQueryKeys.all[0]);
     invalidate('schedules');
   } else if (code === 'CHAT_LIFECYCLE_UPDATED' || code === 'CHAT_DAILY_RESET') {
-    invalidateInboxDeferred(target.deviceId);
+    invalidateInboxDeferred(targetInboxPair(target));
     invalidateChat(
       chatLifecycleQueryKeys.all[0],
       messageQueryKeys.all[0],

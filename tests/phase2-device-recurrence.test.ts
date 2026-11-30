@@ -104,7 +104,7 @@ function makeQueryClient(): QueryClient {
     // stays alive for 5 minutes after every DOM test.
     defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 0}},
   });
-  client.setQueryData(['devices'], devices);
+  client.setQueryData(['devices', ''], devices);
   return client;
 }
 
@@ -242,7 +242,11 @@ describe('useActiveDevice persistence (P1-8)', () => {
 
     setSelectValue(activeDeviceSelect(), 'dev-tayba');
     await flushTimers();
-    assert.equal(window.localStorage.getItem('gowa-lite:active-device'), 'dev-tayba');
+    // Stage 6 (multi-gateway): the persisted active device is the scoped
+    // `connection::device` pair key — the fixture devices carry no
+    // connection, so the stored key is '::dev-tayba'. The select itself
+    // still shows the bare id (see the remount assertion below).
+    assert.equal(window.localStorage.getItem('gowa-lite:active-device'), '::dev-tayba');
 
     await act(async () => {
       root!.unmount();

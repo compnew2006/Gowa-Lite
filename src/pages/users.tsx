@@ -12,7 +12,13 @@ import {SettingsTabs} from '@/components/settings-tabs';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
-import {summarizeAssignedAccounts} from '@/features/users/device-access-helpers';
+import {
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
+import {
+  splitDeviceAccessId,
+  summarizeAssignedAccounts,
+} from '@/features/users/device-access-helpers';
 import type {UserDialogSelection} from '@/features/users/user-dialogs';
 import {formatDate, formatNumber} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
@@ -82,7 +88,15 @@ export default function UsersPage() {
   const accountNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const acc of accounts) {
-      map.set(acc.id, acc.display_name);
+      // Stage 6 (multi-gateway): scoped keys resolve to the display name
+      // plus the connection name (what tells two same-named accounts
+      // apart); bare ids keep the legacy plain display name, first wins.
+      const scoped = scopedDeviceKey(acc.connection_id ?? '', acc.id);
+      map.set(
+        scoped,
+        acc.connection_name ? `${acc.display_name} — ${acc.connection_name}` : acc.display_name,
+      );
+      if (!map.has(acc.id)) map.set(acc.id, acc.display_name);
     }
     return map;
   }, [accounts]);
@@ -119,7 +133,14 @@ export default function UsersPage() {
 
   const formatAccountsFullTooltip = (deviceIds: string[]) => {
     if (!deviceIds || deviceIds.length === 0) return t.users.allAccountsAccess;
-    return deviceIds.map((id) => accountNameMap.get(id) ?? id).join(' · ');
+    return deviceIds
+      .map(
+        (id) =>
+          accountNameMap.get(id) ??
+          accountNameMap.get(splitDeviceAccessId(id).deviceId) ??
+          id,
+      )
+      .join(' · ');
   };
 
   return (
