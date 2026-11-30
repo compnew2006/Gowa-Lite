@@ -653,3 +653,41 @@ gzip ‏204,119 بايت (199.33 kB) — مطابق للخط الأساس (679.1
   هدف ~400 للمسارات (المرحلة 3)؛ نمط grep المواصفة `wsClient.subscribe`
   لا يطابق شيئاً أصلاً (المرحلة 4)؛ شارة «تحميل الأقدم» بقيت في
   `message-view.tsx` لشرط نصي في الاختبار (المرحلة 5).
+
+---
+
+## Multi-Gateway — المواصفة
+
+- **الحالة:** المواصفة مكتملة 2026-11-30 ~03:00 EET — **التنفيذ لم يبدأ** (لا كود إنتاجي كُتب في هذه المرحلة).
+- **المواصفة:** `openspec/changes/multi-gateway/proposal.md` (الحقول السبعة + استكشاف البوابة الواحدة بالأدلة + مراجعة Expert Council + 12 قراراً افتراضياً + مسائل تحتاج قراراً بشرياً)
+- **الدلتا:** `openspec/changes/multi-gateway/specs/registry.md` (سجل الاتصالات) + `binding.md` (الهوية المركبة) + `client.md` (عميل GOWA) + `ws.md` (البث والويب هوك) + `ui.md` (الصندوق والواجهة) + `migration.md` (الترحيل) + `permissions.md` (الصلاحيات والعزل)
+- **المهام:** `openspec/changes/multi-gateway/tasks.md` (المراحل 0–7 ببواباتها)
+- **خطة التنفيذ:** `docs/superpowers/plans/2026-11-30-multi-gateway.md` (مهام 2–5 دقائق بمسارات ملفات دقيقة)
+- **الأساس:** `arch/simplify@71543a9` — lint ✅، build ✅، test ‏597/597، دخول 58.39 kB خام / 16.78 kB مضغوط.
+
+### أهم اكتشافات الاستكشاف [مؤكد]
+
+- `device_id` عارٍ مفتاحاً في كل طبقة (PKs في `server/db/schema.ts`، مفاتيح React Query في `src/features/chat/message-query-keys.ts`، `upstreamSockets` في `server/ws-bridge/upstream-relay.ts:60`، `findEventDevice` في `server/ws-bridge/event-routing.ts:24`) — تصادم حتمي عبر سيرفرين؛ الحل المعتمد مفتاح مركّب `(connection_id, device_id)`.
+- `gowaFetch` يقبل `configOverride` أصلاً (`server/gowa-client.ts:268`) لكن `gowaFetchRaw`/`gowaFetchBinary` لا يقبلانه (`:379,410`) — موضعا النقص الوحيدان في العميل.
+- عزل الأعطال على مستوى الجهاز موجود فعلاً (`fetchRemoteChatsForDevices` ‏`try/catch` → `deviceErrors[]`) ويُعمَّم على مستوى الاتصال بـ `Promise.allSettled` + `connection_errors[]`.
+- إدارة البوابات تبقى تحت `settings:write` القائمة (admin فقط) — لا مفتاح صلاحية جديد.
+- الويب هوك سر واحد ومسار واحد (`server/routes/gowa-webhook.ts`) — الحل مسار + سر لكل اتصال، والقديم يبقى للاتصال الأول (deprecated).
+
+### مسائل تحتاج قراراً بشرياً (لا يمكن تأجيلها)
+
+1. إعداد جانب GOWA للسيرفر الثاني: `WHATSAPP_WEBHOOK_SECRET` + callback `/api/webhooks/gowa/:connectionId` — عمل يدوي خارج Lite، قبل التحقق الحي (المرحلة 7) لا قبل الكود.
+2. هل يوجد جهاز WhatsApp واحد (نفس الرقم) مربوط على سيرفرين في نفس الوقت؟ — سؤال واحد للمالك؛ التنفيذ يمضي بالافتراض الآمن (التصادم ممكن).
+3. نطاق الوكلاء عبر البوابات: الافتراض أن `user_device_access` يصبح لكل `(connection_id, device_id)` — يُؤكَّد قبل المرحلة 6.
+
+### حالة التنفيذ
+
+| المرحلة | الحالة |
+|---|---|
+| 0 — التجهيز + اختبار تصادم فاشل عمداً | ⏳ لم تبدأ |
+| 1 — الهوية المركبة | ⏳ لم تبدأ |
+| 2 — السجل والترحيل | ⏳ لم تبدأ |
+| 3 — توجيه العميل | ⏳ لم تبدأ |
+| 4 — البث والويب هوك | ⏳ لم تبدأ |
+| 5 — الصندوق الموحد | ⏳ لم تبدأ |
+| 6 — الواجهة والصلاحيات + فحص بصري | ⏳ لم تبدأ |
+| 7 — التحقق الحي بسيرفرين + إغلاق | ⏳ لم تبدأ — بيد المالك/الوكيل الأب |
