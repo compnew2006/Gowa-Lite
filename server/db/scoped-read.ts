@@ -35,6 +35,53 @@
 // non-inbox paths are untouched until they convert.
 
 import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
+import {queryOne} from './connection.ts';
+import {getFirstEnabledConnectionId} from './gateway-registry-repo.ts';
+
+// Review fix 7 (follow-up) — the '' fallback is pinned to the LEGACY
+// OWNER, not to "first enabled right now". Pre-migration rows were
+// written when there was exactly one connection, and the migration
+// marker (`multi_gateway_migrated_v1`) records which one that was; the
+// backfill marker records where '' rows were stamped. "First enabled
+// now" drifts: disabling the legacy connection would silently move
+// the fallback (and the legacy rows with it) onto another gateway.
+// The pin reads the settings table directly (not via config-repo —
+// that module sits inside an import cycle with this one) and degrades
+// to first-enabled only when no marker exists at all (a database that
+// never migrated). A marker naming a deleted/disabled connection
+// matches nothing — fail closed, never another gateway's rows.
+/** The connection the legacy '' rows belong to, from the migration/backfill markers (null when never migrated). */
+export function legacyOwnerConnectionId(): string | null {
+  for (const key of ['multi_gateway_migrated_v1', 'multi_gateway_backfill_v1']) {
+    try {
+      const raw = queryOne<{value: string}>('SELECT value FROM settings WHERE key = ?', key)?.value;
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as {connection_id?: unknown};
+      if (typeof parsed.connection_id === 'string' && parsed.connection_id) {
+        return parsed.connection_id;
+      }
+    } catch {
+      // Non-JSON marker value — treat as absent and try the next key.
+      continue;
+    }
+  }
+  return null;
+}
+
+// Task 0.3 (X1): the '' fallback is narrowed to the legacy owner only.
+// Pre-migration rows were written when there was exactly one
+// connection, so a '' row can only ever belong to it — stamping it onto
+// any other connection would leak another gateway's rows into this
+// one's reads. The legacy owner keeps the fallback as the safety net
+// for a database whose backfill never ran (or a '' row restored after
+// a backfill); any other connection reads exactly its own rows, and a
+// caller that explicitly asks for '' keeps the old ''-only scope.
+/** The connections a requested connection's '' fallback may cover: itself when it is '', else itself + '' only when it is the legacy owner. */
+function fallbackConnectionsFor(connectionId: string): string[] {
+  if (connectionId === '') return [''];
+  const owner = legacyOwnerConnectionId() ?? getFirstEnabledConnectionId();
+  return connectionId === owner ? [connectionId, ''] : [connectionId];
+}
 
 /** A (connection, device) pair as carried by the unified inbox. */
 export interface ScopedDeviceRef {
@@ -84,7 +131,9 @@ export function isScopedChatRefList(chats: ScopedChatRef[]): boolean {
 /**
  * `(connection_id, device_id, chat_jid) IN ((?,?,?), ...)` params for a
  * scoped chat list: each requested triple plus its transitional ('',
- * device, chat) fallback triple, deduped. Null when the list is not scoped.
+ * device, chat) fallback triple when the requested connection is the
+ * first enabled connection (Task 0.3), deduped. Null when the list is
+ * not scoped.
  */
 export function scopedChatTripleParams(
   chats: ScopedChatRef[],
@@ -95,7 +144,7 @@ export function scopedChatTripleParams(
   const groups: string[] = [];
   for (const chat of chats) {
     const conn = chat.connection_id ?? '';
-    for (const tripleConn of conn === '' ? [''] : [conn, '']) {
+    for (const tripleConn of fallbackConnectionsFor(conn)) {
       const key = scopedChatKey(tripleConn, chat.device_id, chat.chat_jid);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -110,7 +159,8 @@ export function scopedChatTripleParams(
 /**
  * `(connection_id, device_id) IN ((?,?), ...)` params for a scoped device
  * list: each requested pair plus its transitional ('', device) fallback
- * pair, deduped. Null when the list is not scoped.
+ * pair when the requested connection is the first enabled connection
+ * (Task 0.3), deduped. Null when the list is not scoped.
  */
 export function scopedDevicePairParams(
   pairs: ScopedDeviceRef[],
@@ -120,7 +170,7 @@ export function scopedDevicePairParams(
   const params: string[] = [];
   const groups: string[] = [];
   for (const pair of pairs) {
-    for (const pairConn of pair.connectionId === '' ? [''] : [pair.connectionId, '']) {
+    for (const pairConn of fallbackConnectionsFor(pair.connectionId)) {
       const key = scopedDeviceKey(pairConn, pair.deviceId);
       if (seen.has(key)) continue;
       seen.add(key);

@@ -74,7 +74,9 @@ export function ChatListAssignDialog({
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!chat) return;
-      return assignUnifiedChatLists(chat.device_id, chat.jid, selectedIds);
+      // Review fix 8 — the chat's connection rides along so the server
+      // stamps the assignment under it instead of guessing.
+      return assignUnifiedChatLists(chat.device_id, chat.jid, selectedIds, chat.connection_id ?? undefined);
     },
     onSuccess: () => {
       toastWithView(t.chats.listsSavedToast, {

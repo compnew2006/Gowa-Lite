@@ -42,11 +42,15 @@ export function canManageSchedule(
   user: RbacSubject,
   deviceId: string,
   scheduleId: string,
+  // Task 0.3 (X1) + review fix 4: the connection scopes the lookup —
+  // the same schedule id on two connections has two independent
+  // owners. Required (no '' fallback): every caller resolves it.
+  connectionId: string,
 ): boolean {
   // Supervisor/admin view (admin role or chats:view_all, as in chat-lifecycle).
   if (isAdminSubject(user) || hasPermission(user, 'chats', 'view_all')) return true;
   if (!scheduleId) return false;
-  const owner = getScheduleOwnership(deviceId, scheduleId);
+  const owner = getScheduleOwnership(deviceId, scheduleId, connectionId);
   if (!owner) return false;
   return owner.created_by_user_id === (user as {id?: number}).id;
 }
@@ -60,13 +64,17 @@ export function annotateSchedulesWithCanManage<T extends {id: string}>(
   user: RbacSubject,
   deviceId: string,
   items: T[],
+  // Task 0.3 (X1) + review fix 4: owners are listed for this connection
+  // only — without it, a same-id schedule on another connection would
+  // steal the owner. Required.
+  connectionId: string,
 ): Array<T & {can_manage: boolean}> {
   const hasManage = hasPermission(user, 'schedules', 'manage');
   if (!hasManage) {
     return items.map((item) => ({...item, can_manage: false}));
   }
   if (items.length === 0) return [];
-  const rows = listScheduleOwnersByDevice(deviceId);
+  const rows = listScheduleOwnersByDevice(deviceId, connectionId);
   const owners = new Map(rows.map((row) => [row.schedule_id, row.created_by_user_id]));
   const userId = (user as {id?: number}).id;
   const supervisor = isAdminSubject(user) || hasPermission(user, 'chats', 'view_all');
@@ -169,13 +177,22 @@ export async function recordCreatedScheduleOwnership(
   created: CreatedScheduleMatch,
   createResult: unknown,
   user: ScheduleCreator,
+  // Task 0.3 (X1) + review fix 4: the connection the gateway call went
+  // to — the ownership row is stamped with it, never ''. Required.
+  connectionId: string,
 ): Promise<string | null> {
   try {
     const scheduleId = await resolveCreatedScheduleId(deviceId, created, createResult);
     if (!scheduleId) return null;
     // P2-11: keep the recipient chat so later pause/resume/cancel can
     // record a system line in that chat's timeline.
-    recordScheduleOwnership(deviceId, scheduleId, user, normalizeWhatsAppJid(created.phone));
+    recordScheduleOwnership(
+      deviceId,
+      scheduleId,
+      user,
+      normalizeWhatsAppJid(created.phone),
+      connectionId,
+    );
     return scheduleId;
   } catch (err) {
     console.error('[schedule-ownership] failed to record ownership', err);
@@ -191,12 +208,16 @@ export function annotateScheduleListResults(
   user: RbacSubject,
   deviceId: string,
   data: unknown,
+  // Task 0.3 (X1) + review fix 4: passed through to the per-connection
+  // owner lookup. Required.
+  connectionId: string,
 ): unknown {
   const annotateItems = (items: Array<Record<string, unknown>>) =>
     annotateSchedulesWithCanManage(
       user,
       deviceId,
       items.map((item) => ({...item, id: String(item.id || '')})),
+      connectionId,
     );
   if (Array.isArray(data)) {
     return annotateItems(data as Array<Record<string, unknown>>);

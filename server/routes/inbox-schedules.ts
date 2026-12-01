@@ -201,7 +201,7 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
             status,
             connectionId,
           );
-          items = annotateSchedulesWithCanManage(req.user!, deviceId, rows) as ChatScheduleRow[];
+          items = annotateSchedulesWithCanManage(req.user!, deviceId, rows, connectionId) as ChatScheduleRow[];
         } else {
           // Allowed devices only, current device first, capped. A device
           // that fails (offline gateway entry, timeout) is skipped rather
@@ -254,6 +254,12 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
                 req.user!,
                 id,
                 rows,
+                // Task 0.3 (X1): each device's rows are annotated under
+                // the connection they were fetched from. Review fix 4:
+                // the connection is required — a scanned device not in
+                // the map falls back to the default connection it was
+                // listed from, never to ''.
+                id === deviceId ? connectionId : (connectionById.get(id) ?? defaultConnectionId),
               ) as ChatScheduleRow[];
             }),
           );
@@ -329,6 +335,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
               chatJid,
             )
           : await createScheduleViaGowa(deviceId, payload, wsBridge, chatJid);
+        // Task 0.3 (X1): the create service routes its gateway call via
+        // resolveRoutingConnectionId(deviceId) with no explicit id
+        // (schedule-service.ts is outside 0.3's file list, so the route
+        // mirrors that exact call) — ownership and the system line must
+        // be stamped with the same connection the schedule was created
+        // on, never ''.
+        const connectionId = resolveRoutingConnectionId(deviceId);
         await recordCreatedScheduleOwnership(
           deviceId,
           {
@@ -338,11 +351,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
           },
           result,
           req.user!,
+          connectionId,
         );
         // P2-11: the creation shows as a system line in the chat timeline.
         recordChatActionEvent({
           deviceId,
           chatJid,
+          connectionId,
           eventType: 'schedule_created',
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
@@ -364,7 +379,10 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const scheduleId = decodeRouteParam(req.params.id);
-        if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
+        // Task 0.3 (X1): ownership was stamped at create time under the
+        // routing-resolved connection, so the manage check must resolve
+        // the same way.
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, resolveRoutingConnectionId(deviceId))) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         const body = req.body as {scheduled_at?: unknown; message?: unknown};
@@ -386,7 +404,10 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const scheduleId = decodeRouteParam(req.params.id);
-        if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
+        // Task 0.3 (X1): same routing-resolved connection as the create
+        // stamping — see the PATCH handler above.
+        const connectionId = resolveRoutingConnectionId(deviceId);
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         await executeScheduleAction(deviceId, scheduleId, req.params.action, wsBridge, chatJid);
@@ -402,13 +423,14 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
           recordChatActionEvent({
             deviceId,
             chatJid,
+            connectionId,
             eventType: actionEventType,
             actorUserId: req.user!.id,
             actorName: req.user!.display_name,
           });
         }
         if (req.params.action === 'cancel') {
-          deleteScheduleOwnership(scheduleId);
+          deleteScheduleOwnership(scheduleId, connectionId);
         }
         res.json({code: 'SUCCESS', message: 'تم تحديث الجدولة'});
       } catch (err) {

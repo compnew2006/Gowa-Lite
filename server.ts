@@ -5,7 +5,9 @@ import compression from 'compression';
 import dotenv from 'dotenv';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {isPrivateAssetPath} from './shared/static-assets.ts';
-import {cleanupExpiredRecords, closeDatabaseSafely} from './server/db.ts';
+import {cleanupExpiredRecords, closeDatabaseSafely, dbPath, verifyDatabaseIntegrity} from './server/db.ts';
+import {deleteExpiredIdempotencyKeys} from './server/db/idempotency-repo.ts';
+import {runScheduledBackup} from './scripts/backup-db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
 import {registerAccountRoutes} from './server/routes/account.ts';
 import {registerAnalyticsRoutes} from './server/routes/analytics.ts';
@@ -33,7 +35,44 @@ dotenv.config({quiet: true});
 
 const DB_MAINTENANCE_INTERVAL_MS = 1000 * 60 * 60 * 6; // every 6 hours
 
+/**
+ * Task 0.5 (D1, decision ك) — database maintenance, run at startup and
+ * every 6 hours: expire old records (sessions, avatars, idempotency
+ * keys) and take a periodic backup (VACUUM INTO + integrity_check,
+ * 'periodic' label, 7-day retention; pre-migration backups keep 30
+ * days). A failed backup is an ALERT in the log — loud, never silent —
+ * but it must not stop the server: the next run retries.
+ */
+function runDatabaseMaintenance(): void {
+  try {
+    cleanupExpiredRecords();
+    deleteExpiredIdempotencyKeys();
+  } catch (err) {
+    console.error('[db maintenance] periodic cleanup failed', err);
+  }
+  try {
+    const {result, pruned} = runScheduledBackup(dbPath, path.join(path.dirname(dbPath), 'backups'));
+    console.log(
+      `[db maintenance] scheduled backup ok: ${result.backupPath} (${result.sha256.slice(0, 12)}…, ${Object.keys(result.rowCounts).length} tables) — pruned ${pruned.deleted.length} old backup(s)`,
+    );
+  } catch (err) {
+    console.error(
+      '[db maintenance] ALERT: scheduled backup FAILED — no new backup was written, the previous backup is still the latest; investigate before the next run',
+      err,
+    );
+  }
+}
+
 async function startServer(): Promise<void> {
+  // Task 0.5 (D1): integrity_check BEFORE any migration or write — a
+  // corrupt database must fail startup loudly instead of being
+  // migrated (and worsened) or backed up as if it were healthy.
+  try {
+    verifyDatabaseIntegrity();
+  } catch (err) {
+    console.error('[db] integrity_check FAILED — server will not start on a corrupt database', err);
+    throw err;
+  }
   // Phase 2 (multi-gateway): migrate the single-gateway DB to the first
   // connection BEFORE the WS bridge is created. A failed migration is
   // loud: the server does not start until it is resolved.
@@ -215,17 +254,9 @@ async function startServer(): Promise<void> {
     );
   });
 
-  try {
-    cleanupExpiredRecords();
-  } catch (err) {
-    console.error('[db maintenance] initial cleanup failed', err);
-  }
+  runDatabaseMaintenance();
   const maintenanceTimer = setInterval(() => {
-    try {
-      cleanupExpiredRecords();
-    } catch (err) {
-      console.error('[db maintenance] periodic cleanup failed', err);
-    }
+    runDatabaseMaintenance();
   }, DB_MAINTENANCE_INTERVAL_MS);
   maintenanceTimer.unref?.();
 

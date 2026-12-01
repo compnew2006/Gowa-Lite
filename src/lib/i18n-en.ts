@@ -305,6 +305,10 @@ const en: AppTranslations = {
     forwardInvalidRecipient: 'Enter a valid phone number (5+ digits) or WhatsApp JID.',
     forwardSubmit: 'Forward Message',
     forwardedToast: 'Message forwarded',
+    // Review fix 1 — see i18n.ts: a timed-out press is "unknown —
+    // verify", a 409 is "already in progress — wait".
+    sendStatusUnknown: 'Send timed out and delivery is unconfirmed — check the chat before resending',
+    sendAlreadyInProgress: 'This send is already in progress — wait for it to finish before retrying',
     alsoOnOtherAccount: (accounts: string) => `Also on another account: ${accounts}`,
     alsoOnOtherAccountPrefix: 'Also on another account:',
     switchToAccountChatTitle: (account: string) => `Open chat on ${account}`,

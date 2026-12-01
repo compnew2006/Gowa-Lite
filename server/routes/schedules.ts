@@ -48,9 +48,12 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
 
       try {
         assertDeviceAccess(req.user, deviceId);
+        // Task 0.3 (X1): the list is fetched from this connection, so
+        // can_manage is annotated under the same one.
+        const connectionId = resolveRoutingConnectionId(deviceId);
         const data = await gowaFetch('/send/schedules', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId,
           query: {
             status: status && status !== 'all' ? status : undefined,
             search: search || undefined,
@@ -62,7 +65,7 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         res.json({
           code: 'SUCCESS',
           message: 'ok',
-          results: annotateScheduleListResults(req.user!, deviceId, data),
+          results: annotateScheduleListResults(req.user!, deviceId, data, connectionId),
         });
       } catch (err) {
         handleRouteError(res, err);
@@ -82,6 +85,9 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
           requirePhone: true,
         });
         const result = await createScheduleViaGowa(deviceId, payload);
+        // Task 0.3 (X1): same routing-resolved connection as the create
+        // service's gateway call — see inbox-schedules.ts.
+        const connectionId = resolveRoutingConnectionId(deviceId);
         await recordCreatedScheduleOwnership(
           deviceId,
           {
@@ -91,12 +97,14 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
           },
           result,
           req.user!,
+          connectionId,
         );
         // P2-11: same system line as a chat-drawer creation; the chat is
         // derived from the recipient phone (no chat in this URL).
         recordChatActionEvent({
           deviceId,
           chatJid: normalizeWhatsAppJid(String(payload.phone || '')),
+          connectionId,
           eventType: 'schedule_created',
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
@@ -123,7 +131,9 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const scheduleId = decodeRouteParam(req.params.id);
-        if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
+        // Task 0.3 (X1): ownership was stamped at create time under the
+        // routing-resolved connection — see the POST handler above.
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, resolveRoutingConnectionId(deviceId))) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         const body = req.body as {scheduled_at?: unknown; message?: unknown};
@@ -144,7 +154,10 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const scheduleId = decodeRouteParam(req.params.id);
-        if (!canManageSchedule(req.user!, deviceId, scheduleId)) {
+        // Task 0.3 (X1): same routing-resolved connection as the create
+        // stamping — see the POST handler above.
+        const connectionId = resolveRoutingConnectionId(deviceId);
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         await executeScheduleAction(deviceId, scheduleId, req.params.action);
@@ -159,19 +172,20 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const actionEventType =
           scheduleActionEvent[req.params.action as keyof typeof scheduleActionEvent];
         const actionChatJid = actionEventType
-          ? getScheduleChatJid(deviceId, scheduleId)
+          ? getScheduleChatJid(deviceId, scheduleId, connectionId)
           : null;
         if (actionEventType && actionChatJid) {
           recordChatActionEvent({
             deviceId,
             chatJid: actionChatJid,
+            connectionId,
             eventType: actionEventType,
             actorUserId: req.user!.id,
             actorName: req.user!.display_name,
           });
         }
         if (req.params.action === 'cancel') {
-          deleteScheduleOwnership(scheduleId);
+          deleteScheduleOwnership(scheduleId, connectionId);
         }
         res.json({code: 'SUCCESS', message: 'تم تحديث الجدولة'});
       } catch (err) {

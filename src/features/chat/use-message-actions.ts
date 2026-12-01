@@ -7,6 +7,12 @@ import {revokeUnifiedMessage, sendUnifiedMediaMessage, sendUnifiedMessageReactio
 import type {MessageInfo, UnifiedChat} from '@/api/types';
 import type {MessagesPage} from '@/features/chat/message-history-query';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
+import {
+  getPressKey,
+  mediaPressScope,
+  releasePressKey,
+  textPressScope,
+} from '@/features/chat/send-press-keys';
 import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
 import {applyMessageReaction, applyRevokeToMessagePages, updateMessageReactions} from '@/features/chat/message-reactions';
 import {toApiError} from '@/lib/http';
@@ -29,15 +35,60 @@ export function useMessageActions({
   const pendingReactions = useRef(new Set<string>());
 
   const handleSendError = (error: unknown) => {
-    toast.error(toApiError(error).message);
+    const apiErr = toApiError(error);
+    // Review fix 1 — a 409 is not a failure to retry blindly: the same
+    // press is already in flight (or its key collided) — tell the user
+    // to wait instead of pressing send again. The toast links to the
+    // conversation (P2-10: no bare success/warning toast in this file).
+    if (
+      apiErr.status === 409 ||
+      apiErr.code === 'SEND_ALREADY_IN_PROGRESS' ||
+      apiErr.code === 'IDEMPOTENCY_KEY_CONFLICT'
+    ) {
+      toastWithView(t.chats.sendAlreadyInProgress, {
+        label: t.scheduled.viewAction,
+        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        navigate,
+      });
+      return;
+    }
+    toast.error(apiErr.message);
     invalidateLifecycleScope();
     void queryClient.invalidateQueries({queryKey: ['inbox-policy']});
   };
 
   const sendMutation = useMutation({
-    mutationFn: ({text, replyMessageId}: {text: string; replyMessageId?: string}) =>
-      sendUnifiedTextMessage(chat.device_id, chat.jid, text, replyMessageId),
-    onSuccess: () => {
+    mutationFn: ({text, replyMessageId, idempotencyKey}: {
+      text: string;
+      replyMessageId?: string;
+      // Review fix 1 — the press's key, generated once per press by
+      // sendText below (never here: a retry re-invokes this function
+      // and must reuse the same key).
+      idempotencyKey: string;
+      // F-NEW-1 — the draft's scope, so onSuccess releases exactly
+      // this press's retained key even if the chat changed meanwhile.
+      scope: string;
+    }) =>
+      sendUnifiedTextMessage(chat.device_id, chat.jid, text, replyMessageId, {idempotencyKey}),
+    onSuccess: (result, variables) => {
+      // Review fix 1 — 'unknown' is not success and not failure: the
+      // timed-out send may or may not have gone out. Clear the draft
+      // and refresh the history (so the user verifies in the chat),
+      // but say so explicitly instead of a plain success — with a link
+      // to the conversation (P2-10: no bare warning toast here).
+      if (result?.status === 'unknown') {
+        toastWithView(t.chats.sendStatusUnknown, {
+          label: t.scheduled.viewAction,
+          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          navigate,
+        });
+        // F-NEW-1 — keep the retained key: the manual repress of the
+        // same draft must replay `unknown`, never send twice.
+      } else {
+        // A confirmed send releases the key, so sending the same text
+        // again later is a new send, not a replay of this message_id.
+        releasePressKey(variables.scope);
+      }
       onSent(false);
       invalidateLifecycleScope();
     },
@@ -45,14 +96,55 @@ export function useMessageActions({
   });
 
   const sendMediaMutation = useMutation({
-    mutationFn: ({file, caption}: {file: File; caption?: string}) =>
-      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption}),
-    onSuccess: () => {
+    mutationFn: ({file, caption, idempotencyKey}: {
+      file: File;
+      caption?: string;
+      // Review fix 1/3 — the press's key, generated once per press by
+      // sendMedia below.
+      idempotencyKey: string;
+      // F-NEW-1 — the draft's scope, as for the text send.
+      scope: string;
+    }) =>
+      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption, idempotencyKey}),
+    onSuccess: (result, variables) => {
+      if (result?.status === 'unknown') {
+        toastWithView(t.chats.sendStatusUnknown, {
+          label: t.scheduled.viewAction,
+          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          navigate,
+        });
+        // F-NEW-1 — keep the retained key (see the text send above).
+      } else {
+        releasePressKey(variables.scope);
+      }
       onSent(true);
       invalidateLifecycleScope();
     },
     onError: handleSendError,
   });
+
+  // F-NEW-1 — one UUID per send press, RETAINED per draft
+  // (connection + device + chat + content): a manual repress of the
+  // same draft after a timeout reuses the original key, so the server
+  // replays the stored `unknown` instead of calling the gateway
+  // again. A different draft mints a new key; a confirmed send
+  // releases its key (in onSuccess), so the same text sent again
+  // later is a genuinely new send.
+  const sendText = useCallback(
+    (text: string, replyMessageId?: string) => {
+      const scope = textPressScope(chat.connection_id ?? '', chat.device_id, chat.jid, text, replyMessageId);
+      sendMutation.mutate({text, replyMessageId, idempotencyKey: getPressKey(scope), scope});
+    },
+    [chat.connection_id, chat.device_id, chat.jid, sendMutation],
+  );
+
+  const sendMedia = useCallback(
+    (file: File, caption?: string) => {
+      const scope = mediaPressScope(chat.connection_id ?? '', chat.device_id, chat.jid, file, caption);
+      sendMediaMutation.mutate({file, caption, idempotencyKey: getPressKey(scope), scope});
+    },
+    [chat.connection_id, chat.device_id, chat.jid, sendMediaMutation],
+  );
 
   const reactionMutation = useMutation({
     mutationFn: ({deviceId, chatJid, messageId, emoji}: {
@@ -63,7 +155,11 @@ export function useMessageActions({
       pendingKey: string;
     }) => sendUnifiedMessageReaction(deviceId, chatJid, messageId, emoji),
     onMutate: async ({deviceId, chatJid, messageId, emoji}) => {
-      const queryKey = messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid);
+      // Review fix 5 — the optimistic reaction patches the real
+      // connection's history (chat.connection_id), falling back to the
+      // transitional id only when the chat carries none — the '' key
+      // never matches a real history.
+      const queryKey = messageQueryKeys.chat(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, deviceId, chatJid);
       await queryClient.cancelQueries({queryKey});
       const previous = queryClient.getQueriesData<InfiniteData<MessagesPage>>({queryKey});
       const optimistic = {emoji, sender_jid: deviceId, is_from_me: true, timestamp: new Date().toISOString()};
@@ -99,7 +195,9 @@ export function useMessageActions({
   const revokeMutation = useMutation({
     mutationFn: (messageId: string) => revokeUnifiedMessage(chat.device_id, chat.jid, messageId),
     onMutate: async (messageId) => {
-      const queryKey = messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid);
+      // Review fix 5 — same as the reaction above: the real connection's
+      // history, with the transitional id only as a fallback.
+      const queryKey = messageQueryKeys.chat(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid);
       await queryClient.cancelQueries({queryKey});
       const previous = queryClient.getQueriesData<InfiniteData<MessagesPage>>({queryKey});
       const revokedAt = new Date().toISOString();
@@ -136,7 +234,7 @@ export function useMessageActions({
     },
     onSettled: () => {
       void queryClient.invalidateQueries({
-        queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+        queryKey: messageQueryKeys.chat(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
       });
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
     },
@@ -158,5 +256,5 @@ export function useMessageActions({
     [chat.device_id, chat.jid, isDeviceReady, reactToMessage],
   );
 
-  return {sendMutation, sendMediaMutation, handleReact, revokeMutation};
+  return {sendMutation, sendMediaMutation, sendText, sendMedia, handleReact, revokeMutation};
 }

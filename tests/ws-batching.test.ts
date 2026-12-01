@@ -319,7 +319,14 @@ describe('WS event batching (P2)', () => {
     }
   });
 
-  it('applies a whole batch of incoming messages with one coalesced inbox invalidation', () => {
+  // Task 0.2 (U1): a batch of incoming events WITHOUT a connection
+  // stamp cannot be attributed to a connection, so it is never patched
+  // onto a guessed '' key — the scoped history is invalidated instead
+  // and the messages arrive via refetch. (Before 0.2 this test
+  // asserted the in-place patch of the ''-keyed history.) The
+  // coalescing property still holds: one batch invalidates the inbox
+  // once, not once per event.
+  it('applies a whole batch of unstamped incoming messages with one coalesced inbox invalidation', () => {
     const client = new QueryClient();
     const baseKey = messageHistoryOptions('', 'one', jid).queryKey;
     const chatInfo = {
@@ -371,11 +378,11 @@ describe('WS event batching (P2)', () => {
 
     const updated = client.getQueryData<typeof initial>(baseKey);
     const updatedData = updated?.pages[0].data as Array<{id: string}> | undefined;
-    assert.equal(updatedData?.length, 5);
-    for (let i = 0; i < 5; i += 1) {
-      assert.equal(updatedData?.[i].id, `m-b${i}`, 'batch order must be preserved');
-    }
+    // No in-place patch without a connection stamp…
+    assert.equal(updatedData?.length, 0);
+    // …but the history is invalidated so the refetch brings the batch…
+    assert.equal(client.getQueryState(baseKey)?.isInvalidated, true);
+    // …and the inbox is still invalidated exactly once per batch.
     assert.equal(inboxInvalidations, 1, 'one batch must invalidate the inbox once, not per event');
-    assert.equal(client.getQueryState(baseKey)?.isInvalidated, false);
   });
 });

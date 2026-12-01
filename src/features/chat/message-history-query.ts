@@ -1,4 +1,4 @@
-import {infiniteQueryOptions} from '@tanstack/react-query';
+import {infiniteQueryOptions, type QueryClient} from '@tanstack/react-query';
 import {getUnifiedChatMessages} from '@/api/requests/chats';
 import type {ChatInfo, ChatRedactionReason, MessageInfo, Pagination} from '@/api/types';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
@@ -45,5 +45,19 @@ export function messageHistoryOptions(connectionId: string, deviceId: string, ji
         media_only: mediaOnly || undefined,
       }, signal),
     getNextPageParam: computeNextMessagePageParam,
+  });
+}
+
+// Task 0.2 (U1): a successful local send invalidates this chat's
+// history (all search/media variants — the key is a prefix), so the
+// sent message shows up instead of only clearing the draft.
+export function invalidateMessageHistory(
+  client: QueryClient,
+  connectionId: string,
+  deviceId: string,
+  jid: string,
+): void {
+  void client.invalidateQueries({
+    queryKey: messageQueryKeys.history(connectionId, deviceId, jid),
   });
 }

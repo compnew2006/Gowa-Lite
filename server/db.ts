@@ -3,9 +3,11 @@ import './db/schema.ts';
 export {
   closeDatabaseSafely,
   db,
+  dbPath,
   parseTimestampMs,
   queryAll,
   queryOne,
+  verifyDatabaseIntegrity,
   withImmediateTransaction,
 } from './db/connection.ts';
 

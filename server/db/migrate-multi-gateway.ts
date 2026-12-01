@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import path from 'node:path';
 import {db, dbPath, queryAll, queryOne} from './connection.ts';
 import {deleteSetting, getAccountAliases, getGowaConfig, getSetting, setSetting} from './config-repo.ts';
 import {encryptSettingSecret} from './crypto.ts';
@@ -11,6 +11,7 @@ import {
   setGowaConnectionStatus,
 } from './gateway-registry-repo.ts';
 import {probeGowa} from '../gowa-client.ts';
+import {backupDatabase, type BackupOptions} from '../../scripts/backup-db.ts';
 
 // Phase 2 (multi-gateway) — one-shot migration of a single-gateway DB
 // to the first connection (specs/migration.md).
@@ -23,11 +24,11 @@ import {probeGowa} from '../gowa-client.ts';
 // inside a transaction) and foreign_key_check before COMMIT, so any
 // failure rolls everything back and the old gowa_* keys stay intact.
 //
-// Backup: PRAGMA wal_checkpoint(TRUNCATE) first, then a plain copy of
-// the DB file to <db>.pre-multi-gateway-<timestamp>.bak (mode 0600) in
-// the same folder. Copying the main file alone is safe only after the
-// checkpoint flushed the WAL — that ordering is the documented choice
-// (the alternative, copying -wal/-shm alongside, was not needed).
+// Backup (Task 0.5, D2): the pre-migration backup goes through the 0.1
+// backup tool (`scripts/backup-db.ts` — VACUUM INTO + integrity_check,
+// never a bare copy of the main file) into `<dbDir>/backups` with the
+// migration label. A checkpoint failure throws and stops the migration
+// BEFORE any write; no partial backup is trusted.
 //
 // Idempotency: the settings key multi_gateway_migrated_v1 plus a
 // non-empty gowa_connections table means "already migrated". As a
@@ -505,26 +506,32 @@ function verifyMigration(connectionId: string, countsBefore: Record<string, numb
   return countsAfter;
 }
 
-function makeBackup(label: string): string | null {
+/**
+ * Task 0.5 (D1/D2) — the pre-migration backup. Uses the 0.1 backup tool
+ * (VACUUM INTO + integrity_check, never a bare copy of the main file):
+ * a checkpoint failure throws and stops the migration BEFORE any write,
+ * and no partial backup is trusted. Backups land in `<dbDir>/backups`
+ * with the migration label, so the 30-day pre-migration retention
+ * rotation covers them.
+ */
+function makeBackup(label: string, options: BackupOptions = {}): string | null {
   if (dbPath === ':memory:') {
     console.log('[migration] in-memory DB: no backup file');
     return null;
   }
-  // Flush the WAL into the main file first — only then is a copy of the
-  // main file alone a complete backup.
-  try {
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch (err) {
-    console.warn('[migration] wal_checkpoint failed before backup', err);
-  }
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = `${dbPath}.${label}-${stamp}.bak`;
-  fs.copyFileSync(dbPath, backupPath);
-  fs.chmodSync(backupPath, 0o600);
-  return backupPath;
+  const destDir = path.join(path.dirname(dbPath), 'backups');
+  const result = backupDatabase(dbPath, destDir, {...options, label});
+  return result.backupPath;
 }
 
-export async function migrateSingleGatewayToFirstConnection(): Promise<MigrationResult> {
+/** Test seam for 0.5: inject a failing checkpoint to prove a migration aborts before any write. */
+export interface MigrationBackupOptions {
+  checkpoint?: BackupOptions['checkpoint'];
+}
+
+export async function migrateSingleGatewayToFirstConnection(
+  backupOptions: MigrationBackupOptions = {},
+): Promise<MigrationResult> {
   const marker = getSetting(MIGRATION_MARKER_KEY);
   const connectionCount = Number(
     queryOne<{count: number}>('SELECT COUNT(*) AS count FROM gowa_connections')?.count ?? 0,
@@ -541,17 +548,36 @@ export async function migrateSingleGatewayToFirstConnection(): Promise<Migration
     return {status: 'already-migrated', connectionId: null, backupPath: null, rows: {}, probeOk: null};
   }
 
-  // getGowaConfig() reads DB first, then the environment. A plaintext
-  // legacy password is upgraded to encrypted on this read (config-repo
-  // behaviour) — the migration then re-encrypts the plain value.
-  const config = getGowaConfig();
-  if (!config.url) {
+  // Review fix 7 — the backup comes FIRST. getGowaConfig() below
+  // upgrades a plaintext legacy password to encrypted ON READ
+  // (config-repo behaviour), i.e. it WRITES — so calling it before
+  // makeBackup() would bake the upgraded value into the "pre-migration"
+  // backup and the claim "a checkpoint failure stops the migration
+  // before any write" would be literally false. The presence check
+  // here is read-only on purpose: the legacy setting, the env var, or
+  // the first enabled connection's URL — the same three sources
+  // getGowaConfig() consults, without decrypting or upgrading anything.
+  const legacyUrl = (getSetting('gowa_url') ?? '').trim();
+  const envUrl = (process.env.GOWA_URL ?? '').trim();
+  const firstConnectionUrl =
+    queryOne<{url: string}>(
+      'SELECT url FROM gowa_connections WHERE enabled = 1 ORDER BY rowid ASC LIMIT 1',
+    )?.url?.trim() ?? '';
+  if (!legacyUrl && !envUrl && !firstConnectionUrl) {
     console.log('[migration] skipped-no-config (fresh install: no gowa URL anywhere)');
     return {status: 'skipped-no-config', connectionId: null, backupPath: null, rows: {}, probeOk: null};
   }
 
-  const backupPath = makeBackup('pre-multi-gateway');
+  const backupPath = makeBackup('pre-multi-gateway', backupOptions);
   console.log(`[migration] backup at ${backupPath ?? '(none — in-memory DB)'}`);
+
+  // Only now may the config be read: the plaintext upgrade (if any)
+  // happens AFTER the backup holds the exact pre-migration bytes.
+  const config = getGowaConfig();
+  if (!config.url) {
+    console.log('[migration] skipped-no-config (config URL vanished after backup — no migration)');
+    return {status: 'skipped-no-config', connectionId: null, backupPath, rows: {}, probeOk: null};
+  }
 
   const connectionId = crypto.randomUUID();
   const name = defaultConnectionNameForUrl(config.url);
@@ -720,7 +746,9 @@ function verifyBackfill(
   return countsAfter;
 }
 
-export function backfillLegacyConnectionIds(): BackfillResult {
+export function backfillLegacyConnectionIds(
+  backupOptions: MigrationBackupOptions = {},
+): BackfillResult {
   const emptyResult = (): BackfillResult => ({
     status: 'skipped-no-connections',
     connectionId: null,
@@ -731,18 +759,12 @@ export function backfillLegacyConnectionIds(): BackfillResult {
     countsAfter: {},
   });
 
+  // Task 0.3 (X1): the marker is NOT the source of truth — the '' row
+  // count is. A '' row can appear after a backfill (e.g. a restore from
+  // a pre-migration backup), and the marker must not hide it: count
+  // '' first; only when there is nothing left to migrate may the marker
+  // short-circuit a re-run.
   const markerRaw = getSetting(BACKFILL_MARKER_KEY);
-  if (markerRaw) {
-    let connectionId: string | null = null;
-    try {
-      connectionId = (JSON.parse(markerRaw) as {connection_id?: string}).connection_id ?? null;
-    } catch {
-      // Non-JSON marker value — still means "applied".
-    }
-    console.log('[migration] backfill already applied (marker present)');
-    return {...emptyResult(), status: 'already-backfilled', connectionId};
-  }
-
   const connectionId = getFirstEnabledConnectionId();
   if (!connectionId) {
     console.log('[migration] backfill skipped — no connections in the registry');
@@ -753,6 +775,22 @@ export function backfillLegacyConnectionIds(): BackfillResult {
   const emptyBefore = countEmptyRows();
   const totalEmpty = Object.values(emptyBefore).reduce((a, b) => a + b, 0);
   if (totalEmpty === 0) {
+    if (markerRaw) {
+      let markerConnectionId: string | null = null;
+      try {
+        markerConnectionId = (JSON.parse(markerRaw) as {connection_id?: string}).connection_id ?? null;
+      } catch {
+        // Non-JSON marker value — still means "applied".
+      }
+      console.log('[migration] backfill already applied (marker present, no legacy rows)');
+      return {
+        ...emptyResult(),
+        status: 'already-backfilled',
+        connectionId: markerConnectionId,
+        countsBefore,
+        countsAfter: countsBefore,
+      };
+    }
     console.log('[migration] backfill: no legacy rows — nothing to do (marker NOT set)');
     return {
       ...emptyResult(),
@@ -763,7 +801,7 @@ export function backfillLegacyConnectionIds(): BackfillResult {
     };
   }
 
-  const backupPath = makeBackup('pre-backfill');
+  const backupPath = makeBackup('pre-backfill', backupOptions);
   console.log(
     `[migration] backfill: ${totalEmpty} legacy '' rows → first connection ${connectionId} (backup ${backupPath ?? '(none — in-memory DB)'})`,
   );

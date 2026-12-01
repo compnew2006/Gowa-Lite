@@ -387,6 +387,39 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_schedule_ownership_creator
     ON schedule_ownership(created_by_user_id);
 
+  -- Task 0.4 (R1): send idempotency. One row per client send press
+  -- (key = client UUID, unique). Status machine:
+  --   pending  — gateway call in flight (claimed before the call);
+  --   sent     — gateway answered with a message id (replay the stored
+  --              result, never call the gateway again);
+  --   failed   — gateway answered with an error (the send was rejected,
+  --              the same key may re-attempt);
+  --   unknown  — the gateway call timed out: the message may or may not
+  --              have been sent, so a retry with the same key must NOT
+  --              resend — it replays the unknown result and the client
+  --              verifies in the chat instead.
+  -- A timeout cannot be told apart from a failure-after-execution
+  -- without querying the gateway (see the plan note), so 'unknown' is
+  -- terminal for dedup on purpose. expires_at bounds replay (24 h);
+  -- a stale 'pending' row (older than 5 min, e.g. a crashed process)
+  -- may be reclaimed.
+  CREATE TABLE IF NOT EXISTS sent_message_idempotency (
+    idempotency_key TEXT NOT NULL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    connection_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'text',
+    status TEXT NOT NULL DEFAULT 'pending',
+    result_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sent_message_idempotency_expires
+    ON sent_message_idempotency(expires_at);
+
   -- Track A2: global canned responses, admin-managed. No per-agent rows in
   -- v1; any logged-in user may read, only settings:write may manage.
   CREATE TABLE IF NOT EXISTS canned_responses (

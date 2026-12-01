@@ -108,7 +108,12 @@ test('reaction events patch only the target message and preserve the inbox cache
   }
 });
 
-test('incoming MESSAGE_RECEIVED patches multi-page unfiltered history without invalidating older pages', () => {
+// Task 0.2 (U1): an incoming event WITHOUT a connection stamp cannot
+// be attributed to a connection, so it is never patched onto a guessed
+// '' key — the scoped history is invalidated instead and the message
+// arrives via refetch. (Before 0.2 this test asserted the in-place
+// patch of the ''-keyed history.)
+test('incoming MESSAGE_RECEIVED without a connection stamp revalidates the scoped history without patching it', () => {
   const client = new QueryClient();
   const baseKey = messageHistoryOptions('', 'one', jid).queryKey;
   const searchKey = messageQueryKeys.history('', 'one', jid, 'invoice', false);
@@ -185,11 +190,10 @@ test('incoming MESSAGE_RECEIVED patches multi-page unfiltered history without in
   });
 
   const updated = client.getQueryData<typeof initialPages>(baseKey);
-  assert.equal(updated?.pages.length, 2);
-  assert.equal(updated?.pages[0].data.length, 2);
-  assert.equal(updated?.pages[0].data[1].id, 'm-new-2');
-  assert.equal(updated?.pages[1], initialPages.pages[1]);
-  assert.equal(client.getQueryState(baseKey)?.isInvalidated, false);
+  // No in-place patch without a connection stamp — the refetch brings
+  // the message into the right connection's history.
+  assert.deepEqual(updated, initialPages);
+  assert.equal(client.getQueryState(baseKey)?.isInvalidated, true);
   assert.equal(client.getQueryState(searchKey)?.isInvalidated, true);
 });
 

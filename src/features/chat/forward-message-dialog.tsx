@@ -12,6 +12,7 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {chatDisplayName, formatJidPhone} from '@/features/chat/display-name';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
+import {forwardPressScope, getPressKey, releasePressKey} from '@/features/chat/send-press-keys';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
 import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
 import {isCallMessage} from '@/lib/chat-preview';
@@ -74,7 +75,7 @@ export function ForwardMessageDialog({
   const isTargetOffline = Boolean(selectedAccount && selectedAccount.state !== 'logged_in');
 
   const forwardMutation = useMutation({
-    mutationFn: (payload: {targetDeviceId: string; targetJid: string}) => {
+    mutationFn: (payload: {targetDeviceId: string; targetJid: string; idempotencyKey: string; scope: string}) => {
       if (!message) throw new Error('No message selected');
       return forwardUnifiedMessage(sourceDeviceId, sourceChatJid, message.id, {
         target_device_id: payload.targetDeviceId,
@@ -83,10 +84,23 @@ export function ForwardMessageDialog({
         media_type: message.media_type,
         filename: message.filename,
         url: message.url,
+        // Review fix 1 — the press's key, minted once in handleSubmit
+        // so a retry of this press reuses it.
+        idempotency_key: payload.idempotencyKey,
       });
     },
-    onSuccess: (_res, vars) => {
-      toastWithView(t.chats.forwardedToast, {
+    onSuccess: (res, vars) => {
+      // Review fix 1 — an 'unknown' forward may or may not have gone
+      // out: say so instead of the plain forwarded toast.
+      const isUnknown = (res as {status?: string} | undefined)?.status === 'unknown';
+      const text = isUnknown ? t.chats.sendStatusUnknown : t.chats.forwardedToast;
+      // F-NEW-1 — keep the retained key on `unknown` (the dialog
+      // closes, but the module-level store survives: re-forwarding
+      // the same message to the same target replays `unknown`
+      // instead of forwarding twice). A confirmed forward releases
+      // it, so forwarding the same message again is a new forward.
+      if (!isUnknown) releasePressKey(vars.scope);
+      toastWithView(text, {
         label: t.scheduled.viewAction,
         to: buildConversationDeepLink(vars.targetDeviceId, vars.targetJid),
         navigate,
@@ -110,7 +124,11 @@ export function ForwardMessageDialog({
       setError(t.chats.forwardInvalidRecipient);
       return;
     }
-    forwardMutation.mutate({targetDeviceId, targetJid: jid});
+    // F-NEW-1 — the press key is retained per forward draft (source
+    // message + target): a manual re-forward after a timeout reuses
+    // the original key instead of minting a fresh UUID.
+    const scope = forwardPressScope(sourceDeviceId, sourceChatJid, message.id, targetDeviceId, jid);
+    forwardMutation.mutate({targetDeviceId, targetJid: jid, idempotencyKey: getPressKey(scope), scope});
   };
 
   const previewText = message

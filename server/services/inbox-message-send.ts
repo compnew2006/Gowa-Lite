@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   getCachedMessage,
   markCachedMessageRevoked,
@@ -5,6 +6,12 @@ import {
   upsertCachedMessages,
   type PublicUser,
 } from '../db.ts';
+import {
+  claimIdempotencyKey,
+  completeIdempotencyKey,
+  type IdempotencyMeta,
+  type IdempotencyResult,
+} from '../db/idempotency-repo.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {
   GowaError,
@@ -46,6 +53,104 @@ import type {GowaWsBridge} from '../ws-bridge.ts';
  */
 
 /**
+ * Task 0.4 (R1) — send idempotency.
+ *
+ * The client generates one UUID per send press and sends it as
+ * `idempotency_key`; the server generates one when the client sends
+ * none (a key-less retry is a new send — the key is what dedups).
+ * The key is claimed `pending` BEFORE the gateway call; a retry with
+ * the same key replays the stored result without a second gateway
+ * call. A timed-out call leaves the key `unknown` (never resent —
+ * the message may already have gone out); a gateway-rejected call
+ * leaves it `failed` (the same key may re-attempt).
+ *
+ * A timeout cannot be told apart from a failure-after-execution
+ * without querying the gateway — the plan's warning — so `unknown`
+ * is terminal for dedup on purpose, and the client must verify in
+ * the chat instead of blindly resending.
+ */
+export const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
+
+/** A client key must be a non-empty string within the length cap; anything else is ignored (the server generates one). */
+export function normalizeIdempotencyKey(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value.trim();
+  if (!key || key.length > IDEMPOTENCY_KEY_MAX_LENGTH) return undefined;
+  return key;
+}
+
+/**
+ * Is this a gateway timeout? Review fix 2 — the signal is the
+ * dedicated `timedOut` flag on GowaError (set by gowa-client for an
+ * aborted fetch and for every 504/520–524), never a message match:
+ * a refused connection is the same code with the flag unset, and a
+ * bare 504 carries no timeout phrase in its message at all.
+ */
+function isGowaTimeoutError(err: unknown): boolean {
+  return err instanceof GowaError && err.timedOut === true;
+}
+
+export interface IdempotentSendResult {
+  message_id: string | null;
+  status: string;
+  idempotency_key: string;
+}
+
+async function runIdempotentGatewaySend(
+  key: string,
+  meta: IdempotencyMeta,
+  send: () => Promise<{message_id: string; status: string} | undefined>,
+): Promise<IdempotentSendResult> {
+  const claim = claimIdempotencyKey(key, meta);
+  if (claim.outcome === 'replay') {
+    return {...claim.result, idempotency_key: key};
+  }
+  if (claim.outcome === 'in-progress') {
+    throw new GowaError(
+      409,
+      'SEND_ALREADY_IN_PROGRESS',
+      'هذا الإرسال قيد التنفيذ بالفعل — انتظر اكتماله قبل إعادة المحاولة',
+    );
+  }
+  if (claim.outcome === 'conflict') {
+    throw new GowaError(
+      409,
+      'IDEMPOTENCY_KEY_CONFLICT',
+      'مفتاح الإرسال مستخدم لإرسال آخر — أعد المحاولة بمفتاح جديد',
+    );
+  }
+  try {
+    const sent = await send();
+    const result: IdempotencyResult = {
+      message_id: sent?.message_id ?? null,
+      status: sent?.status ?? 'sent',
+    };
+    completeIdempotencyKey(key, 'sent', result);
+    return {...result, idempotency_key: key};
+  } catch (err) {
+    if (isGowaTimeoutError(err)) {
+      // F-NEW-1 — the gateway may have sent the message before the
+      // timeout hit: mark `unknown` (never resend under this key) and
+      // RETURN it as a 200 result instead of rethrowing. Rethrowing
+      // reached the client as a generic 502, whose error toast left
+      // the draft in place — so the user re-pressed with a fresh key
+      // and the gateway was called a second time. As a returned
+      // `unknown` the routes answer SEND_STATUS_UNKNOWN, the client
+      // shows the "verify in the chat" toast, clears the draft, and a
+      // manual repress replays this stored result without a second
+      // gateway call.
+      completeIdempotencyKey(key, 'unknown');
+      return {message_id: null, status: 'unknown', idempotency_key: key};
+    } else {
+      // The gateway answered with an error: the send was rejected, so
+      // the same key may re-attempt.
+      completeIdempotencyKey(key, 'failed');
+    }
+    throw err;
+  }
+}
+
+/**
  * Stage 6 (F7): resolve the send connection ONCE, before any guard or
  * gateway call, from the live per-connection device index. An unknown
  * device 404s (DEVICE_CONNECTION_UNKNOWN) without touching any gateway;
@@ -80,7 +185,13 @@ export async function sendTextMessage(params: {
   replyMessageId?: string;
   wsBridge: GowaWsBridge;
   connectionId?: string;
-}): Promise<{message_id: string; status: string} | undefined> {
+  // Task 0.4 (R1): client UUID for this send press; generated when
+  // absent. timeoutMs is the gateway deadline (default 15 s, the
+  // gowa-client default) — injectable so tests can simulate a timeout
+  // without waiting 15 s.
+  idempotencyKey?: string;
+  timeoutMs?: number;
+}): Promise<IdempotentSendResult> {
   const {user, deviceId, chatJid, message, replyMessageId, wsBridge} = params;
   // Stage 6 (F7): authorization precedes existence — a device the user is
   // not allowed on at all is a 403, never a 404 that would leak whether it
@@ -100,12 +211,18 @@ export async function sendTextMessage(params: {
     payload.reply_message_id = replyMessageId;
   }
 
-  const sent = await gowaFetch<{message_id: string; status: string}>('/send/message', {
-    method: 'POST',
-    deviceId,
-    connectionId,
-    body: payload,
-  });
+  const sent = await runIdempotentGatewaySend(
+    normalizeIdempotencyKey(params.idempotencyKey) ?? crypto.randomUUID(),
+    {userId: user.id, deviceId, chatJid, connectionId, kind: 'text'},
+    () =>
+      gowaFetch<{message_id: string; status: string}>('/send/message', {
+        method: 'POST',
+        deviceId,
+        connectionId,
+        body: payload,
+        timeoutMs: params.timeoutMs ?? 15_000,
+      }),
+  );
 
   if (sent?.message_id) {
     upsertCachedMessages(deviceId, chatJid, [
@@ -141,7 +258,11 @@ export async function sendMediaMessage(params: {
   caption: string;
   wsBridge: GowaWsBridge;
   connectionId?: string;
-}): Promise<{message_id: string; status: string} | undefined> {
+  // Review fix 3 — client UUID for this media press (FormData field
+  // `idempotency_key`); generated when absent. Same dedup contract as
+  // the text send: same key replays, timeout stays `unknown`.
+  idempotencyKey?: string;
+}): Promise<IdempotentSendResult> {
   const {user, deviceId, chatJid, fileBuffer, rawFilename, rawMimeType, caption, wsBridge} = params;
   assertInboxDeviceAccess(user, deviceId);
   const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
@@ -180,13 +301,18 @@ export async function sendMediaMessage(params: {
     target.filename,
   );
 
-  const sent = await gowaFetch<{message_id: string; status: string}>(target.endpoint, {
-    method: 'POST',
-    deviceId,
-    connectionId,
-    formData,
-    timeoutMs: 45_000,
-  });
+  const sent = await runIdempotentGatewaySend(
+    normalizeIdempotencyKey(params.idempotencyKey) ?? crypto.randomUUID(),
+    {userId: user.id, deviceId, chatJid, connectionId, kind: 'media'},
+    () =>
+      gowaFetch<{message_id: string; status: string}>(target.endpoint, {
+        method: 'POST',
+        deviceId,
+        connectionId,
+        formData,
+        timeoutMs: 45_000,
+      }),
+  );
 
   if (sent?.message_id) {
     upsertCachedMessages(deviceId, chatJid, [
@@ -323,6 +449,11 @@ export async function forwardMessage(params: {
   // caller knows them; otherwise each is resolved from the live index.
   sourceConnectionId?: string;
   targetConnectionId?: string;
+  // Task 0.4 (R1): same idempotency key as the text send (client UUID
+  // for this forward press); timeoutMs is the gateway deadline for the
+  // text branch (default 15 s).
+  idempotencyKey?: string;
+  timeoutMs?: number;
 }): Promise<Record<string, unknown>> {
   const {user, sourceDeviceId, sourceChatJid, messageId, body, wsBridge} = params;
   const targetDeviceId =
@@ -391,7 +522,7 @@ export async function forwardMessage(params: {
     {connectionId: targetConnectionId, liveIndex: targetResolved.liveIndex},
   );
 
-  let sent: {message_id: string; status: string} | undefined;
+  let sent: {message_id: string | null; status: string; idempotency_key?: string} | undefined;
   let resolvedFilename = filename;
   let resolvedMediaType = mediaType;
   let resolvedLength = cached?.file_length ?? 0;
@@ -453,27 +584,44 @@ export async function forwardMessage(params: {
       target.filename,
     );
 
-    sent = await gowaFetch<{message_id: string; status: string}>(target.endpoint, {
-      method: 'POST',
-      deviceId: targetDeviceId,
-      connectionId: targetConnectionId,
-      formData,
-      timeoutMs: 45_000,
-    });
+    // Review fix 3 — the media forward dedups under the same key as a
+    // text forward (kind 'forward', target scope). The download above
+    // runs first: only the gateway POST itself is claimed, so a failed
+    // download never burns the key.
+    sent = await runIdempotentGatewaySend(
+      normalizeIdempotencyKey(params.idempotencyKey) ?? crypto.randomUUID(),
+      {userId: user.id, deviceId: targetDeviceId, chatJid: targetJid, connectionId: targetConnectionId, kind: 'forward'},
+      () =>
+        gowaFetch<{message_id: string; status: string}>(target.endpoint, {
+          method: 'POST',
+          deviceId: targetDeviceId,
+          connectionId: targetConnectionId,
+          formData,
+          timeoutMs: 45_000,
+        }),
+    );
     resolvedFilename = target.filename;
     resolvedMediaType = target.mediaType;
     resolvedLength = asset.buffer.byteLength;
   } else {
-    sent = await gowaFetch<{message_id: string; status: string}>('/send/message', {
-      method: 'POST',
-      deviceId: targetDeviceId,
-      connectionId: targetConnectionId,
-      body: {
-        phone: targetJid,
-        message: content,
-        is_forwarded: true,
-      },
-    });
+    // Task 0.4 (R1): the text forward dedups under the same key as a
+    // text send (the media forward above is out of 0.4's scope).
+    sent = await runIdempotentGatewaySend(
+      normalizeIdempotencyKey(params.idempotencyKey) ?? crypto.randomUUID(),
+      {userId: user.id, deviceId: targetDeviceId, chatJid: targetJid, connectionId: targetConnectionId, kind: 'forward'},
+      () =>
+        gowaFetch<{message_id: string; status: string}>('/send/message', {
+          method: 'POST',
+          deviceId: targetDeviceId,
+          connectionId: targetConnectionId,
+          body: {
+            phone: targetJid,
+            message: content,
+            is_forwarded: true,
+          },
+          timeoutMs: params.timeoutMs ?? 15_000,
+        }),
+    );
   }
 
   if (sent?.message_id) {

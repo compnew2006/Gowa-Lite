@@ -515,10 +515,14 @@ describe('gateway-migration', () => {
     assert.equal(dbMod.getSetting('multi_gateway_migrated_v1'), null);
     assert.deepEqual(countAllRows(dbMod.db), countsBefore);
     // The backup is taken before the transaction, so it exists even
-    // though the migration failed.
-    const backups = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.bak'));
+    // though the migration failed. Task 0.5 (D2): migration backups
+    // now go through the backup tool into `<dbDir>/backups` with the
+    // migration label (`.bak.db` suffix) instead of beside the DB
+    // file — the same directory the retention rotation covers.
+    const backupsDir = path.join(tmpDir, 'backups');
+    const backups = fs.readdirSync(backupsDir).filter((f) => f.endsWith('.bak.db'));
     assert.equal(backups.length, 1);
-    const bak = new DatabaseSync(path.join(tmpDir, backups[0]), {readOnly: true});
+    const bak = new DatabaseSync(path.join(backupsDir, backups[0]), {readOnly: true});
     try {
       assert.equal(
         Number((bak.prepare('SELECT COUNT(*) AS c FROM cached_messages').get() as {c: number}).c),

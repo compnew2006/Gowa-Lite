@@ -445,8 +445,14 @@ export async function rescheduleChatSchedule(
   // Ownership follows the schedule, transferred only once the recreate is
   // fully committed (old schedule cancelled): the mapping moves to the new id
   // with the same owner and the old row is dropped.
+  // Task 0.3 (X1): the transfer must use the same connection the recreate
+  // ran on — ownership rows are now stamped with real connections, so the
+  // '' default would find nothing and the old id would stay manageable.
+  // (schedule-service.ts is outside 0.3's file list; this one-line call-site
+  // fix is required to keep the ownership-follows-recreate invariant and
+  // the existing P2-9b test green.)
   if (resolvedNewId) {
-    transferScheduleOwnership(deviceId, scheduleId, resolvedNewId);
+    transferScheduleOwnership(deviceId, scheduleId, resolvedNewId, connectionId);
   }
 
   wsBridge.broadcast({
@@ -514,8 +520,12 @@ export async function reschedulePageSchedule(
   input: {scheduled_at?: unknown; message?: unknown},
   wsBridge: GowaWsBridge,
 ): Promise<unknown> {
+  // Review fix 4 — the page schedule lost its local path: the ownership
+  // lookup must run under the resolved routing connection, not the
+  // transitional '' scope (the repo no longer defaults it).
+  const connectionId = resolveRoutingConnectionId(deviceId);
   const chatJid =
-    getScheduleChatJid(deviceId, scheduleId) ??
+    getScheduleChatJid(deviceId, scheduleId, connectionId) ??
     (await findScheduleChatJidById(deviceId, scheduleId));
   if (!chatJid) {
     throw new GowaError(404, 'NOT_FOUND', 'تعذر تحديد محادثة الجدولة المطلوبة');

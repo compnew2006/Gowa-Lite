@@ -2,6 +2,7 @@ import type {Query, QueryClient, QueryFilters} from '@tanstack/react-query';
 import type {MessageInfo} from '@/api/types';
 import {
   applyMessageReaction,
+  applyRevokeToMessagePages,
   patchRevokedMessage,
   updateMessageReactions,
   upsertIncomingMessageInPages,
@@ -18,12 +19,7 @@ import {
 } from '@/lib/events';
 import {toWhatsAppJid} from '@/lib/phone';
 import {invalidateChatQueries} from '@/lib/query-client';
-import {
-  TRANSITIONAL_CONNECTION_ID,
-  parseScopedDeviceKey,
-  scopedChatKey,
-  scopedDeviceKey,
-} from '../../shared/gateway-identity.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
 
 const MESSAGE_EVENTS = new Set([
   'MESSAGE_RECEIVED', 'MESSAGE', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE.EDITED',
@@ -52,43 +48,98 @@ function isUnfilteredPatchableMessageQuery(query: Query): boolean {
 // Phase 1 (multi-gateway): the inbox key's device filter is a list of
 // (connectionId, deviceId) pairs; a bare device id must never match a pair
 // from another connection.
+//
+// Task 0.2 (U1): the WS event is the sole source of the connection id —
+// no '' fallback. An inbox scope may carry only a device id (unstamped
+// event): it then matches that device on EVERY connection, never a
+// guessed one. `undefined` means the whole inbox.
 type InboxDevicePair = {connectionId: string; deviceId: string};
+type InboxDeviceScope = {connectionId?: string; deviceId: string} | undefined;
 
-function invalidateInbox(client: QueryClient, devicePair: InboxDevicePair | undefined): void {
+function invalidateInbox(client: QueryClient, scope: InboxDeviceScope): void {
   void client.invalidateQueries({
     queryKey: UNIFIED_CHATS_QUERY_PREFIX,
     predicate: ({queryKey: [, devices]}) =>
-      !devicePair || !Array.isArray(devices) || devices.length === 0 ||
+      !scope || !Array.isArray(devices) || devices.length === 0 ||
       devices.some((d) =>
         d && typeof d === 'object' &&
-        (d as InboxDevicePair).connectionId === devicePair.connectionId &&
-        (d as InboxDevicePair).deviceId === devicePair.deviceId,
+        (d as InboxDevicePair).deviceId === scope.deviceId &&
+        (scope.connectionId === undefined ||
+          (d as InboxDevicePair).connectionId === scope.connectionId),
       ),
   });
 }
 
-function targetInboxPair(target: {connectionId?: string; deviceId?: string}): InboxDevicePair | undefined {
+function targetInboxScope(target: {connectionId?: string; deviceId?: string}): InboxDeviceScope {
   return target.deviceId
-    ? {connectionId: target.connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId: target.deviceId}
+    ? {connectionId: target.connectionId, deviceId: target.deviceId}
     : undefined;
+}
+
+// A history key is [root, connectionId, deviceId, chatJid, ...]. Match
+// by (device, chat) across every connection — used when the event
+// carries no connection stamp.
+function isSameDeviceChat(queryKey: readonly unknown[], deviceId: string, chatJid: string): boolean {
+  if (queryKey[2] !== deviceId) return false;
+  const rawJid = queryKey[3];
+  return typeof rawJid === 'string' && (toWhatsAppJid(rawJid) || rawJid) === chatJid;
 }
 
 function patchReaction(client: QueryClient, event: WsEvent): void {
   const change = extractWsReaction(event);
   if (!change) return;
-  const filters: QueryFilters = {
-    queryKey: messageQueryKeys.device(change.connectionId ?? TRANSITIONAL_CONNECTION_ID, change.deviceId),
-    predicate: ({queryKey: [, , , jid], state}) =>
-      typeof jid === 'string' && (toWhatsAppJid(jid) || jid) === change.chatJid &&
-      Boolean((state.data as InfiniteMessagePagesShape | undefined)?.pages.some((page) =>
-        page.data.some((message) => message.id === change.messageId),
-      )),
-  };
+  // Stamped: patch that connection's history only. Unstamped: the
+  // reaction is anchored to an existing message id, so patch every
+  // history for this (device, chat) that already holds that message —
+  // the same message id is the same message on any connection — and
+  // never invent a '' connection to patch.
+  const filters: QueryFilters = change.connectionId
+    ? {
+        queryKey: messageQueryKeys.device(change.connectionId, change.deviceId),
+        predicate: ({queryKey: [, , , jid], state}) =>
+          typeof jid === 'string' && (toWhatsAppJid(jid) || jid) === change.chatJid &&
+          Boolean((state.data as InfiniteMessagePagesShape | undefined)?.pages.some((page) =>
+            page.data.some((message) => message.id === change.messageId),
+          )),
+      }
+    : {
+        queryKey: messageQueryKeys.all,
+        predicate: ({queryKey, state}) =>
+          isSameDeviceChat(queryKey, change.deviceId, change.chatJid) &&
+          Boolean((state.data as InfiniteMessagePagesShape | undefined)?.pages.some((page) =>
+            page.data.some((message) => message.id === change.messageId),
+          )),
+      };
   void client.cancelQueries(filters, {revert: false});
   client.setQueriesData<InfiniteMessagePagesShape>(filters, (data) =>
     updateMessageReactions(data, change.messageId, (reactions) =>
       applyMessageReaction(reactions, change.reaction),
     ),
+  );
+}
+
+function patchRevoke(
+  client: QueryClient,
+  revoke: NonNullable<ReturnType<typeof extractWsRevokeTarget>>,
+): void {
+  if (!revoke.deviceId || !revoke.chatJid) return;
+  // Same anchoring as reactions: a revoke names an existing message
+  // id, so an unstamped revoke patches every history for this
+  // (device, chat) holding that message, never a guessed '' key.
+  if (revoke.connectionId) {
+    patchRevokedMessage(client, revoke);
+    return;
+  }
+  client.setQueriesData<InfiniteMessagePagesShape>(
+    {
+      queryKey: messageQueryKeys.all,
+      predicate: ({queryKey, state}) =>
+        isSameDeviceChat(queryKey, revoke.deviceId as string, revoke.chatJid as string) &&
+        Boolean((state.data as InfiniteMessagePagesShape | undefined)?.pages.some((page) =>
+          page.data.some((message) => message.id === revoke.messageId),
+        )),
+    },
+    (data) => applyRevokeToMessagePages(data, revoke),
   );
 }
 
@@ -108,21 +159,20 @@ export function syncLiveQueryBatch(client: QueryClient, events: WsEvent[]): void
 }
 
 interface DeferredInvalidations {
-  // scoped device keys ('' for the whole inbox), never bare device ids
-  inboxDevices: Set<string>;
+  // inbox scopes (undefined key = the whole inbox), never bare device ids
+  inboxDevices: Map<string, InboxDeviceScope>;
   roots: Set<string>;
   chatTargets: Map<string, {root: string; target: {connectionId?: string; deviceId?: string; chatJid?: string}}>;
   messageDevices: Map<string, {connectionId: string; deviceId: string; chatJid: string}>;
 }
 
 function newDeferredInvalidations(): DeferredInvalidations {
-  return {inboxDevices: new Set(), roots: new Set(), chatTargets: new Map(), messageDevices: new Map()};
+  return {inboxDevices: new Map(), roots: new Set(), chatTargets: new Map(), messageDevices: new Map()};
 }
 
 function flushDeferredInvalidations(client: QueryClient, deferred: DeferredInvalidations): void {
-  for (const key of deferred.inboxDevices) {
-    const parsed = key ? parseScopedDeviceKey(key) : null;
-    invalidateInbox(client, parsed ? {connectionId: parsed.connectionId, deviceId: parsed.deviceId} : undefined);
+  for (const scope of deferred.inboxDevices.values()) {
+    invalidateInbox(client, scope);
   }
   for (const root of deferred.roots) void client.invalidateQueries({queryKey: [root]});
   for (const {root, target} of deferred.chatTargets.values()) {
@@ -175,14 +225,12 @@ function syncLiveQueryCacheInternal(
     }
     for (const root of roots) invalidateChatQueries(client, root, target);
   };
-  const invalidateInboxDeferred = (devicePair: InboxDevicePair | undefined) => {
+  const invalidateInboxDeferred = (scope: InboxDeviceScope) => {
     if (deferred) {
-      deferred.inboxDevices.add(
-        devicePair ? scopedDeviceKey(devicePair.connectionId, devicePair.deviceId) : '',
-      );
+      deferred.inboxDevices.set(JSON.stringify(scope ?? null), scope);
       return;
     }
-    invalidateInbox(client, devicePair);
+    invalidateInbox(client, scope);
   };
   const invalidateNonPatchableMessages = (connectionId: string, deviceId: string, chatJid: string) => {
     if (deferred) {
@@ -203,7 +251,7 @@ function syncLiveQueryCacheInternal(
   };
 
   if (DEVICE_EVENTS.has(code)) {
-    invalidateInboxDeferred(targetInboxPair(target));
+    invalidateInboxDeferred(targetInboxScope(target));
     invalidateChat(messageQueryKeys.all[0]);
     invalidate('devices', 'unified-accounts', 'unified-accounts-assign',
       'unified-groups', 'unified-groups-unread', 'misc-statuses');
@@ -216,17 +264,30 @@ function syncLiveQueryCacheInternal(
   }
 
   const revoke = extractWsRevokeTarget(event);
-  if (revoke) patchRevokedMessage(client, revoke);
+  // A revoke is anchored to an existing message id (see patchRevoke):
+  // stamped it patches one connection, unstamped it patches every
+  // history for this (device, chat) holding that message — never a
+  // guessed '' key.
+  if (revoke) patchRevoke(client, revoke);
 
   if (revoke || MESSAGE_EVENTS.has(code)) {
     if (!jid || jid.endsWith('@g.us')) invalidate('unified-groups', 'unified-groups-unread');
-    if (!jid?.endsWith('@g.us')) invalidateInboxDeferred(targetInboxPair(target));
+    if (!jid?.endsWith('@g.us')) invalidateInboxDeferred(targetInboxScope(target));
 
     const incoming = !revoke ? extractWsIncomingMessage(event) : null;
-    if (incoming) {
+    // A message sent from this device can be a fired schedule: the
+    // gateway executed it, so the "scheduled" bubble must leave the
+    // timeline and the sent message takes its place. Refetch this
+    // chat's schedules; other people's messages never fire a schedule.
+    // This holds with or without a connection stamp (the invalidation
+    // is scoped by device+chat, never by a guessed connection).
+    if (incoming?.message.is_from_me) {
+      invalidateChat('unified-chat-schedules');
+    }
+    if (incoming && incoming.connectionId) {
       const normalizedChatJid = toWhatsAppJid(incoming.chatJid) || incoming.chatJid;
       const patchFilters: QueryFilters = {
-        queryKey: messageQueryKeys.device(incoming.connectionId ?? TRANSITIONAL_CONNECTION_ID, incoming.deviceId),
+        queryKey: messageQueryKeys.device(incoming.connectionId, incoming.deviceId),
         predicate: (query) => {
           const rawJid = query.queryKey[3];
           return (
@@ -239,15 +300,12 @@ function syncLiveQueryCacheInternal(
       client.setQueriesData<InfiniteMessagePagesShape>(patchFilters, (data) =>
         upsertIncomingMessageInPages(data, incoming.message),
       );
-      // A message sent from this device can be a fired schedule: the
-      // gateway executed it, so the "scheduled" bubble must leave the
-      // timeline and the sent message takes its place. Refetch this
-      // chat's schedules; other people's messages never fire a schedule.
-      if (incoming.message.is_from_me) {
-        invalidateChat('unified-chat-schedules');
-      }
-      invalidateNonPatchableMessages(incoming.connectionId ?? TRANSITIONAL_CONNECTION_ID, incoming.deviceId, normalizedChatJid);
+      invalidateNonPatchableMessages(incoming.connectionId, incoming.deviceId, normalizedChatJid);
     } else {
+      // No patchable incoming message — either a non-message event or
+      // an unstamped one that cannot be attributed to a connection:
+      // invalidate this (device, chat) across every connection so each
+      // open history refetches its own connection's data.
       invalidateChat(messageQueryKeys.all[0]);
     }
     // P2-11: an edit or a revoke can record a lifecycle event on the
@@ -269,7 +327,7 @@ function syncLiveQueryCacheInternal(
     invalidateChat(chatLifecycleQueryKeys.all[0]);
     invalidate('schedules');
   } else if (code === 'CHAT_LIFECYCLE_UPDATED' || code === 'CHAT_DAILY_RESET') {
-    invalidateInboxDeferred(targetInboxPair(target));
+    invalidateInboxDeferred(targetInboxScope(target));
     invalidateChat(
       chatLifecycleQueryKeys.all[0],
       messageQueryKeys.all[0],

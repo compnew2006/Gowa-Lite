@@ -815,7 +815,9 @@ export function setChatListMembership(
   deviceId: string,
   chatJid: string,
   listIds: number[],
-  connectionId = '',
+  // Task 0.3 (X1): no '' default — the caller must pass the resolved
+  // write connection so a list assignment can never stamp '' again.
+  connectionId: string,
 ): number[] {
   const uniqueIds = Array.from(new Set(listIds.filter((id) => Number.isInteger(id) && id > 0)));
   const ownedRows = queryAll<{id: number}>('SELECT id FROM chat_lists WHERE user_id = ?', userId);

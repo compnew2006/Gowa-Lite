@@ -20,10 +20,21 @@ export interface ScheduleCreator {
   display_name: string;
 }
 
+/**
+ * Review fix 4 — `connectionId` is REQUIRED in every function below
+ * (no `''` default): a schedule-ownership lookup/write without a
+ * resolved connection is a caller bug, and the compiler must catch it
+ * instead of silently scoping the row to the transitional '' scope.
+ * Callers resolve via `resolveRoutingConnectionId(deviceId)` (routes)
+ * or carry the connection the gateway call went to (services).
+ * `deleteScheduleOwnership` keeps its optional id: `undefined` means
+ * "delete the schedule on every connection" (legacy callers); a
+ * connection deletes only that connection's row.
+ */
 export function getScheduleOwnership(
   deviceId: string,
   scheduleId: string,
-  connectionId = '',
+  connectionId: string,
 ): ScheduleOwner | undefined {
   if (!scheduleId) return undefined;
   return queryOne<ScheduleOwner>(
@@ -38,8 +49,8 @@ export function recordScheduleOwnership(
   deviceId: string,
   scheduleId: string,
   user: ScheduleCreator,
-  chatJid?: string,
-  connectionId = '',
+  chatJid: string,
+  connectionId: string,
 ): void {
   if (!deviceId || !scheduleId) return;
   db.prepare(
@@ -55,7 +66,7 @@ export function recordScheduleOwnership(
  * Returns null when the schedule has no ownership row or no known chat
  * (e.g. created before the chat_jid column existed).
  */
-export function getScheduleChatJid(deviceId: string, scheduleId: string, connectionId = ''): string | null {
+export function getScheduleChatJid(deviceId: string, scheduleId: string, connectionId: string): string | null {
   if (!deviceId || !scheduleId) return null;
   const row = queryOne<{chat_jid: string}>(
     'SELECT chat_jid FROM schedule_ownership WHERE connection_id = ? AND schedule_id = ? AND device_id = ?',
@@ -84,7 +95,7 @@ export function transferScheduleOwnership(
   deviceId: string,
   oldScheduleId: string,
   newScheduleId: string,
-  connectionId = '',
+  connectionId: string,
 ): void {
   if (!oldScheduleId || !newScheduleId || oldScheduleId === newScheduleId) return;
   const owner = getScheduleOwnership(deviceId, oldScheduleId, connectionId);
@@ -108,7 +119,7 @@ export interface ScheduleOwnershipRow {
  * `annotateSchedulesWithCanManage` in the service layer; the annotation
  * policy stays there, this is only the query.
  */
-export function listScheduleOwnersByDevice(deviceId: string, connectionId = ''): ScheduleOwnershipRow[] {
+export function listScheduleOwnersByDevice(deviceId: string, connectionId: string): ScheduleOwnershipRow[] {
   return queryAll<ScheduleOwnershipRow>(
     'SELECT schedule_id, created_by_user_id FROM schedule_ownership WHERE connection_id = ? AND device_id = ?',
     connectionId,

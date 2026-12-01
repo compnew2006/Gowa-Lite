@@ -7,11 +7,13 @@ import {
 } from '../db.ts';
 import {
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requireDeviceParamAccess,
   requirePermission,
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
+import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
   chatListCreateSchema,
@@ -83,7 +85,10 @@ export function registerInboxListRoutes(router: Router): void {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const {list_ids} = parseSchema(chatListsAssignSchema, req.body ?? {});
-        const saved = setChatListMembership(req.user!.id, deviceId, chatJid, list_ids);
+        // Task 0.3 (X1): stamp the resolved write connection — a list
+        // assignment must never write a '' row again.
+        const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        const saved = setChatListMembership(req.user!.id, deviceId, chatJid, list_ids, connectionId);
         res.json({
           code: 'SUCCESS',
           message: 'تم تحديث قوائم المحادثة',

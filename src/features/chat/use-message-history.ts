@@ -29,6 +29,10 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   const {t} = useI18n();
   const navigate = useNavigate();
   const isDeviceReady = chat.device_state === 'logged_in';
+  // Task 0.2 (U1): the open chat's keys are stamped with the chat's
+  // real connection id — never the transitional ''. Legacy chats
+  // without a connection id keep '' as their key.
+  const connectionId = chat.connection_id ?? TRANSITIONAL_CONNECTION_ID;
   const lastAutoTriggerKeyRef = useRef<string | null>(null);
   const lastResetOpenKeyRef = useRef<string | null>(null);
   const historyRequestIdRef = useRef(0);
@@ -50,7 +54,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   }, []);
 
   useEffect(() => {
-    const triggerKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)}::${openNonce}`;
+    const triggerKey = `${scopedChatKey(connectionId, chat.device_id, chat.jid)}::${openNonce}`;
     if (lastResetOpenKeyRef.current === triggerKey) return;
     lastResetOpenKeyRef.current = triggerKey;
     historyRequestIdRef.current += 1;
@@ -61,12 +65,12 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
     setHistoryPollUntil(0);
     setEmptyHistoryStatus('idle');
     setEmptyHistoryError('');
-  }, [chat.device_id, chat.jid, openNonce]);
+  }, [chat.connection_id, chat.device_id, chat.jid, connectionId, openNonce]);
 
   const normalizedSearch = normalizeSearchInput(search);
 
   const query = useInfiniteQuery({
-    ...messageHistoryOptions(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid, normalizedSearch, mediaOnly),
+    ...messageHistoryOptions(connectionId, chat.device_id, chat.jid, normalizedSearch, mediaOnly),
     refetchInterval: (query) => {
       if (Date.now() < historyPollUntil) return HISTORY_POLL_MS;
       const page = query.state.data?.pages[0];
@@ -152,7 +156,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
   );
 
   useEffect(() => {
-    const triggerKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)}::${openNonce}`;
+    const triggerKey = `${scopedChatKey(connectionId, chat.device_id, chat.jid)}::${openNonce}`;
     if (
       !shouldTriggerAutoHistoryFetch({
         isSuccess: query.isSuccess,
@@ -170,8 +174,10 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
     lastAutoTriggerKeyRef.current = triggerKey;
     void requestEmptyChatHistory('auto');
   }, [
+    chat.connection_id,
     chat.device_id,
     chat.jid,
+    connectionId,
     isContentRedacted,
     isDeviceReady,
     mediaOnly,

@@ -153,18 +153,21 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
       {phone: '966501111111', message: 'تذكير', scheduled_at: '2026-11-29T10:00:00Z'},
       {schedule_id: 'sch-1'},
       {id: 7, display_name: 'سارة علي'},
+      // Review fix 4: the connection is required now — this fixture DB
+      // has no registry, so the transitional '' scope is explicit here.
+      '',
     );
     assert.equal(created, 'sch-1');
     assert.equal(
-      ownershipMod.getScheduleChatJid('dev-1', 'sch-1'),
+      ownershipMod.getScheduleChatJid('dev-1', 'sch-1', ''),
       '966501111111@s.whatsapp.net',
     );
-    ownershipMod.transferScheduleOwnership('dev-1', 'sch-1', 'sch-2');
+    ownershipMod.transferScheduleOwnership('dev-1', 'sch-1', 'sch-2', '');
     assert.equal(
-      ownershipMod.getScheduleChatJid('dev-1', 'sch-2'),
+      ownershipMod.getScheduleChatJid('dev-1', 'sch-2', ''),
       '966501111111@s.whatsapp.net',
     );
-    assert.equal(ownershipMod.getScheduleChatJid('dev-1', 'sch-1'), null);
+    assert.equal(ownershipMod.getScheduleChatJid('dev-1', 'sch-1', ''), null);
   });
 
   it('records message_edited once per real edit and ignores replays', () => {

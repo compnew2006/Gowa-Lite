@@ -315,9 +315,12 @@ async function fetchGowaResponse(
     }
   } catch (err) {
     if (err instanceof GowaError) throw err;
+    // Review fix 2 — the timeout signal is the flag, not the message:
+    // an aborted fetch (AbortSignal.timeout) is a timeout, a refused
+    // connection is not.
     throw new GowaError(502, 'GOWA_UNREACHABLE', signal.aborted
       ? 'انتهت مهلة الاتصال بخادم gowa'
-      : 'تعذر الوصول إلى خادم gowa');
+      : 'تعذر الوصول إلى خادم gowa', undefined, undefined, signal.aborted);
   }
 }
 
@@ -388,7 +391,11 @@ async function gowaFetchWithConfig<T>(
       response.status === 522 || response.status === 524
         ? `تعذر اتصال Cloudflare بالخادم الأصلي لـ gowa (رمز ${response.status} — انتهت مهلة الاتصال بالخادم، تأكد من تشغيل خدمة gowa أو النفق)`
         : `تعذر الوصول إلى الخادم الأصلي لـ gowa عبر الوسيط (رمز ${response.status})`;
-    throw new GowaError(502, 'GOWA_UNREACHABLE', cfReason);
+    // Review fix 2 — every 504/520–524 is a timeout (timedOut: true),
+    // including a bare 504 whose message carries no timeout phrase.
+    // The code stays GOWA_UNREACHABLE: existing callers and tests match
+    // on it, and the flag is what distinguishes timeout from refusal.
+    throw new GowaError(502, 'GOWA_UNREACHABLE', cfReason, undefined, undefined, true);
   }
 
   if (!response.ok) {

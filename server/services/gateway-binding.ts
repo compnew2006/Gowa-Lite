@@ -315,8 +315,23 @@ export function resolveSendConnectionId(
  * throws 400 DEVICE_CONNECTION_AMBIGUOUS when the device is known on
  * several connections and none was given — a state write must never land
  * under a guessed scope. Explicit connectionId is strict (404 when the
- * device is unknown on it); a device known only on '' (or not at all)
- * writes under '' (the transitional scope), as before.
+ * device is unknown on it).
+ *
+ * Review fix 9 — DOCUMENTED EXCEPTION (no throw) for a device with no
+ * local rows at all: it writes under '' (the transitional scope). The
+ * justification, pinned by the suite: first-use devices are gateway-
+ * real but locally unrecorded — a fresh device has no alias, assignment
+ * or sync row until it is used, so business-hours defaults for a new
+ * device, notes on a fresh chat, a lifecycle claim, and the assign-chat
+ * setup all legitimately arrive with zero local rows (see
+ * resolveRoutingConnectionId's deviation note, and the stage-6 F3 test
+ * "unbound writes land under the transitional scope"). The gateway is
+ * the authority for whether such a device exists; '' is not a guess at
+ * a gateway, it is the pre-migration single-gateway scope, and the
+ * backfill stamps those rows to the migrated connection. Callers that
+ * MUST fail closed on an unknown device — sends — do not use this
+ * resolver: they use resolveSendConnectionId, which consults the live
+ * per-connection device index and 404s when the device is nowhere.
  */
 export function resolveWriteConnectionIdStrict(
   deviceId: string,

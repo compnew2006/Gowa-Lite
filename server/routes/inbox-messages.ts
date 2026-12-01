@@ -12,6 +12,7 @@ import {decodeRouteParam} from '../security.ts';
 import {fetchChatMessages, requestChatHistory} from '../services/inbox-message-fetch.ts';
 import {
   forwardMessage,
+  normalizeIdempotencyKey,
   reactToMessage,
   revokeMessage,
   sendMediaMessage,
@@ -146,7 +147,21 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           replyMessageId: parsed.reply_message_id || undefined,
           wsBridge,
           connectionId: readRequestConnectionId(req),
+          // Task 0.4 (R1): the client UUID for this send press (zod
+          // strips unknown keys, so it is read from the raw body).
+          idempotencyKey: normalizeIdempotencyKey((req.body as Record<string, unknown> | undefined)?.idempotency_key),
         });
+        // Task 0.4 (R1): an 'unknown' replay is NOT a success — the
+        // send timed out and may or may not have gone out. The client
+        // must verify in the chat instead of resending blindly.
+        if (sent.status === 'unknown') {
+          res.json({
+            code: 'SEND_STATUS_UNKNOWN',
+            message: 'انتهت مهلة الإرسال ولم يتأكد وصول الرسالة — تحقق من المحادثة قبل إعادة الإرسال',
+            results: sent,
+          });
+          return;
+        }
         res.json({
           code: 'SUCCESS',
           message: 'تم إرسال الرسالة',
@@ -204,11 +219,27 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           // Multipart bodies have no JSON connection_id field; the query
           // string carries it (readRequestConnectionId checks both).
           connectionId: readRequestConnectionId(req),
+          // Review fix 3 — the client UUID for this media press
+          // (FormData field `idempotency_key`, parsed by multer into
+          // the text fields); generated server-side when absent.
+          idempotencyKey: normalizeIdempotencyKey(textField('idempotency_key')),
         });
+        // Review fix 3 — same 'unknown' rule as the text send: a timed-out
+        // media send may or may not have gone out; never a false success.
+        // The envelope stays {message_id, status} (P4 pins it) — the
+        // idempotency key is the caller's, it is not echoed back.
+        if (sent.status === 'unknown') {
+          res.json({
+            code: 'SEND_STATUS_UNKNOWN',
+            message: 'انتهت مهلة إرسال المرفق ولم يتأكد وصوله — تحقق من المحادثة قبل إعادة الإرسال',
+            results: {message_id: sent.message_id, status: sent.status},
+          });
+          return;
+        }
         res.json({
           code: 'SUCCESS',
           message: 'تم إرسال المرفق',
-          results: sent,
+          results: {message_id: sent.message_id, status: sent.status},
         });
       } catch (err) {
         handleRouteError(res, err);
@@ -292,6 +323,7 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
           content?: unknown;
           media_type?: unknown;
           filename?: unknown;
+          idempotency_key?: unknown;
         };
         const results = await forwardMessage({
           user: req.user!,
@@ -305,7 +337,18 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
             typeof forwardBody.target_connection_id === 'string'
               ? forwardBody.target_connection_id.trim()
               : undefined,
+          // Task 0.4 (R1): the client UUID for this forward press.
+          idempotencyKey: normalizeIdempotencyKey(forwardBody.idempotency_key),
         });
+        // Task 0.4 (R1): same 'unknown' rule as the text send.
+        if (results.status === 'unknown') {
+          res.json({
+            code: 'SEND_STATUS_UNKNOWN',
+            message: 'انتهت مهلة إعادة التوجيه ولم يتأكد وصول الرسالة — تحقق من المحادثة قبل إعادة الإرسال',
+            results,
+          });
+          return;
+        }
         res.json({
           code: 'SUCCESS',
           message: 'تمت إعادة توجيه الرسالة',

@@ -46,6 +46,23 @@ export function parseTimestampMs(iso: string | null | undefined): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
+/**
+ * Task 0.5 (D1, decision ك) — integrity_check at startup. Detects a
+ * corrupt database before the server writes anything into it (or
+ * migrates it): callers fail loudly instead of letting corruption
+ * worsen. Only the first problem line is reported.
+ */
+export function verifyDatabaseIntegrity(): void {
+  if (!db.isOpen) return;
+  const rows = db.prepare('PRAGMA integrity_check').all() as Array<{integrity_check: string}>;
+  const bad = rows.filter((row) => row.integrity_check !== 'ok');
+  if (rows.length === 0 || bad.length > 0) {
+    throw new Error(
+      `database integrity_check failed: ${bad.length > 0 ? bad[0]?.integrity_check : 'no result'} — refusing to start on a corrupt database`,
+    );
+  }
+}
+
 export function closeDatabaseSafely(): void {
   try {
     if (!db.isOpen) return;

@@ -223,7 +223,9 @@ describe('Chat Row Context Menu (Unit)', () => {
 
     const vipList = dbMod.createChatListForUser(userA.id, 'VIP');
     assert.throws(() => dbMod.createChatListForUser(userA.id, 'vip'));
-    const assigned = dbMod.setChatListMembership(userA.id, devId, jid, [vipList.id]);
+    // Task 0.3: setChatListMembership no longer defaults the connection
+    // to '' — the caller stamps a real connection.
+    const assigned = dbMod.setChatListMembership(userA.id, devId, jid, [vipList.id], 'conn-test');
     assert.deepEqual(assigned, [vipList.id]);
     const listsWithVip = dbMod.listChatListsForUser(userA.id);
     assert.equal(listsWithVip.find((l) => l.id === vipList.id)?.chat_count, 1);

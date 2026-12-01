@@ -10,7 +10,7 @@ import {
 } from 'react';
 import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {Loader2, Paperclip} from 'lucide-react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   getChatLifecycle,
   getInboxPolicy,
@@ -36,6 +36,7 @@ import {useMessageViewDragDrop} from '@/features/chat/use-message-view-drag-drop
 import {useCannedResponses} from '@/features/chat/canned-responses-picker';
 import {useChatPresence} from '@/features/chat/use-chat-presence';
 import {chatLifecycleQueryKeys} from '@/features/chat/message-query-keys';
+import {invalidateMessageHistory} from '@/features/chat/message-history-query';
 import type {OtherAccountRef} from '@/features/chat/other-accounts';
 import {useMessageTimelineScroll} from '@/features/chat/use-message-timeline-scroll';
 
@@ -77,6 +78,7 @@ export function MessageView({
   otherAccounts?: OtherAccountRef[];
   onSwitchAccount?: (deviceId: string, jid: string, connectionId?: string) => void;
 }) {  const {lang, t} = useI18n();
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');
   const canRevokeOwnChats = hasUserAnyPermission(user, ['chats:revoke_own', 'chats:revoke']);
@@ -133,8 +135,13 @@ export function MessageView({
     !lowerJid.endsWith('@g.us') &&
     lowerJid !== 'status@broadcast';
 
+  // Task 0.2 (U1): lifecycle/notes/schedules keys are stamped with
+  // the chat's real connection id — never the transitional ''. Legacy
+  // chats without a connection id keep '' as their key.
+  const connectionId = chat.connection_id ?? TRANSITIONAL_CONNECTION_ID;
+
   const lifecycleQuery = useQuery({
-    queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+    queryKey: chatLifecycleQueryKeys.chat(connectionId, chat.device_id, chat.jid),
     queryFn: () => getChatLifecycle(chat.device_id, chat.jid),
     enabled: isLifecycleSupported,
   });
@@ -182,13 +189,13 @@ export function MessageView({
   }, [isContentRedacted]);
 
   const notesQuery = useQuery({
-    queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+    queryKey: ['unified-chat-notes', connectionId, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatNotes(chat.device_id, chat.jid),
     enabled: canReadNotes && !isContentRedacted && (Boolean(firstPage) || drawerTab === 'notes'),
   });
 
   const schedulesQuery = useQuery({
-    queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+    queryKey: ['unified-chat-schedules', connectionId, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatSchedules(chat.device_id, chat.jid),
     enabled: canReadSchedules && !isContentRedacted && (Boolean(firstPage) || drawerTab === 'scheduled'),
   });
@@ -277,7 +284,7 @@ export function MessageView({
     isLifecyclePending,
   } = useChatLifecycleActions({chat, displayName, resetScroll, scheduleScrollToBottom});
 
-  const {sendMutation, sendMediaMutation, handleReact, revokeMutation} = useMessageActions({
+  const {sendMutation, sendMediaMutation, sendText, sendMedia, handleReact, revokeMutation} = useMessageActions({
     chat,
     isDeviceReady,
     invalidateLifecycleScope,
@@ -285,6 +292,9 @@ export function MessageView({
       if (hasAttachment) setAttachment(null);
       setDraft('');
       setReplyingTo(null);
+      // Task 0.2 (U1): a successful send invalidates the history, so
+      // the sent message shows up instead of only clearing the draft.
+      invalidateMessageHistory(queryClient, connectionId, chat.device_id, chat.jid);
       followLatest();
     },
     onRevoked: () => setRevokingMessage(null),
@@ -297,11 +307,12 @@ export function MessageView({
     if (!canWriteChats || !isDeviceReady || isAnySending || isSendingBlocked) return;
     const trimmed = draft.trim();
     if (attachment) {
-      sendMediaMutation.mutate({file: attachment, caption: trimmed || undefined});
+      // Review fix 1 — sendMedia mints one idempotency key per press.
+      sendMedia(attachment, trimmed || undefined);
       return;
     }
     if (!trimmed) return;
-    sendMutation.mutate({text: trimmed, replyMessageId: replyingTo?.id});
+    sendText(trimmed, replyingTo?.id);
   };
 
   const {isDragOver, resetDragState, handleDragEnter, handleDragOver, handleDragLeave, handleDrop} =

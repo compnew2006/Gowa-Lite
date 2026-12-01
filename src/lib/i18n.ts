@@ -307,6 +307,11 @@ const ar = {
     forwardInvalidRecipient: 'أدخل رقم هاتف صالحًا (5 أرقام فأكثر) أو معرّف JID صحيحًا.',
     forwardSubmit: 'إرسال التوجيه',
     forwardedToast: 'تمت إعادة توجيه الرسالة',
+    // Review fix 1 — send outcome is never silently retried: a timed-out
+    // press is "unknown — verify in the chat", a 409 is "already in
+    // progress — wait". Both keys exist in i18n-en.ts too.
+    sendStatusUnknown: 'انتهت مهلة الإرسال ولم يتأكد وصول الرسالة — تحقق من المحادثة قبل إعادة الإرسال',
+    sendAlreadyInProgress: 'هذا الإرسال قيد التنفيذ بالفعل — انتظر اكتماله قبل إعادة المحاولة',
     alsoOnOtherAccount: (accounts: string) => `متاح أيضًا على حساب آخر: ${accounts}`,
     alsoOnOtherAccountPrefix: 'متاح أيضًا على حساب آخر:',
     switchToAccountChatTitle: (account: string) => `فتح المحادثة على حساب ${account}`,

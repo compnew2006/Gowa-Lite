@@ -46,6 +46,24 @@ describe('gateway-binding', () => {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
+  it('strict write resolver keeps a device with no local rows on the transitional scope (documented exception)', () => {
+    // Review fix 9 — DOCUMENTED EXCEPTION, not a throw: a first-use
+    // device is gateway-real but has no local rows yet (no alias,
+    // assignment or sync row until it is used), so there is no real
+    // connection to write under. '' is the transitional scope the
+    // backfill stamps later — not a guess at a gateway. Sends are the
+    // callers that must fail closed, and they use
+    // resolveSendConnectionId (live index) instead of this resolver.
+    assert.equal(binding.resolveWriteConnectionIdStrict('never-seen-device'), '');
+  });
+
+  it('strict write resolver keeps a transitional-only device on \'\' (documented legacy exception)', () => {
+    // 'transitional' is known ONLY on '' (a pre-migration single-gateway
+    // device): there is no real connection to write under, so '' stays
+    // the scope — documented in gateway-binding.ts, not a silent guess.
+    assert.equal(binding.resolveWriteConnectionIdStrict('transitional'), '');
+  });
+
   it('resolves a device known on exactly one connection', () => {
     assert.equal(binding.resolveDeviceConnection('single'), 'conn-a');
   });
