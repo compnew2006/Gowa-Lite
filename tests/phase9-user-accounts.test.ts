@@ -185,6 +185,7 @@ describe('Phase 9 Assignable Accounts Resilience, Live WS Sync & Message Scoping
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
         PORT: String(appPort),
         GOWA_LITE_DB_PATH: srvDbPath,
         GOWA_URL: `http://127.0.0.1:${mockGowaPort}`,
@@ -279,7 +280,9 @@ describe('Phase 9 Assignable Accounts Resilience, Live WS Sync & Message Scoping
     );
     assert.equal(blockedMsgs.status, 403);
 
-    // Connect agent WebSocket and update user's allowed_device_ids -> ['dev-2']
+    // Connect agent WebSocket and update the user's DISPLAY NAME only:
+    // a display-name change keeps sessions (Task 1.1, S4), so the live
+    // USER_ACCESS_UPDATED push still reaches the open socket.
     const ticketRes = await fetch(`${base}/api/auth/ws-ticket`, {
       method: 'POST',
       headers: {Authorization: `Bearer ${agentToken}`},
@@ -290,18 +293,35 @@ describe('Phase 9 Assignable Accounts Resilience, Live WS Sync & Message Scoping
     const ws = new WebSocket(`ws://127.0.0.1:${appPort}/ws?ticket=${ticket}`);
     await new Promise<void>((resolve) => ws.once('open', resolve));
 
-    const accessEventPromise = new Promise<{code: string; result: {user?: {allowed_device_ids?: string[]}}}>((resolve, reject) => {
+    const accessEventPromise = new Promise<{code: string; result: {user?: {allowed_device_ids?: string[]; display_name?: string}}}>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Timed out waiting for USER_ACCESS_UPDATED')), 5_000);
       ws.on('message', (raw) => {
         for (const parsed of expandWsFrame(JSON.parse(raw.toString()))) {
           if (parsed.code === 'USER_ACCESS_UPDATED') {
             clearTimeout(timer);
-            resolve(parsed as {code: string; result: {user?: {allowed_device_ids?: string[]}}});
+            resolve(parsed as {code: string; result: {user?: {allowed_device_ids?: string[]; display_name?: string}}});
           }
         }
       });
     });
 
+    const renameRes = await fetch(`${base}/api/users/${agentUser.id}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}`},
+      body: JSON.stringify({display_name: 'Agent 9 Renamed'}),
+    });
+    assert.equal(renameRes.status, 200);
+
+    const wsEvent = await accessEventPromise;
+    assert.equal(wsEvent.result.user?.display_name, 'Agent 9 Renamed');
+    assert.deepEqual(wsEvent.result.user?.allowed_device_ids, ['dev-1']);
+    ws.close();
+
+    // Task 1.1 (S4): changing the agent's allowed devices revokes EVERY
+    // live session of the agent at once — including the token above and
+    // its open socket, so no USER_ACCESS_UPDATED can reach it (the
+    // bridge re-checks the session at send time). The agent must log in
+    // again; the new token carries the new scoping.
     const patchRes = await fetch(`${base}/api/users/${agentUser.id}`, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}`},
@@ -309,20 +329,36 @@ describe('Phase 9 Assignable Accounts Resilience, Live WS Sync & Message Scoping
     });
     assert.equal(patchRes.status, 200);
 
-    const wsEvent = await accessEventPromise;
-    assert.deepEqual(wsEvent.result.user?.allowed_device_ids, ['dev-2']);
-    ws.close();
+    // The old token is dead for both devices now.
+    const oldBlocked = await fetch(
+      `${base}/api/unified/chats/dev-1/${encodeURIComponent('111@s.whatsapp.net')}/messages`,
+      {headers: {Authorization: `Bearer ${agentToken}`}},
+    );
+    assert.equal(oldBlocked.status, 401);
+    const oldAllowed = await fetch(
+      `${base}/api/unified/chats/dev-2/${encodeURIComponent('222@s.whatsapp.net')}/messages`,
+      {headers: {Authorization: `Bearer ${agentToken}`}},
+    );
+    assert.equal(oldAllowed.status, 401);
+
+    const reloginRes = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: 'agent9', password: 'Password123'}),
+    });
+    assert.equal(reloginRes.status, 200);
+    const newAgentToken = ((await reloginRes.json()) as {results: {token: string}}).results.token;
 
     // Immediately verify dev-1 is now 403 and dev-2 is now 200
     const nowBlocked = await fetch(
       `${base}/api/unified/chats/dev-1/${encodeURIComponent('111@s.whatsapp.net')}/messages`,
-      {headers: {Authorization: `Bearer ${agentToken}`}},
+      {headers: {Authorization: `Bearer ${newAgentToken}`}},
     );
     assert.equal(nowBlocked.status, 403);
 
     const nowAllowed = await fetch(
       `${base}/api/unified/chats/dev-2/${encodeURIComponent('222@s.whatsapp.net')}/messages`,
-      {headers: {Authorization: `Bearer ${agentToken}`}},
+      {headers: {Authorization: `Bearer ${newAgentToken}`}},
     );
     assert.equal(nowAllowed.status, 200);
 

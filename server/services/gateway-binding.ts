@@ -1,4 +1,5 @@
 import {getGowaConfig, listKnownDeviceIds} from '../db/config-repo.ts';
+import type {PublicUser} from '../db/auth-repo.ts';
 import {
   defaultConnectionNameForUrl,
   getFirstEnabledConnectionId,
@@ -6,6 +7,7 @@ import {
   listGowaConnections,
 } from '../db/gateway-registry-repo.ts';
 import {GowaError} from '../errors.ts';
+import {hasDeviceAccess} from '../rbac.ts';
 // The scoped-key shape is defined once in shared/gateway-identity.ts
 // (importable by the frontend too); this module re-exports it.
 export {parseScopedDeviceKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
@@ -196,6 +198,92 @@ export function resolveRoutingConnectionId(
     if (live.length === 1) return live[0];
     if (live.length > 1) return resolveDeviceConnection(cleanDevice);
   }
+  // Task 1.5 (S2): the tail no longer guesses the default gateway for
+  // an unknown device. With fewer than two enabled connections the
+  // single one resolves it (the spec's documented exception — a
+  // first-use device has no local rows yet); with two or more enabled
+  // the caller must name the connection.
+  const enabledCount = listGowaConnections().filter((c) => c.enabled).length;
+  if (enabledCount >= 2) {
+    throw new GowaError(
+      404,
+      'DEVICE_CONNECTION_UNKNOWN',
+      `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+    );
+  }
+  return resolveDefaultConnectionId();
+}
+
+/**
+ * Task 1.5 (S2) — the OWNED resolver for bare-device routes (account,
+ * misc, schedules, groups, inbox-media): the connection a request is
+ * served from is decided by what the CALLER holds, never by guessing.
+ *
+ * - Explicit connectionId: strict — the device must be known on it
+ *   (404 CONNECTION_DEVICE_UNKNOWN) AND the caller must hold the pair
+ *   (else 404 DEVICE_CONNECTION_UNKNOWN: the device is unknown *to
+ *   this user* — its existence on another connection is never leaked).
+ * - Bare request: resolve only to the single connection where the
+ *   device is known AND the caller holds the pair. Zero or several
+ *   candidates → 404 DEVICE_CONNECTION_UNKNOWN (never a guess, never
+ *   400-ambiguous on these routes — the caller must name the
+ *   connection, or hold exactly one pair for the device).
+ * - Unknown device (no local rows at all): the spec's only exception —
+ *   with fewer than two enabled connections the single one resolves
+ *   it (first-use devices have no local rows yet); with two or more
+ *   enabled, 404. Zero enabled → resolveDefaultConnectionId() (the
+ *   legacy '' scope, pre-migration behaviour).
+ *
+ * Callers keep their `assertDeviceAccess` (403 when the caller holds
+ * no pair for the device at all); this resolver decides WHICH of the
+ * held connections serves the request.
+ */
+export function resolveOwnedDeviceConnection(
+  user: Pick<PublicUser, 'allowed_device_ids' | 'allowed_device_pairs'>,
+  deviceId: string,
+  connectionId?: string,
+): string {
+  const cleanDevice = deviceId.trim();
+  if (connectionId !== undefined && connectionId.trim() !== '') {
+    const cleanConnection = resolveDeviceConnection(cleanDevice, connectionId);
+    if (!hasDeviceAccess(user, cleanDevice, cleanConnection)) {
+      throw new GowaError(
+        404,
+        'DEVICE_CONNECTION_UNKNOWN',
+        `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+      );
+    }
+    return cleanConnection;
+  }
+
+  const known = listDeviceConnections(cleanDevice);
+  const candidates = known.filter((conn) => hasDeviceAccess(user, cleanDevice, conn));
+  if (candidates.length === 1) return candidates[0];
+  if (candidates.length > 1) {
+    throw new GowaError(
+      404,
+      'DEVICE_CONNECTION_UNKNOWN',
+      `الجهاز ${cleanDevice} معروف على أكثر من اتصال — حدد الاتصال`,
+      {connections: [...candidates].sort()},
+    );
+  }
+  // Zero candidates: either the device is unknown locally (first-use)
+  // or it is known only on connections the caller does not hold.
+  if (known.length > 0) {
+    throw new GowaError(
+      404,
+      'DEVICE_CONNECTION_UNKNOWN',
+      `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+    );
+  }
+  const enabledCount = listGowaConnections().filter((c) => c.enabled).length;
+  if (enabledCount >= 2) {
+    throw new GowaError(
+      404,
+      'DEVICE_CONNECTION_UNKNOWN',
+      `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+    );
+  }
   return resolveDefaultConnectionId();
 }
 
@@ -282,6 +370,10 @@ export function resolveSendConnectionId(
     // Stage 6 convergence (F7): an empty live index carries no
     // information — but with two or more enabled connections the
     // default gateway is a GUESS, not a fallback. Fail closed.
+    // Task 1.5 (S2): this is the same single-resolution rule as
+    // resolveOwnedDeviceConnection — behaviour unchanged here, the
+    // rule is now stated once in the S2 terms (fewer than two enabled
+    // connections may resolve; two or more must 404).
     const enabledCount = listGowaConnections().filter((c) => c.enabled).length;
     if (enabledCount >= 2) {
       throw new GowaError(

@@ -55,13 +55,17 @@ async function results(response: Response) {
   return (await response.json()).results;
 }
 
-async function startApp(appPort: number): Promise<void> {
+async function startApp(appPort: number, withPasscode = true): Promise<void> {
   app = spawn(process.execPath, ['server.ts'], {
     env: {
       ...process.env,
       NODE_ENV: 'production',
+      GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
       PORT: String(appPort),
-      ADMIN_PASSCODE: 'BusinessHoursFixture123',
+      // Task 1.6 (S10, decision د) / Task 1.4 (S7, decision و): the
+      // passcode is bootstrap-only — the restart spawn must NOT set it,
+      // or the boot guard refuses (an active admin already exists).
+      ...(withPasscode ? {ADMIN_PASSCODE: 'BusinessHoursFixture123'} : {}),
       GOWA_LITE_DB_PATH: join(folder, 'fixture.db'),
       GOWA_URL: `http://127.0.0.1:${gatewayPort}`,
       GOWA_WEBHOOK_SECRET: secret,
@@ -203,9 +207,23 @@ before(async () => {
 
   await startApp(appPort);
 
+  const adminLogin = (await results(
+    await api('/auth/login', 'POST', {username: 'admin', password: 'BusinessHoursFixture123'}),
+  )) as {token: string; user: {id: number}};
+  adminToken = adminLogin.token;
+
+  // Task 1.4 (S7, decision و): the passcode login created this admin
+  // with a RANDOM DB password, so the passcode is the only way in —
+  // give the admin a known DB password now, so the restart (which must
+  // boot WITHOUT the passcode, per the boot guard) can still log in.
+  // The password change revokes this very session (Task 1.1, S4), so
+  // re-login with the new DB password right away.
+  await results(
+    await api(`/users/${adminLogin.user.id}`, 'PATCH', {password: 'AdminDbPass123'}),
+  );
   adminToken = (
     await results(
-      await api('/auth/login', 'POST', {username: 'admin', password: 'BusinessHoursFixture123'}),
+      await api('/auth/login', 'POST', {username: 'admin', password: 'AdminDbPass123'}),
     )
   ).token;
 
@@ -232,7 +250,7 @@ after(async () => {
   rmSync(folder, {recursive: true, force: true});
 });
 
-it('returns library defaults for a new device, validates PUT, and blocks agents (403)', async () => {
+it('returns library defaults for a new device, validates PUT, and blocks agent writes (403) but allows agent reads', async () => {
   const fresh = await results(await api(`/accounts/${otherDeviceId}/business-hours`));
   assert.equal(fresh.enabled, false);
   assert.equal(fresh.utc_offset_min, 180);
@@ -281,8 +299,9 @@ it('returns library defaults for a new device, validates PUT, and blocks agents 
   );
   assert.equal((await putBusinessHours({...baseBody, utc_offset_min: 841})).status, 400);
 
-  // Agent cannot read or modify business-hours settings.
-  assert.equal((await api(businessHoursEndpoint, 'GET', undefined, agentToken)).status, 403);
+  // Agent can read business-hours settings (Task 1.6, S11 — GET is
+  // accounts:read) but cannot modify them.
+  assert.equal((await api(businessHoursEndpoint, 'GET', undefined, agentToken)).status, 200);
   assert.equal((await api(businessHoursEndpoint, 'PUT', baseBody, agentToken)).status, 403);
 
   // A valid PUT round-trips.
@@ -434,13 +453,16 @@ it('cancels when an agent replies first, and re-arms the surviving pending reply
   const restartedBase = `http://127.0.0.1:${appPort}`;
   await stopApp();
   base = restartedBase;
-  await startApp(appPort);
+  // Restart WITHOUT the passcode (Task 1.4, S7): the boot guard refuses
+  // a production boot with ADMIN_PASSCODE set once an active admin
+  // exists. The admin logs in with the DB password set in before().
+  await startApp(appPort, false);
   // The pre-restart admin token still works: sessions live in the same DB.
   const statusProbe = await api('/auth/status', 'GET', undefined, adminToken);
   if (statusProbe.status === 401) {
     adminToken = (
       await results(
-        await api('/auth/login', 'POST', {username: 'admin', password: 'BusinessHoursFixture123'}),
+        await api('/auth/login', 'POST', {username: 'admin', password: 'AdminDbPass123'}),
       )
     ).token;
   } else {

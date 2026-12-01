@@ -26,6 +26,7 @@ describe('Phase 3 Production Server Smoke Check (PROD-01)', () => {
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
         PORT: String(port),
         GOWA_LITE_DB_PATH: dbPath,
       },

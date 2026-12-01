@@ -175,12 +175,20 @@ describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
     assert.equal(png.csp, undefined);
   });
 
-  it('blocks SSRF metadata/link-local targets always and RFC1918 only when BLOCK_PRIVATE_GOWA_URL=true (SEC-04)', async () => {
+  it('blocks SSRF metadata/link-local targets always and RFC1918 by default, loopback excepted (SEC-04)', async () => {
     const prevBlock = process.env.BLOCK_PRIVATE_GOWA_URL;
     try {
+      // Task 1.3 (S6): private targets are blocked BY DEFAULT now —
+      // only an explicit 'false' opts out. Loopback stays allowed: the
+      // live gateway runs on 127.0.0.1.
       delete process.env.BLOCK_PRIVATE_GOWA_URL;
       assert.equal(gowaMod.validateGowaUrl('http://127.0.0.1:3000/'), 'http://127.0.0.1:3000');
-      assert.equal(gowaMod.validateGowaUrl('http://10.0.0.8:3000'), 'http://10.0.0.8:3000');
+      assert.throws(
+        () => gowaMod.validateGowaUrl('http://10.0.0.8:3000'),
+        (err: unknown) =>
+          err instanceof gowaMod.GowaError && err.status === 400 && err.code === 'INVALID_GOWA_URL',
+        'Should block 10.0.0.8 when BLOCK_PRIVATE_GOWA_URL is unset (default true)',
+      );
 
       for (const bad of [
         'http://169.254.169.254/latest/meta-data',
@@ -198,7 +206,9 @@ describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
       }
 
       process.env.BLOCK_PRIVATE_GOWA_URL = 'true';
-      for (const priv of ['http://127.0.0.1:3000', 'http://localhost:3000', 'http://192.168.1.5:3000']) {
+      // Loopback is the only built-in exception (decision هـ).
+      assert.equal(gowaMod.validateGowaUrl('http://127.0.0.1:3000'), 'http://127.0.0.1:3000');
+      for (const priv of ['http://localhost:3000', 'http://192.168.1.5:3000']) {
         assert.throws(
           () => gowaMod.validateGowaUrl(priv),
           (err: unknown) =>
@@ -206,6 +216,10 @@ describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
           `Should block ${priv} when BLOCK_PRIVATE_GOWA_URL=true`,
         );
       }
+
+      // Explicit opt-out still allows private targets (not metadata).
+      process.env.BLOCK_PRIVATE_GOWA_URL = 'false';
+      assert.equal(gowaMod.validateGowaUrl('http://10.0.0.8:3000'), 'http://10.0.0.8:3000');
 
       await assert.rejects(
         () => gowaMod.fetchPublicAvatarImage('http://127.0.0.1:8080/avatar.jpg'),
@@ -465,6 +479,9 @@ describe('Phase 8 End-to-End Server Hardening (Media RBAC/CSP, QR CSP, Compressi
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        // Task 1.6 (S10): the spawned production server needs the env
+        // secret or the boot guard refuses it.
+        GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
         PORT: String(appPort),
         GOWA_LITE_DB_PATH: srvDbPath,
         GOWA_URL: `http://127.0.0.1:${mockGowaPort}`,
@@ -535,7 +552,7 @@ describe('Phase 8 End-to-End Server Hardening (Media RBAC/CSP, QR CSP, Compressi
       body: JSON.stringify({username: 'agent8', password: 'Password123'}),
     });
     assert.equal(loginAgentRes.status, 200);
-    const agentToken = ((await loginAgentRes.json()) as {results: {token: string}}).results.token;
+    let agentToken = ((await loginAgentRes.json()) as {results: {token: string}}).results.token;
 
     const group = encodeURIComponent('120363012345678901@g.us');
     const limitedRole = await fetch(`${base}/api/roles`, {
@@ -551,6 +568,17 @@ describe('Phase 8 End-to-End Server Hardening (Media RBAC/CSP, QR CSP, Compressi
       body: JSON.stringify({role_id: roleId}),
     });
     assert.equal(updateAgent.status, 200);
+
+    // Task 1.1 (S4): the role change above revoked agent8's live session
+    // (every session at once, including the one that made the change) —
+    // re-login for a fresh token before asserting the new role's RBAC.
+    const reloginAgentRes = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: 'agent8', password: 'Password123'}),
+    });
+    assert.equal(reloginAgentRes.status, 200);
+    agentToken = ((await reloginAgentRes.json()) as {results: {token: string}}).results.token;
     for (const [suffix, method] of [['messages', 'GET'], ['history', 'POST']]) {
       const response = await fetch(`${base}/api/unified/chats/dev-1/${group}/${suffix}`, {
         method, headers: {Authorization: `Bearer ${agentToken}`},

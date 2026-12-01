@@ -16,6 +16,7 @@ import {
   isHttpsRequest,
   isSafeCookieMutationRequest,
   parseCookies,
+  parseTrustProxySetting,
 } from '../security.ts';
 import type {AuthedRequest} from '../types.ts';
 
@@ -92,7 +93,14 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
     return;
   }
   if (source === 'cookie' && MUTATION_METHODS.has(req.method.toUpperCase())) {
-    if (!isSafeCookieMutationRequest(req)) {
+    // Task 1.6 (S9): the forwarded host is honoured only when the
+    // proxy is trusted (TRUST_PROXY) — otherwise an attacker can set
+    // X-Forwarded-Host to their own Origin and pass the CSRF check.
+    if (
+      !isSafeCookieMutationRequest(req, {
+        trustProxy: parseTrustProxySetting(process.env.TRUST_PROXY),
+      })
+    ) {
       res.status(403).json({code: 'CSRF_CHECK_FAILED', message: 'تم رفض الطلب لأسباب أمنية'});
       return;
     }

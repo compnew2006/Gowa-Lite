@@ -6,7 +6,10 @@ import {
   listAssignedChatCountsByUser,
   listClosedChatCountsByActor,
   listUsers,
+  type DevicePairFilter,
+  type PublicUser,
 } from '../db.ts';
+import {deviceAccessPairKeys, parseDeviceAccessEntry} from '../rbac.ts';
 import {getRiyadhDayBounds} from '../../shared/analytics.ts';
 
 /**
@@ -51,36 +54,68 @@ export interface AgentAnalyticsRow {
   closedToday: number;
 }
 
-export function getAnalyticsOverview(nowMs: number = Date.now()): AnalyticsOverview {
+export function getAnalyticsOverview(
+  nowMs: number = Date.now(),
+  // Task 1.6 (S8): the requesting user scopes every count to their
+  // allowed (connection, device) pairs. Undefined — or a user with no
+  // pairs (unrestricted, e.g. an admin) — returns the totals as today.
+  user?: Pick<PublicUser, 'allowed_device_ids' | 'allowed_device_pairs'>,
+): AnalyticsOverview {
   const {day, startMs, endMs} = getRiyadhDayBounds(nowMs);
+  const pairs = pairsForUser(user);
   return {
     day,
-    openChats: countOpenChats(),
-    waitingChats: countWaitingChats(),
-    closedToday: countClosedChatsToday(startMs, endMs),
-    messagesReceivedToday: countMessagesToday(false, startMs, endMs),
-    messagesSentToday: countMessagesToday(true, startMs, endMs),
+    openChats: countOpenChats(pairs),
+    waitingChats: countWaitingChats(pairs),
+    closedToday: countClosedChatsToday(startMs, endMs, pairs),
+    messagesReceivedToday: countMessagesToday(false, startMs, endMs, pairs),
+    messagesSentToday: countMessagesToday(true, startMs, endMs, pairs),
   };
 }
 
-export function getAnalyticsAgents(nowMs: number = Date.now()): AgentAnalyticsRow[] {
+export function getAnalyticsAgents(
+  nowMs: number = Date.now(),
+  // Task 1.6 (S8): the requesting user scopes the counts to their
+  // pairs, and a device-restricted user sees only their own row —
+  // never teammates' numbers.
+  user?: Pick<PublicUser, 'allowed_device_ids' | 'allowed_device_pairs' | 'id'>,
+): AgentAnalyticsRow[] {
   const {startMs, endMs} = getRiyadhDayBounds(nowMs);
-  const assignedRows = listAssignedChatCountsByUser();
-  const closedRows = listClosedChatCountsByActor(startMs, endMs);
+  const pairs = pairsForUser(user);
+  const assignedRows = listAssignedChatCountsByUser(pairs);
+  const closedRows = listClosedChatCountsByActor(startMs, endMs, pairs);
   const assignedByUser = new Map(assignedRows.map((row) => [row.assigned_user_id, row.n]));
   const closedByUser = new Map(closedRows.map((row) => [row.actor_user_id, row.n]));
-  return listUsers()
-    .filter((user) => user.role !== 'admin' && user.is_active)
-    .map((user) => ({
-      userId: user.id,
-      username: user.username,
-      displayName: user.display_name,
-      assignedNow: assignedByUser.get(user.id) ?? 0,
-      closedToday: closedByUser.get(user.id) ?? 0,
+  const rows = listUsers()
+    .filter((candidate) => candidate.role !== 'admin' && candidate.is_active)
+    .map((candidate) => ({
+      userId: candidate.id,
+      username: candidate.username,
+      displayName: candidate.display_name,
+      assignedNow: assignedByUser.get(candidate.id) ?? 0,
+      closedToday: closedByUser.get(candidate.id) ?? 0,
     }))
     .sort(
       (a, b) =>
         a.displayName.localeCompare(b.displayName, 'ar') ||
         a.username.localeCompare(b.username),
     );
+  // A device-restricted caller sees only their own row.
+  if (pairs) {
+    return rows.filter((row) => row.userId === user!.id);
+  }
+  return rows;
+}
+
+/**
+ * Task 1.6 (S8) — the caller's allowed pairs as a repo filter, or
+ * undefined for unrestricted (empty pairs = totals as today).
+ */
+function pairsForUser(
+  user: Pick<PublicUser, 'allowed_device_ids' | 'allowed_device_pairs'> | undefined,
+): DevicePairFilter[] | undefined {
+  if (!user) return undefined;
+  const keys = deviceAccessPairKeys(user);
+  if (keys.length === 0) return undefined;
+  return keys.map((key) => parseDeviceAccessEntry(key));
 }

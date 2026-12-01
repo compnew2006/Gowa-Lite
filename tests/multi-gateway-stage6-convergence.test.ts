@@ -565,7 +565,10 @@ describe('multi-gateway-stage6-convergence', () => {
     );
     assert.equal(loginA.status, 200, JSON.stringify(loginA.json));
     const qrLink = String((loginA.json.results as Record<string, unknown>).qr_link ?? '');
-    assert.ok(qrLink.includes(`connection_id=${connAId}`), 'qr_link must carry the connection');
+    // Review fix 8: the connection is signed INSIDE the link as
+    // `connectionId` (like the media links) — no unsigned
+    // `connection_id=` appendage anymore.
+    assert.ok(qrLink.includes(`connectionId=${connAId}`), 'qr_link must carry the signed connection');
     assert.equal(count(pair.a, '/devices/d1/login', 'GET'), 1, 'A must serve the login');
 
     const logoutB = await api(
@@ -632,8 +635,10 @@ describe('multi-gateway-stage6-convergence', () => {
     });
     assert.equal(agentFetch.status, 403, 'agent (A,d1) must not fetch the B qr-image');
 
-    // Without a connection the dual-known device is ambiguous.
-    const noConnUrl = qrLinkB.replace(/&connection_id=[^&]*/, '').replace(/\?connection_id=[^&]*&?/, '?');
+    // Without a connection the dual-known device is ambiguous. The
+    // signed `connectionId` param is stripped (review fix 8 renamed
+    // it from the old unsigned `connection_id=` appendage).
+    const noConnUrl = qrLinkB.replace(/&connectionId=[^&]*/, '').replace(/\?connectionId=[^&]*&?/, '?');
     const noConn = await fetch(`${base}${noConnUrl}`, {
       headers: {Authorization: `Bearer ${adminToken}`},
     });

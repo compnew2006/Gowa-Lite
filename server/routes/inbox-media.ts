@@ -11,6 +11,8 @@ import {
   assertInboxChatReadAccess,
   assertInboxDeviceAccess,
 } from '../middleware/inbox-guard.ts';
+import {hasDeviceAccess} from '../rbac.ts';
+import {resolveOwnedDeviceConnection} from '../services/gateway-binding.ts';
 import {resolveAndCacheAvatar, resolveChatMediaDownload, resolveChatMediaThumbnail} from '../services/inbox-media.ts';
 import type {AuthedRequest} from '../types.ts';
 
@@ -37,7 +39,12 @@ export function registerInboxMediaRoutes(router: Router): void {
         );
         assertInboxChatContentAccess(req.user!, deviceId, phone);
 
-        const resolved = await resolveChatMediaDownload(deviceId, phone, messageId);
+        // Task 1.5 (S2): resolve the caller's own connection and bind
+        // the issued proxy URL to it (signed — see media-access.ts),
+        // so /api/unified/media/file serves the asset from that
+        // gateway only.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId);
+        const resolved = await resolveChatMediaDownload(deviceId, phone, messageId, connectionId);
         res.json({
           code: 'SUCCESS',
           message: 'ok',
@@ -48,7 +55,7 @@ export function registerInboxMediaRoutes(router: Router): void {
             file_size: resolved.fileSize,
             ...resolved.downloaded,
             file_path: resolved.filePath,
-            proxy_url: buildGowaAssetUrl(GOWA_MEDIA_ROUTE, deviceId, phone, resolved.filePath),
+            proxy_url: buildGowaAssetUrl(GOWA_MEDIA_ROUTE, deviceId, phone, resolved.filePath, undefined, connectionId),
           },
         });
       } catch (err) {
@@ -79,7 +86,10 @@ export function registerInboxMediaRoutes(router: Router): void {
         );
         assertInboxChatContentAccess(req.user!, deviceId, phone);
 
-        const thumbnail = await resolveChatMediaThumbnail(deviceId, phone, messageId);
+        // Task 1.5 (S2): the thumbnail is fetched from the caller's
+        // own connection, like the download above.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId);
+        const thumbnail = await resolveChatMediaThumbnail(deviceId, phone, messageId, connectionId);
         res.setHeader('Content-Type', thumbnail.contentType);
         res.setHeader('Content-Length', String(thumbnail.buffer.byteLength));
         res.setHeader('Cache-Control', 'private, max-age=300');
@@ -113,7 +123,24 @@ export function registerInboxMediaRoutes(router: Router): void {
           'ليس لديك صلاحية الوصول إلى هذه الوسائط',
         );
         assertInboxChatContentAccess(req.user!, deviceId, chatJid);
-        await sendGowaAsset(req, res, GOWA_MEDIA_ROUTE, deviceId, chatJid);
+        // Task 1.5 (S2): the asset is served from the connection the
+        // signed URL was issued for — the download route bound it
+        // there, and the HMAC covers it, so it cannot be swapped to
+        // another gateway. The requester must still hold that pair
+        // (a URL issued to someone else is useless here). Legacy
+        // signed URLs carry no connection: resolve the caller's own.
+        const signedConnectionId =
+          typeof req.query.connectionId === 'string' ? req.query.connectionId.trim() : '';
+        let connectionId: string;
+        if (signedConnectionId) {
+          if (!hasDeviceAccess(req.user!, deviceId, signedConnectionId)) {
+            throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
+          }
+          connectionId = signedConnectionId;
+        } else {
+          connectionId = resolveOwnedDeviceConnection(req.user!, deviceId);
+        }
+        await sendGowaAsset(req, res, GOWA_MEDIA_ROUTE, deviceId, chatJid, connectionId);
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -140,7 +167,10 @@ export function registerInboxMediaRoutes(router: Router): void {
           return;
         }
 
-        const resolved = await resolveAndCacheAvatar(deviceId, jid, force);
+        // Task 1.5 (S2): the avatar is fetched from the caller's own
+        // connection, never a guessed one.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId);
+        const resolved = await resolveAndCacheAvatar(deviceId, jid, force, connectionId);
         if (resolved && resolved.status === 'ok' && resolved.image_blob && resolved.image_blob.byteLength > 0) {
           res.setHeader('Content-Type', resolved.content_type || 'image/jpeg');
           res.send(Buffer.from(resolved.image_blob));

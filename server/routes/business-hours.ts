@@ -16,9 +16,9 @@ import {businessHoursUpdateSchema, parseSchema} from '../validation/schemas.ts';
 /**
  * Track E1: business hours + auto-reply settings, per device.
  *
- * GET and PUT both require accounts:write (admin-only): the settings are
- * an admin-managed device configuration, like the close-rating prompt.
- * GET returns the library defaults for a device with no saved row.
+ * GET requires accounts:read (Task 1.6, S11 — reading the settings is
+ * not a write); PUT requires accounts:write. GET returns the library
+ * defaults for a device with no saved row.
  *
  * Stage 6 convergence: settings are per (connection, device) — the
  * route resolves the connection strictly (?connection_id= on GET, body
@@ -32,7 +32,7 @@ export function registerBusinessHoursRoutes(): Router {
   router.get(
     '/api/accounts/:deviceId/business-hours',
     requireAuth,
-    requirePermission('accounts', 'write'),
+    requirePermission('accounts', 'read'),
     (req: AuthedRequest, res) => {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);

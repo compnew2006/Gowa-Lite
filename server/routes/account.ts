@@ -11,7 +11,7 @@ import {
   requirePermission,
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
-import {resolveRoutingConnectionId} from '../services/gateway-binding.ts';
+import {resolveOwnedDeviceConnection} from '../services/gateway-binding.ts';
 import {
   getAccountCloseRatings,
   updateAccountCloseRatingSettings,
@@ -82,7 +82,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
-        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         res.json({code: 'SUCCESS', message: 'ok', results: getDailyResetSettings(deviceId, connectionId)});
       } catch (err) {
         handleRouteError(res, err);
@@ -99,7 +99,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const body = parseSchema(dailyResetSettingsSchema, req.body ?? {});
-        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         const updated = updateDailyResetSettings(deviceId, body, new Date(), connectionId);
         res.json({code: 'SUCCESS', message: 'ok', results: updated});
       } catch (err) {
@@ -116,7 +116,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
-        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         const result = resetAssignedChatsForDevice(deviceId, {
           actorUserId: req.user!.id,
           actorName: req.user!.display_name,
@@ -143,7 +143,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const data = await gowaFetch('/user/my/privacy', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
         });
         res.json({code: 'SUCCESS', message: 'ok', results: data});
       } catch (err) {
@@ -162,7 +162,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const data = await gowaFetch<{data?: unknown[]} | null>('/user/my/contacts', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
         });
         res.json({code: 'SUCCESS', message: 'ok', results: data?.data ?? []});
       } catch (err) {
@@ -188,7 +188,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         await gowaFetch('/user/pushname', {
           method: 'POST',
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           body: {push_name: pushName},
         });
         res.json({code: 'SUCCESS', message: 'تم تحديث اسم الحساب'});
@@ -213,7 +213,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         await gowaFetch('/user/avatar', {
           method: 'POST',
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           formData: form,
         });
         deleteCachedAvatars(deviceId);
@@ -242,7 +242,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/user/avatar', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           query: {
             phone,
             is_preview: isPreview ? true : undefined,
@@ -272,7 +272,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/user/info', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           query: {phone},
         });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
@@ -298,7 +298,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/user/check', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           query: {phone},
         });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
@@ -324,7 +324,7 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         const result = await gowaFetch('/user/business-profile', {
           deviceId,
-          connectionId: resolveRoutingConnectionId(deviceId),
+          connectionId: resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req)),
           query: {phone},
         });
         res.json({code: 'SUCCESS', message: 'ok', results: result});

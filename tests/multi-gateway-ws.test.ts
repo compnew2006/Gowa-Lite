@@ -439,7 +439,7 @@ describe('multi-gateway-ws (phase 4)', () => {
     assert.equal(json?.code, 'WEBHOOK_DISABLED');
   });
 
-  it('4.3 legacy route falls back to the env secret only when nothing is stored', async () => {
+  it('4.3 legacy route does NOT fall back to the env secret (S5)', async () => {
     dbMod.updateGowaConnection(connAId, {webhook_secret: ''});
     process.env.GOWA_WEBHOOK_SECRET = 'env-secret-x';
     try {
@@ -453,17 +453,22 @@ describe('multi-gateway-ws (phase 4)', () => {
       });
       assert.equal(disabled.status, 401);
       assert.equal(disabled.json?.code, 'WEBHOOK_DISABLED');
-      // ...but it DOES verify on the legacy path.
-      const {status} = await postWebhook('/api/webhooks/gowa', 'env-secret-x', {
+      // ...and it must NOT verify on the legacy path either (Task 1.2,
+      // S5): clearing the stored secret disables the route, even while
+      // the env secret stays set.
+      const legacy = await postWebhook('/api/webhooks/gowa', 'env-secret-x', {
         event: 'message',
         device_id: 'd1',
         session_id: 'd1',
         payload: messageResult('m-wh-env-legacy', 'env legacy'),
       });
-      assert.equal(status, 204);
-      await waitFor(
-        () => messageFrames().some((f) => (f.result as {content?: string}).content === 'env legacy'),
-        'env-fallback legacy frame arrives',
+      assert.equal(legacy.status, 401);
+      assert.equal(legacy.json?.code, 'WEBHOOK_DISABLED');
+      // No broadcast frame arrives for the rejected delivery.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(
+        messageFrames().some((f) => (f.result as {content?: string}).content === 'env legacy'),
+        false,
       );
     } finally {
       delete process.env.GOWA_WEBHOOK_SECRET;

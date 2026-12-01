@@ -119,6 +119,9 @@ export async function findCreatedScheduleByListMatch(
   deviceId: string,
   created: CreatedScheduleMatch,
   nowMs = Date.now(),
+  // Review fix 2: the connection the create went to — the list scan
+  // must query that gateway, not a routing guess.
+  connectionId?: string,
 ): Promise<string | null> {
   const phoneDigits = digitsOf(created.phone);
   const scheduledMs = parseTimestampMs(created.scheduled_at);
@@ -128,7 +131,7 @@ export async function findCreatedScheduleByListMatch(
   try {
     list = await gowaFetch<{data?: Array<Record<string, unknown>>}>('/send/schedules', {
       deviceId,
-      connectionId: resolveRoutingConnectionId(deviceId),
+      connectionId: connectionId ?? resolveRoutingConnectionId(deviceId),
       query: {search: phoneDigits, limit: 100, offset: 0},
     });
   } catch {
@@ -160,11 +163,14 @@ export async function resolveCreatedScheduleId(
   deviceId: string,
   created: CreatedScheduleMatch,
   createResult: unknown,
+  // Review fix 2: the connection the create went to (from
+  // recordCreatedScheduleOwnership, which already carries it).
+  connectionId?: string,
   nowMs = Date.now(),
 ): Promise<string | null> {
   const fromResponse = extractCreatedScheduleId(createResult);
   if (fromResponse) return fromResponse;
-  return findCreatedScheduleByListMatch(deviceId, created, nowMs);
+  return findCreatedScheduleByListMatch(deviceId, created, nowMs, connectionId);
 }
 
 /**
@@ -182,7 +188,7 @@ export async function recordCreatedScheduleOwnership(
   connectionId: string,
 ): Promise<string | null> {
   try {
-    const scheduleId = await resolveCreatedScheduleId(deviceId, created, createResult);
+    const scheduleId = await resolveCreatedScheduleId(deviceId, created, createResult, connectionId);
     if (!scheduleId) return null;
     // P2-11: keep the recipient chat so later pause/resume/cancel can
     // record a system line in that chat's timeline.

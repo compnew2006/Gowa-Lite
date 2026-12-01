@@ -192,7 +192,15 @@ async function startOne(
       }
       if (url.pathname === '/send/message' && req.method === 'POST') {
         messageSeq += 1;
-        sendJson({message_id: `msg-${connectionId}-${messageSeq}`, status: 'sent'});
+        // Review fixes 2/3: a schedule id in the create response lets
+        // the caller record ownership without a list scan — the id is
+        // gateway-scoped (`sched-<connection>-<n>`), so a test can
+        // prove which gateway the schedule was created on.
+        sendJson({
+          message_id: `msg-${connectionId}-${messageSeq}`,
+          status: 'sent',
+          schedule_id: `sched-${connectionId}-${messageSeq}`,
+        });
         return;
       }
       const chatMessages = /^\/chat\/([^/]+)\/messages$/.exec(url.pathname);
@@ -256,6 +264,78 @@ async function startOne(
         // served the asset.
         res.setHeader('Content-Type', 'application/octet-stream');
         res.end(`asset-bytes-${connectionId}:${url.pathname}`);
+        return;
+      }
+      // Task 1.5 (S2) — gateway-tagged handlers for the bare-device
+      // routes, so a test can prove WHICH gateway served a request for
+      // a device id that exists on both gateways. Every response
+      // carries `gateway: <connectionId>` (or the tag inside each
+      // item). Write paths just acknowledge with the tag.
+      if (url.pathname === '/user/my/privacy' && req.method === 'GET') {
+        sendJson({privacy: {read_receipts: 'all'}, gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/my/contacts' && req.method === 'GET') {
+        sendJson({data: [{jid: ownJid, name: `Contact on ${name}`, gateway: connectionId}]});
+        return;
+      }
+      if (url.pathname === '/user/avatar') {
+        if (req.method === 'GET') {
+          sendJson({url: `https://avatar.invalid/${connectionId}.jpg`, gateway: connectionId});
+          return;
+        }
+        sendJson({gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/info' && req.method === 'GET') {
+        sendJson({jid: ownJid, name: `Info on ${name}`, gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/check' && req.method === 'GET') {
+        sendJson({exists: true, jid: ownJid, gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/business-profile' && req.method === 'GET') {
+        sendJson({jid: ownJid, description: `Business on ${name}`, gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/pushname' && req.method === 'POST') {
+        sendJson({gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/user/my/newsletters' && req.method === 'GET') {
+        sendJson({data: [{id: 'nl-1@newsletter', name: `Channel on ${name}`, gateway: connectionId}]});
+        return;
+      }
+      if (url.pathname === '/user/my/groups' && req.method === 'GET') {
+        sendJson({data: [{JID: '120363000000000001@g.us', Name: `Group on ${name}`, gateway: connectionId}]});
+        return;
+      }
+      if (url.pathname === '/send/schedules' && req.method === 'GET') {
+        sendJson({data: [], gateway: connectionId});
+        return;
+      }
+      // Review fix 4: gateway-tagged pause/resume/cancel + PATCH, so a
+      // test can prove a manage action reached exactly one gateway.
+      const scheduleAction = /^\/send\/schedules\/([^/]+)\/(pause|resume|cancel)$/.exec(
+        url.pathname,
+      );
+      if (scheduleAction && req.method === 'POST') {
+        sendJson({
+          gateway: connectionId,
+          id: decodeURIComponent(scheduleAction[1]),
+          action: scheduleAction[2],
+        });
+        return;
+      }
+      const schedulePatch = /^\/send\/schedules\/([^/]+)$/.exec(url.pathname);
+      if (schedulePatch && req.method === 'PATCH') {
+        sendJson({gateway: connectionId, id: decodeURIComponent(schedulePatch[1])});
+        return;
+      }
+      const messageDownload = /^\/message\/([^/]+)\/download$/.exec(url.pathname);
+      if (messageDownload && req.method === 'GET') {
+        sendJson({file_path: `/statics/dl-${connectionId}.bin`, file_url: '', gateway: connectionId});
         return;
       }
       res.writeHead(404).end();

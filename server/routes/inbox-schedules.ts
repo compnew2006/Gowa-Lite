@@ -14,7 +14,7 @@ import {
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
-import {resolveDefaultConnectionId, resolveRoutingConnectionId, resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
+import {resolveDefaultConnectionId, resolveOwnedDeviceConnection, resolveRoutingConnectionId, resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import {requireInboxChatAccess} from '../middleware/inbox-guard.ts';
 import {
   MAX_MEDIA_UPLOAD_BYTES,
@@ -312,6 +312,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
+        // Review fix 3: resolve the OWNED connection FIRST, before any
+        // gateway call. `requireInboxChatAccess` passes group/channel/
+        // status chats unconditionally (no lifecycle), so a bare device
+        // check alone would let an agent holding another connection
+        // create a group schedule on this gateway and become its
+        // recorded owner.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         if (!(await parseScheduleUpload(req, res))) return;
         const uploaded = req.file;
         const body = normalizeScheduleBody(
@@ -333,15 +340,9 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
               },
               wsBridge,
               chatJid,
+              connectionId,
             )
-          : await createScheduleViaGowa(deviceId, payload, wsBridge, chatJid);
-        // Task 0.3 (X1): the create service routes its gateway call via
-        // resolveRoutingConnectionId(deviceId) with no explicit id
-        // (schedule-service.ts is outside 0.3's file list, so the route
-        // mirrors that exact call) — ownership and the system line must
-        // be stamped with the same connection the schedule was created
-        // on, never ''.
-        const connectionId = resolveRoutingConnectionId(deviceId);
+          : await createScheduleViaGowa(deviceId, payload, wsBridge, chatJid, connectionId);
         await recordCreatedScheduleOwnership(
           deviceId,
           {
@@ -379,14 +380,14 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const scheduleId = decodeRouteParam(req.params.id);
-        // Task 0.3 (X1): ownership was stamped at create time under the
-        // routing-resolved connection, so the manage check must resolve
-        // the same way.
-        if (!canManageSchedule(req.user!, deviceId, scheduleId, resolveRoutingConnectionId(deviceId))) {
+        // Review fix 4: the manage check resolves the owned connection
+        // once; the reschedule runs on that same connection.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         const body = req.body as {scheduled_at?: unknown; message?: unknown};
-        const result = await rescheduleChatSchedule(deviceId, chatJid, scheduleId, body, wsBridge);
+        const result = await rescheduleChatSchedule(deviceId, chatJid, scheduleId, body, wsBridge, connectionId);
         res.json({code: 'SUCCESS', message: 'تم تحديث موعد الجدولة', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -404,13 +405,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const scheduleId = decodeRouteParam(req.params.id);
-        // Task 0.3 (X1): same routing-resolved connection as the create
-        // stamping — see the PATCH handler above.
-        const connectionId = resolveRoutingConnectionId(deviceId);
+        // Review fix 4: the manage check resolves the owned connection
+        // once; the action runs on that same connection.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
-        await executeScheduleAction(deviceId, scheduleId, req.params.action, wsBridge, chatJid);
+        await executeScheduleAction(deviceId, scheduleId, req.params.action, wsBridge, chatJid, connectionId);
         // P2-11: pause/resume/cancel shows as a system line in the chat.
         const scheduleActionEvent = {
           pause: 'schedule_paused',

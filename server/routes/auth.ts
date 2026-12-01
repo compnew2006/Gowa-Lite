@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import type {Router} from 'express';
+import {GowaError} from '../errors.ts';
 import {
   authenticateUserAsync,
   countActiveAdmins,
   createSession,
   createUserAsync,
+  deleteAllSessionsForUser,
   deleteSession,
   deleteUser,
   getGowaConfig,
@@ -14,6 +16,7 @@ import {
   getUserById,
   hasAnyUsers,
   hashPasswordAsync,
+  hashSessionToken,
   initializeFirstAdmin,
   listUsers,
   setGowaConfig,
@@ -229,22 +232,65 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     if (
       envPasscode.length > 0 &&
       username.toLowerCase() === 'admin' &&
-      safeComparePasscode(password, envPasscode)
+      safeComparePasscode(password, envPasscode) &&
+      // Task 1.4 (S7, decision و): the passcode is a FIRST-ADMIN
+      // bootstrap credential only — dead the moment an active admin
+      // exists, so a leaked passcode is never a second admin login.
+      countActiveAdmins() === 0
     ) {
-      const existingUsers = listUsers();
-      let admin = existingUsers.find((u) => u.role === 'admin' && u.is_active);
-      if (!admin) {
-        admin = await createUserAsync({
-          username: 'admin',
-          display_name: 'المسؤول',
-          role: 'admin',
-          password: crypto.randomBytes(24).toString('hex'),
-        });
+      try {
+        // Warn on every use while allowed (decision و): the passcode
+        // must be cleared right after bootstrap.
+        console.warn(
+          '[auth] ADMIN_PASSCODE login used — clear ADMIN_PASSCODE now that an admin exists; ' +
+            'the passcode is a bootstrap-only credential.',
+        );
+        const existingUsers = listUsers();
+        // Review fix 5: the passcode may only bootstrap/reactivate an
+        // ADMIN-role account. Matching on the username alone would hand
+        // a session to an ordinary agent literally named `admin` (and
+        // reactivate one that was deactivated).
+        if (
+          existingUsers.some((u) => u.username.toLowerCase() === 'admin' && u.role_slug !== 'admin')
+        ) {
+          // A non-admin account already owns the `admin` username: the
+          // passcode cannot mint an admin under that name, and must not
+          // hand the owner a session (nor crash on the UNIQUE
+          // constraint). Answer as invalid credentials — the same
+          // answer a wrong password gets.
+          throw new GowaError(401, 'INVALID_CREDENTIALS', 'اسم الدخول أو كلمة المرور غير صحيحة');
+        }
+        let admin = existingUsers.find((u) => u.username.toLowerCase() === 'admin' && u.role_slug === 'admin');
+        if (admin && !admin.is_active) {
+          // Recovery after every admin was deactivated: reactivate the
+          // existing admin row instead of creating a duplicate 'admin'
+          // (which used to throw inside this branch and hang the
+          // request — Express 4 does not catch async handler errors).
+          const reactivated = await updateUserAsync(admin.id, {is_active: true});
+          if (!reactivated) {
+            throw new GowaError(500, 'USER_NOT_FOUND', 'تعذر استعادة حساب المسؤول');
+          }
+          admin = reactivated;
+        }
+        if (!admin) {
+          admin = await createUserAsync({
+            username: 'admin',
+            display_name: 'المسؤول',
+            role: 'admin',
+            password: crypto.randomBytes(24).toString('hex'),
+          });
+        }
+        const token = createSession(admin.id);
+        authRateLimiter.clearSuccess(clientIp, username);
+        setSessionCookie(req, res, token);
+        res.json({code: 'SUCCESS', message: 'تم تسجيل الدخول بنجاح', results: {token, user: admin}});
+      } catch (err) {
+        // Any failure inside the bootstrap branch (duplicate admin,
+        // DB error) must answer — never hang the request. A deliberate
+        // GowaError (e.g. the 401 above) keeps its own status; anything
+        // else answers 500 through handleRouteError.
+        handleRouteError(res, err);
       }
-      const token = createSession(admin.id);
-      authRateLimiter.clearSuccess(clientIp, username);
-      setSessionCookie(req, res, token);
-      res.json({code: 'SUCCESS', message: 'تم تسجيل الدخول بنجاح', results: {token, user: admin}});
       return;
     }
 
@@ -268,6 +314,22 @@ export function registerAuthRoutes(wsBridge: GowaWsBridge): Router {
     }
     clearSessionCookie(req, res);
     res.json({code: 'SUCCESS', message: 'تم تسجيل الخروج'});
+  });
+
+  // Task 1.1 (S4) — "sign out everywhere else": revokes every session of
+  // the caller except the one making this call. The caller's live WS
+  // sockets for the revoked sessions close lazily: the bridge drops a
+  // socket at its next authenticated action once its session row is gone
+  // (hasActiveSession in client-hub.ts).
+  router.post('/api/auth/logout-everywhere', requireAuth, (req: AuthedRequest, res) => {
+    const revokedCount = req.authToken
+      ? deleteAllSessionsForUser(req.user!.id, hashSessionToken(req.authToken))
+      : deleteAllSessionsForUser(req.user!.id);
+    res.json({
+      code: 'SUCCESS',
+      message: 'تم تسجيل الخروج من كل الأجهزة الأخرى',
+      results: {revokedCount},
+    });
   });
 
   router.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {

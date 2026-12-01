@@ -57,6 +57,7 @@ before(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'production',
+      GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
       PORT: String(appPort),
       ADMIN_PASSCODE: adminPasscode,
       GOWA_LITE_DB_PATH: join(folder, 'fixture.db'),

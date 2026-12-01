@@ -49,6 +49,8 @@ const ar = {
     activateLight: 'تفعيل الوضع الفاتح',
     activateDark: 'تفعيل الوضع الداكن',
     logout: 'تسجيل الخروج',
+    logoutEverywhere: 'تسجيل الخروج من كل الأجهزة',
+    loggedOutEverywhereToast: 'تم تسجيل الخروج من كل الأجهزة الأخرى',
     accountMenu: 'قائمة الحساب',
     loggedOutToast: 'تم تسجيل الخروج',
     wsConnected: 'بث مباشر متصل',

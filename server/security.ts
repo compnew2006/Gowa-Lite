@@ -30,14 +30,29 @@ export function isHttpsRequest(req: Pick<Request, 'secure' | 'headers'>): boolea
   return false;
 }
 
-export function isSafeCookieMutationRequest(req: Pick<Request, 'headers'>): boolean {
+export function isSafeCookieMutationRequest(
+  req: Pick<Request, 'headers'>,
+  opts?: {trustProxy?: unknown},
+): boolean {
   const xRequestedWith = req.headers['x-requested-with'];
   if (typeof xRequestedWith === 'string' && xRequestedWith.trim().length > 0) {
     return true;
   }
 
   const origin = req.headers.origin;
-  const rawHost = req.headers['x-forwarded-host'] || req.headers.host;
+  // Task 1.6 (S9): X-Forwarded-Host is attacker-controlled unless the
+  // proxy is trusted — a cross-site request that sets it to its own
+  // Origin would pass the check. Only use it when trustProxy is set
+  // (TRUST_PROXY, plumbed by requireAuth); otherwise compare against
+  // Host only.
+  // Review fix 9 (docs only): trusting the proxy is safe ONLY under
+  // the deployed topology — nginx in front writing X-Forwarded-Host
+  // from its own $host, with ufw blocking direct access to the app
+  // port (:3100). If the app is ever exposed without that proxy,
+  // TRUST_PROXY must stay false (see .env.example).
+  const rawHost = opts?.trustProxy
+    ? req.headers['x-forwarded-host'] || req.headers.host
+    : req.headers.host;
   const expectedHost = Array.isArray(rawHost) ? rawHost[0] : rawHost;
   if (typeof origin === 'string' && expectedHost) {
     try {

@@ -24,6 +24,7 @@ export {
   createSession,
   createUser,
   createUserAsync,
+  deleteAllSessionsForUser,
   deleteRole,
   deleteSession,
   deleteUser,
@@ -197,6 +198,7 @@ export {
   listClosedChatCountsByActor,
   type AssignedChatCountRow,
   type ClosedChatCountRow,
+  type DevicePairFilter,
 } from './db/analytics-repo.ts';
 
 export {

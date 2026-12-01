@@ -7,7 +7,7 @@ import {
 } from '../rbac.ts';
 import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {db, queryAll, queryOne} from './connection.ts';
-import {getFirstGowaConnection} from './gateway-registry-repo.ts';
+import {getFirstEnabledConnectionId} from './gateway-registry-repo.ts';
 import {
   hashPassword,
   hashPasswordAsync,
@@ -596,14 +596,18 @@ function resolveRoleForUserWrite(roleId?: number, legacyRole?: UserRole): RoleRo
  * The phase-2 migration did the same for pre-existing rows; doing it at
  * write time keeps single-gateway allow-lists working exactly as before
  * while multi-gateway grants stay exact (connection, device) pairs.
+ *
+ * Task 1.6 (S11): the stamp uses the first ENABLED connection — the
+ * earliest-created one may be disabled, and stamping a bare id onto a
+ * dead connection would silently grant access to nothing.
  */
 function stampBareDevicePairs(
   pairs: Array<{connectionId: string; deviceId: string}>,
 ): Array<{connectionId: string; deviceId: string}> {
-  const first = getFirstGowaConnection();
-  if (!first) return pairs;
+  const firstEnabledId = getFirstEnabledConnectionId();
+  if (!firstEnabledId) return pairs;
   return pairs.map((pair) =>
-    pair.connectionId === '' ? {...pair, connectionId: first.id} : pair,
+    pair.connectionId === '' ? {...pair, connectionId: firstEnabledId} : pair,
   );
 }
 
@@ -726,6 +730,11 @@ export function updateUser(
       ? hashPassword(patch.password)
       : existing.password_hash;
 
+  // Task 1.1 (S4): these three changes revoke every live session below.
+  const passwordChanged = Boolean(patch.passwordHashOverride ?? patch.password);
+  const roleChanged = nextRoleId !== existing.role_id || nextRole !== existing.role;
+  const devicesChanged = nextDevicePairs !== undefined;
+
   const sp = 'gowa_update_user';
   db.exec(`SAVEPOINT ${sp}`);
   try {
@@ -745,8 +754,13 @@ export function updateUser(
       }
     }
 
-    if (nextActive === 0) {
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    if (nextActive === 0 || passwordChanged || roleChanged || devicesChanged) {
+      // Task 1.1 (S4): a password, role, or device-access change — like a
+      // deactivation — revokes EVERY live session at once, including the
+      // session that made the change: a stolen session must never survive
+      // by being the one that changed the password. The changer logs in
+      // again with the new credentials.
+      deleteAllSessionsForUser(id);
     }
 
     db.exec(`RELEASE SAVEPOINT ${sp}`);
@@ -861,6 +875,21 @@ export function getSessionUser(rawToken: string): PublicUser | null {
 export function deleteSession(rawToken: string): void {
   if (!rawToken) return;
   db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+}
+
+/**
+ * Task 1.1 (S4) — revoke a user's sessions. With no exception the user
+ * loses EVERY session (password, role, or device-access change, and
+ * deactivation); logout-everywhere keeps the caller's current session
+ * only. Returns how many session rows were deleted.
+ */
+export function deleteAllSessionsForUser(userId: number, keepTokenHash?: string): number {
+  const result = keepTokenHash
+    ? db
+        .prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
+        .run(userId, keepTokenHash)
+    : db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  return Number(result.changes);
 }
 
 export function hasActiveSession(sessionHash: string, userId: number): boolean {

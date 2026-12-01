@@ -5,12 +5,13 @@ import {
   assertDeviceAccess,
   createApiRouter,
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requirePermission,
 } from '../middleware/auth.ts';
 import {decodeRouteParam} from '../security.ts';
 import {normalizePhoneQueryForGowa} from '../services/chat-sync.ts';
-import {resolveRoutingConnectionId} from '../services/gateway-binding.ts';
+import {resolveOwnedDeviceConnection} from '../services/gateway-binding.ts';
 import {
   createScheduleViaGowa,
   executeScheduleAction,
@@ -50,7 +51,7 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         assertDeviceAccess(req.user, deviceId);
         // Task 0.3 (X1): the list is fetched from this connection, so
         // can_manage is annotated under the same one.
-        const connectionId = resolveRoutingConnectionId(deviceId);
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         const data = await gowaFetch('/send/schedules', {
           deviceId,
           connectionId,
@@ -81,13 +82,15 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
+        // Review fix 2: resolve the OWNED connection FIRST, before any
+        // gateway call — creating on a routing-guessed gateway and
+        // stamping ownership afterwards leaves a live orphan schedule
+        // on a gateway the caller does not hold when the stamp 404s.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         const payload = validateAndBuildSchedulePayload(req.body as ScheduleInputBody, {
           requirePhone: true,
         });
-        const result = await createScheduleViaGowa(deviceId, payload);
-        // Task 0.3 (X1): same routing-resolved connection as the create
-        // service's gateway call — see inbox-schedules.ts.
-        const connectionId = resolveRoutingConnectionId(deviceId);
+        const result = await createScheduleViaGowa(deviceId, payload, undefined, undefined, connectionId);
         await recordCreatedScheduleOwnership(
           deviceId,
           {
@@ -131,13 +134,15 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const scheduleId = decodeRouteParam(req.params.id);
-        // Task 0.3 (X1): ownership was stamped at create time under the
-        // routing-resolved connection — see the POST handler above.
-        if (!canManageSchedule(req.user!, deviceId, scheduleId, resolveRoutingConnectionId(deviceId))) {
+        // Review fix 4: the manage check resolves the owned connection
+        // once; the reschedule runs on that same connection, never on
+        // a routing guess a stale ownership row points at.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
         const body = req.body as {scheduled_at?: unknown; message?: unknown};
-        const result = await reschedulePageSchedule(deviceId, scheduleId, body, wsBridge);
+        const result = await reschedulePageSchedule(deviceId, scheduleId, body, wsBridge, connectionId);
         res.json({code: 'SUCCESS', message: 'تم تحديث الجدولة', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -154,13 +159,13 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
         const scheduleId = decodeRouteParam(req.params.id);
-        // Task 0.3 (X1): same routing-resolved connection as the create
-        // stamping — see the POST handler above.
-        const connectionId = resolveRoutingConnectionId(deviceId);
+        // Review fix 4: the manage check resolves the owned connection
+        // once; the action runs on that same connection.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
-        await executeScheduleAction(deviceId, scheduleId, req.params.action);
+        await executeScheduleAction(deviceId, scheduleId, req.params.action, undefined, undefined, connectionId);
         // P2-11: the chat comes from the ownership record (no chat in this
         // URL). Schedules created before the chat_jid column existed have
         // no known chat and record nothing.

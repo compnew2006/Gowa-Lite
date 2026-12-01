@@ -1,6 +1,6 @@
 import {deleteCachedAvatars, markChatReadForUser, type PublicUser} from '../db.ts';
 import {GowaError, gowaFetch, gowaFetchRaw} from '../gowa-client.ts';
-import {resolveRoutingConnectionId} from './gateway-binding.ts';
+import {resolveOwnedDeviceConnection} from './gateway-binding.ts';
 import {decodeImageUpload} from '../middleware/auth.ts';
 import {assertInboxDeviceAccess} from '../middleware/inbox-guard.ts';
 import {hasPermission} from '../rbac.ts';
@@ -55,7 +55,7 @@ export async function listDeviceGroups(params: {
 }): Promise<RawGowaGroup[]> {
   const {user, deviceId} = params;
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const data = await gowaFetch<{data?: RawGowaGroup[]; groups?: RawGowaGroup[]} | RawGowaGroup[] | null>(
     '/user/my/groups',
     {deviceId, connectionId, timeoutMs: 10_000},
@@ -81,7 +81,7 @@ export async function createDeviceGroup(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'اسم المجموعة مطلوب');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group', {
     method: 'POST',
     deviceId,
@@ -102,7 +102,7 @@ export async function joinGroupWithLink(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'رابط الدعوة مطلوب');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/join-with-link', {
     method: 'POST',
     deviceId,
@@ -123,7 +123,7 @@ export async function getGroupInfoFromLink(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'رابط الدعوة مطلوب');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   return gowaFetch('/group/info-from-link', {
     deviceId,
     connectionId,
@@ -139,7 +139,7 @@ export async function getGroupInfo(params: {
   const {user, deviceId, groupId} = params;
   requireGroupId(groupId);
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   return gowaFetch('/group/info', {
     deviceId,
     connectionId,
@@ -155,7 +155,7 @@ export async function leaveGroup(params: {
   const {user, deviceId, groupId} = params;
   requireGroupId(groupId);
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   await gowaFetch('/group/leave', {
     method: 'POST',
     deviceId,
@@ -173,7 +173,7 @@ export async function listGroupParticipants(params: {
   const {user, deviceId, groupId} = params;
   requireGroupId(groupId);
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   return gowaFetch('/group/participants', {
     deviceId,
     connectionId,
@@ -189,7 +189,7 @@ export async function exportGroupParticipants(params: {
   const {user, deviceId, groupId} = params;
   requireGroupId(groupId);
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   return gowaFetchRaw('/group/participants/export', {
     deviceId,
     connectionId,
@@ -221,7 +221,7 @@ export async function manageGroupParticipants(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'بيانات المجموعة والأعضاء مطلوبة');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch(upstream, {
     method: 'POST',
     deviceId,
@@ -240,7 +240,7 @@ export async function listParticipantRequests(params: {
   const {user, deviceId, groupId} = params;
   requireGroupId(groupId);
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/participant-requests', {
     deviceId,
     connectionId,
@@ -265,7 +265,7 @@ export async function decideParticipantRequests(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'بيانات الطلب غير مكتملة');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch(`/group/participant-requests/${decision}`, {
     method: 'POST',
     deviceId,
@@ -287,7 +287,7 @@ export async function renameGroup(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف المجموعة والاسم مطلوبان');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/name', {
     method: 'POST',
     deviceId,
@@ -309,7 +309,7 @@ export async function updateGroupTopic(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف المجموعة مطلوب');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/topic', {
     method: 'POST',
     deviceId,
@@ -331,7 +331,7 @@ export async function setGroupLocked(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'بيانات القفل غير مكتملة');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/locked', {
     method: 'POST',
     deviceId,
@@ -353,7 +353,7 @@ export async function setGroupAnnounce(params: {
     throw new GowaError(400, 'VALIDATION_ERROR', 'بيانات وضع الإعلانات غير مكتملة');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/announce', {
     method: 'POST',
     deviceId,
@@ -378,7 +378,7 @@ export async function getGroupInviteLink(params: {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إعادة تعيين رابط دعوة المجموعة');
   }
   assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   return gowaFetch('/group/invite-link', {
     deviceId,
     connectionId,
@@ -410,7 +410,7 @@ export async function updateGroupPhoto(params: {
     const {filename, blob} = decodeImageUpload(body.filename, body.mimeType, body.dataBase64);
     form.append('photo', blob, filename);
   }
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
   const result = await gowaFetch('/group/photo', {
     method: 'POST',
     deviceId,

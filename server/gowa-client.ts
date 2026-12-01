@@ -141,6 +141,44 @@ function isMetadataOrLinkLocalHost(hostname: string): boolean {
   return false;
 }
 
+/**
+ * Task 1.3 (S6, decision هـ) — private targets are blocked BY DEFAULT:
+ * only an explicit BLOCK_PRIVATE_GOWA_URL=false opts out. The live
+ * gateway runs on loopback, so 127.0.0.1/::1 stay allowed.
+ */
+function isBlockPrivateGowaUrlEnabled(): boolean {
+  return process.env.BLOCK_PRIVATE_GOWA_URL !== 'false';
+}
+
+/** The only built-in private exception: loopback (decision هـ). */
+function isLoopbackHost(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return clean === '127.0.0.1' || clean === '::1';
+}
+
+/**
+ * Task 1.3 (S6, decision هـ) — explicit allowlist for any other private
+ * host (GOWA_URL_ALLOWLIST, comma-separated literal IPs).
+ *
+ * Review fix 7: the allowlist takes literal IP addresses ONLY. A
+ * hostname entry is never admitted: DNS is not consulted at validation
+ * time, so a name could later resolve to a different (e.g. public or
+ * attacker-controlled) address than the one the operator meant. A
+ * hostname that would need the allowlist is refused with a message
+ * naming the literal-IP rule.
+ */
+function parseGowaUrlAllowlist(): {ips: Set<string>; names: string[]} {
+  const ips = new Set<string>();
+  const names: string[] = [];
+  for (const part of (process.env.GOWA_URL_ALLOWLIST ?? '').split(',')) {
+    const entry = part.trim().replace(/^\[|\]$/g, '').toLowerCase();
+    if (!entry) continue;
+    if (net.isIP(entry) !== 0) ips.add(entry);
+    else names.push(entry);
+  }
+  return {ips, names};
+}
+
 export function validateGowaUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
   if (!trimmed) {
@@ -159,14 +197,32 @@ export function validateGowaUrl(rawUrl: string): string {
   if (isMetadataOrLinkLocalHost(hostname)) {
     throw new GowaError(400, 'INVALID_GOWA_URL', 'عنوان الخادم غير مسموح به');
   }
-  if (process.env.BLOCK_PRIVATE_GOWA_URL === 'true') {
-    if (
-      hostname === 'localhost' ||
-      hostname.endsWith('.local') ||
-      hostname.endsWith('.internal') ||
-      (net.isIP(hostname) !== 0 && isPrivateIpAddress(hostname))
-    ) {
-      throw new GowaError(400, 'INVALID_GOWA_URL', 'لا يُسمح بعناوين الشبكة الداخلية في هذا الوضع');
+  if (isBlockPrivateGowaUrlEnabled()) {
+    // Task 1.3 (S6, decision هـ): loopback (127.0.0.1/::1) is the only
+    // built-in exception — the live gateway runs there — and an explicit
+    // GOWA_URL_ALLOWLIST entry admits one more private host. The
+    // metadata/link-local block above is permanent and is never lifted
+    // by the allowlist.
+    // Review fix 7: only a literal-IP allowlist entry admits a host.
+    // A hostname that would need the allowlist is refused naming the
+    // rule, instead of being admitted on the spelling of its name.
+    const allowlist = parseGowaUrlAllowlist();
+    if (!isLoopbackHost(hostname) && !allowlist.ips.has(hostname)) {
+      if (net.isIP(hostname) === 0 && allowlist.names.includes(hostname)) {
+        throw new GowaError(
+          400,
+          'INVALID_GOWA_URL',
+          'قائمة السماح GOWA_URL_ALLOWLIST تقبل عناوين IP حرفية فقط — أسماء المضيفين غير مسموح بها لأنها قد تُحل عبر DNS إلى عنوان مختلف',
+        );
+      }
+      if (
+        hostname === 'localhost' ||
+        hostname.endsWith('.local') ||
+        hostname.endsWith('.internal') ||
+        (net.isIP(hostname) !== 0 && isPrivateIpAddress(hostname))
+      ) {
+        throw new GowaError(400, 'INVALID_GOWA_URL', 'لا يُسمح بعناوين الشبكة الداخلية في هذا الوضع');
+      }
     }
   }
   return trimmed;

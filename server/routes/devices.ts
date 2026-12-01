@@ -391,12 +391,14 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
         });
         const qrRoute = `/api/devices/${encodeURIComponent(deviceId)}/qr-image`;
         const lifetime = Math.max(1, Math.min(300, Number(qr.qr_duration) || 30));
-        const signedQrLink = buildGowaAssetUrl(qrRoute, deviceId, '', qr.qr_link, lifetime * 1000);
+        // Review fix 8: the connection is signed INSIDE the link (as
+        // for media links in media-access.ts) — the old unsigned
+        // `&connection_id=` appendage let anyone retarget the QR fetch
+        // at another gateway.
+        const signedQrLink = buildGowaAssetUrl(qrRoute, deviceId, '', qr.qr_link, lifetime * 1000, connectionId);
         res.json({code: 'SUCCESS', message: 'ok', results: {
           ...qr,
-          qr_link: signedQrLink
-            ? `${signedQrLink}&connection_id=${encodeURIComponent(connectionId)}`
-            : signedQrLink,
+          qr_link: signedQrLink,
         }});
       } catch (err) {
         handleRouteError(res, err);
@@ -502,7 +504,17 @@ export function registerDeviceRoutes(wsBridge: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.id);
         assertDeviceAccess(req.user, deviceId);
-        const connectionId = resolveRoutingConnectionId(deviceId, readRequestConnectionId(req));
+        // Review fix 8: the connection may arrive as the signed
+        // `connectionId` query param the login route issued (preferred)
+        // or as an explicit `connection_id=` — sendGowaAsset verifies
+        // the signature and refuses a caller-resolved connection that
+        // differs from the signed one.
+        const signedConnectionId =
+          typeof req.query.connectionId === 'string' ? req.query.connectionId.trim() : '';
+        const connectionId = resolveRoutingConnectionId(
+          deviceId,
+          readRequestConnectionId(req) ?? (signedConnectionId || undefined),
+        );
         assertDeviceAccess(req.user, deviceId, connectionId);
         const qrRoute = `/api/devices/${encodeURIComponent(deviceId)}/qr-image`;
         await sendGowaAsset(req, res, qrRoute, deviceId, '', connectionId);

@@ -46,6 +46,8 @@ const en: AppTranslations = {
     activateLight: 'Enable Light Mode',
     activateDark: 'Enable Dark Mode',
     logout: 'Sign Out',
+    logoutEverywhere: 'Sign out everywhere else',
+    loggedOutEverywhereToast: 'Signed out of all other devices',
     accountMenu: 'Account menu',
     loggedOutToast: 'Signed out',
     wsConnected: 'Live Stream Connected',

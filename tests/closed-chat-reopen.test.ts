@@ -1105,6 +1105,21 @@ describe('Closed-chat reopen via chat-open fetch and webhook warning (HTTP)', ()
   });
 
   it('(d) webhook with an unresolvable device logs a warning and still answers 204', async () => {
+    // Task 1.2 (S5): the legacy route verifies against the STORED secret
+    // only — the env secret is never a fallback. Store the fixture
+    // secret on the first connection first (a webhook-secret-only
+    // PATCH never probes the gateway).
+    const listRes = await api('/api/settings/gateways', {token: adminToken});
+    assert.equal(listRes.status, 200, JSON.stringify(listRes.body));
+    const connections = (listRes.body?.results as Array<{id: string}>) || [];
+    assert.ok(connections.length >= 1, 'expected at least one gateway connection');
+    const storeRes = await api(`/api/settings/gateways/${connections[0]!.id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: JSON.stringify({webhook_secret: WEBHOOK_SECRET}),
+    });
+    assert.equal(storeRes.status, 200, JSON.stringify(storeRes.body));
+
     const rawBody = JSON.stringify({
       event: 'message',
       device_id: 'unknown-device-xyz',

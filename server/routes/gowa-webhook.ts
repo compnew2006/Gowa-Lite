@@ -45,11 +45,12 @@ function verifyWebhookSignature(secret: string, rawBody: Buffer, header: string 
  *   401 WEBHOOK_DISABLED (never a misleading 404); an unknown id
  *   rejects with 404 CONNECTION_NOT_FOUND.
  * - `POST /api/webhooks/gowa` is the deprecated legacy route: it
- *   resolves to the first enabled connection, verifies against that
- *   connection's STORED secret, and falls back to the
- *   `GOWA_WEBHOOK_SECRET` environment secret only when the stored one
- *   is empty. A startup warning is logged when the legacy route has
- *   no secret at all.
+ *   resolves to the first enabled connection and verifies against that
+ *   connection's STORED secret only. The `GOWA_WEBHOOK_SECRET`
+ *   environment value is NEVER a fallback (Task 1.2, S5): clearing the
+ *   stored secret disables this route (401 WEBHOOK_DISABLED) even while
+ *   the env var stays set. A startup warning is logged when the legacy
+ *   route has no stored secret at all.
  *
  * Secrets never leave the server and are never logged; only the event
  * code and which ids were present for matching are logged on a miss.
@@ -57,9 +58,9 @@ function verifyWebhookSignature(secret: string, rawBody: Buffer, header: string 
 export function registerGowaWebhookRoutes(wsBridge: GowaWsBridge): Router {
   const router = createApiRouter();
   const envSecret = process.env.GOWA_WEBHOOK_SECRET?.trim() ?? '';
-  // NOTE: envSecret is used ONLY for the startup warning below. The
-  // legacy route re-reads the environment per request (rotation
-  // without a restart).
+  // NOTE: envSecret is used ONLY for the startup warning below (Task 1.2,
+  // S5: it never reaches the legacy route — the stored secret is the
+  // only key that verifies a delivery there).
 
   // Startup warning (specs/ws.md): the legacy route without any secret
   // can never verify a signature — say so once, loudly, instead of
@@ -71,6 +72,13 @@ export function registerGowaWebhookRoutes(wsBridge: GowaWsBridge): Router {
     console.warn(
       '[gowa-webhook] legacy route /api/webhooks/gowa has no secret: ' +
         'set a webhook secret on the first connection or GOWA_WEBHOOK_SECRET',
+    );
+  } else if (!firstStoredSecret && envSecret) {
+    // Task 1.2 (S5): the env secret is NOT a fallback — say so loudly,
+    // or the owner will believe the legacy route is live when it 401s.
+    console.warn(
+      '[gowa-webhook] legacy route /api/webhooks/gowa has no STORED secret: ' +
+        'GOWA_WEBHOOK_SECRET does not enable it — set a webhook secret on the first connection',
     );
   }
 
@@ -171,18 +179,17 @@ export function registerGowaWebhookRoutes(wsBridge: GowaWsBridge): Router {
 
   // @deprecated Single-gateway route — use POST /api/webhooks/gowa/:connectionId.
   // Resolves to the first enabled connection and verifies against its
-  // STORED secret; the GOWA_WEBHOOK_SECRET environment value is only a
-  // fallback when nothing is stored (specs/ws.md) — read per request,
-  // so a rotation does not need a restart. Kept for
-  // compatibility; removed in a later cleanup once no caller remains.
+  // STORED secret only. The GOWA_WEBHOOK_SECRET environment value is
+  // NEVER a fallback (Task 1.2, S5): clearing the stored secret disables
+  // this route even while the env var stays set. Kept for compatibility;
+  // removed in a later cleanup once no caller remains.
   router.post('/api/webhooks/gowa', rawJson, async (req, res) => {
     const connectionId = resolveDefaultConnectionId();
     const stored =
       connectionId
         ? (getGowaConnectionWithCredentials(connectionId)?.webhook_secret ?? '')
         : '';
-    const envFallback = process.env.GOWA_WEBHOOK_SECRET?.trim() ?? '';
-    await handleWebhook(req, res, connectionId, stored || envFallback);
+    await handleWebhook(req, res, connectionId, stored);
   });
 
   return router;

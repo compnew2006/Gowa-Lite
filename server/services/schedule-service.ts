@@ -147,11 +147,15 @@ export async function createScheduleViaGowa(
   payload: Record<string, unknown>,
   wsBridge?: GowaWsBridge,
   broadcastChatJid?: string,
+  // Review fix 2: the connection the gateway call goes to. Callers
+  // that resolved the OWNED connection pass it; the routing fallback
+  // stays only for callers that never had one to pass.
+  connectionId?: string,
 ): Promise<unknown> {
   const result = await gowaFetch('/send/message', {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId: connectionId ?? resolveRoutingConnectionId(deviceId),
     body: payload,
   });
   if (wsBridge && broadcastChatJid) {
@@ -234,6 +238,9 @@ export async function createMediaScheduleViaGowa(
   file: MediaScheduleFileInput,
   wsBridge?: GowaWsBridge,
   broadcastChatJid?: string,
+  // Review fix 2: same owned-connection passthrough as
+  // createScheduleViaGowa above.
+  connectionId?: string,
 ): Promise<unknown> {
   const {endpoint, formData} = buildMediaScheduleFormData(phone, {
     file,
@@ -250,7 +257,7 @@ export async function createMediaScheduleViaGowa(
   const result = await gowaFetch(endpoint, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId: connectionId ?? resolveRoutingConnectionId(deviceId),
     formData,
     timeoutMs: 45_000,
   });
@@ -271,12 +278,17 @@ export async function rescheduleChatSchedule(
   scheduleId: string,
   input: {scheduled_at?: unknown; message?: unknown; forceRecreate?: boolean},
   wsBridge: GowaWsBridge,
+  // Review fix 4: the connection the manage check already resolved.
+  // Callers that resolved the owned connection pass it, so the PATCH /
+  // list / recreate / pause / cancel below all run on that gateway —
+  // never on a routing-guessed one an orphan ownership row points at.
+  ownedConnectionId?: string,
 ): Promise<unknown> {
   const {scheduledAt} = validateScheduleTimestamp(input.scheduled_at);
   const message = typeof input.message === 'string' ? input.message.trim() : undefined;
   // Phase 3: every gateway call in this reschedule (PATCH, list scan,
   // recreate, pause/cancel) goes to the schedule's own connection.
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = ownedConnectionId ?? resolveRoutingConnectionId(deviceId);
 
   // P2-9: a text change must actually change the text. A gateway PATCH may
   // silently ignore an unsupported `message` field while returning 200, so
@@ -390,6 +402,7 @@ export async function rescheduleChatSchedule(
         deviceId,
         {phone: chatJid, message: finalMessage, scheduled_at: scheduledAt},
         created,
+        connectionId,
       )) ?? '';
   }
 
@@ -473,13 +486,16 @@ export async function rescheduleChatSchedule(
 async function findScheduleChatJidById(
   deviceId: string,
   scheduleId: string,
+  // Review fix 4: the owned connection — the list scan must query the
+  // gateway the schedule lives on, not a routing guess.
+  ownedConnectionId?: string,
 ): Promise<string | null> {
   for (let pageOffset = 0; pageOffset < 500; pageOffset += 100) {
     let listRes: {data?: Array<Record<string, unknown>>; pagination?: GowaPagination};
     try {
       listRes = await gowaFetch<{data?: Array<Record<string, unknown>>; pagination?: GowaPagination}>(
         '/send/schedules',
-        {deviceId, connectionId: resolveRoutingConnectionId(deviceId), query: {limit: 100, offset: pageOffset}},
+        {deviceId, connectionId: ownedConnectionId ?? resolveRoutingConnectionId(deviceId), query: {limit: 100, offset: pageOffset}},
       );
     } catch {
       return null;
@@ -519,14 +535,17 @@ export async function reschedulePageSchedule(
   scheduleId: string,
   input: {scheduled_at?: unknown; message?: unknown},
   wsBridge: GowaWsBridge,
+  // Review fix 4: the connection the route's manage check already
+  // resolved — threaded through the chat lookup and the reschedule.
+  ownedConnectionId?: string,
 ): Promise<unknown> {
   // Review fix 4 — the page schedule lost its local path: the ownership
   // lookup must run under the resolved routing connection, not the
   // transitional '' scope (the repo no longer defaults it).
-  const connectionId = resolveRoutingConnectionId(deviceId);
+  const connectionId = ownedConnectionId ?? resolveRoutingConnectionId(deviceId);
   const chatJid =
     getScheduleChatJid(deviceId, scheduleId, connectionId) ??
-    (await findScheduleChatJidById(deviceId, scheduleId));
+    (await findScheduleChatJidById(deviceId, scheduleId, connectionId));
   if (!chatJid) {
     throw new GowaError(404, 'NOT_FOUND', 'تعذر تحديد محادثة الجدولة المطلوبة');
   }
@@ -535,7 +554,7 @@ export async function reschedulePageSchedule(
     scheduled_at: input.scheduled_at,
     ...(message ? {message} : {}),
     forceRecreate: Boolean(message),
-  }, wsBridge);
+  }, wsBridge, connectionId);
 }
 
 export async function executeScheduleAction(
@@ -544,6 +563,10 @@ export async function executeScheduleAction(
   action: string,
   wsBridge?: GowaWsBridge,
   broadcastChatJid?: string,
+  // Review fix 4: the connection the route's manage check already
+  // resolved — the action must run on that gateway, never on a
+  // routing-guessed one a stale or orphan ownership row points at.
+  ownedConnectionId?: string,
 ): Promise<void> {
   if (action !== 'pause' && action !== 'resume' && action !== 'cancel') {
     throw new GowaError(400, 'VALIDATION_ERROR', 'إجراء غير صالح');
@@ -551,7 +574,7 @@ export async function executeScheduleAction(
   await gowaFetch(`/send/schedules/${encodeURIComponent(scheduleId)}/${action}`, {
     method: 'POST',
     deviceId,
-    connectionId: resolveRoutingConnectionId(deviceId),
+    connectionId: ownedConnectionId ?? resolveRoutingConnectionId(deviceId),
   });
   if (wsBridge && broadcastChatJid) {
     wsBridge.broadcast({

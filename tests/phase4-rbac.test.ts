@@ -261,6 +261,7 @@ describe('Phase 4 RBAC HTTP & Fail-Closed Integration (RBAC-01, RBAC-02, RBAC-03
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        GOWA_SETTINGS_SECRET: 'test-settings-secret-for-spawned-servers',
         PORT: String(appPort),
         GOWA_LITE_DB_PATH: dbPath,
         GOWA_URL: `http://127.0.0.1:${mockGowaPort}`,

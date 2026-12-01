@@ -5,6 +5,7 @@ import compression from 'compression';
 import dotenv from 'dotenv';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {isPrivateAssetPath} from './shared/static-assets.ts';
+import {assertPasscodeBootstrapSafe, assertSettingsSecretConfigured} from './server/boot-guards.ts';
 import {cleanupExpiredRecords, closeDatabaseSafely, dbPath, verifyDatabaseIntegrity} from './server/db.ts';
 import {deleteExpiredIdempotencyKeys} from './server/db/idempotency-repo.ts';
 import {runScheduledBackup} from './scripts/backup-db.ts';
@@ -64,6 +65,14 @@ function runDatabaseMaintenance(): void {
 }
 
 async function startServer(): Promise<void> {
+  // Task 1.4 (S7, decision و): refuse (production) or warn (development)
+  // when ADMIN_PASSCODE stays set with an active admin — before any
+  // migration or write, like the integrity check below.
+  assertPasscodeBootstrapSafe();
+  // Task 1.6 (S10, decision د): the settings secret must come from the
+  // environment in production — the <db>.key file key is development
+  // only. Same position: before any migration or write.
+  assertSettingsSecretConfigured();
   // Task 0.5 (D1): integrity_check BEFORE any migration or write — a
   // corrupt database must fail startup loudly instead of being
   // migrated (and worsened) or backed up as if it were healthy.

@@ -65,6 +65,12 @@ export async function fetchGowaAssetCached(deviceId: string, path: string, conne
   // the device so a media URL signed without a connection still fetches
   // from the device's own gateway (the cache key uses the same id, so
   // two connections never share one cached asset).
+  // Task 1.5 (S2): every in-repo caller now passes a resolved
+  // connection (owned-resolved in the routes, explicit in the QR
+  // route); the '' fallback remains only for legacy connection-less
+  // URLs, and the S2 tail fix makes it fail closed (404) when two
+  // connections are enabled and the device is unknown — it can no
+  // longer silently fetch from the default gateway.
   const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
   const cacheKey = `${scopedDeviceKey(routingConnectionId, deviceId)}::${path}`;
   const cached = getCachedAsset(cacheKey);
@@ -117,19 +123,30 @@ function parseByteRange(rangeHeader: string, totalLength: number): {start: numbe
   return {start, end: Math.min(end, totalLength - 1)};
 }
 
-function signAsset(route: string, deviceId: string, chatJid: string, path: string, expiresAt: number): Buffer {
+function signAsset(route: string, deviceId: string, chatJid: string, path: string, expiresAt: number, connectionId = ''): Buffer {
+  // Task 1.5 (S2) + review fix 8: the connection is part of the signed
+  // payload — a signed URL cannot be retargeted at another gateway.
+  // '' means the URL was issued before connections were signed. The QR
+  // login route signs the connection it resolved, like the media
+  // download routes.
   return createHmac('sha256', signingKey)
-    .update(JSON.stringify([route, deviceId, chatJid, path, expiresAt]))
+    .update(JSON.stringify([route, deviceId, chatJid, path, expiresAt, connectionId]))
     .digest();
 }
 
 export function buildGowaAssetUrl(
   route: string, deviceId: string, chatJid: string, path: string, ttlMs = MEDIA_LINK_TTL_MS,
+  // Task 1.5 (S2): when the issuer resolved the connection (the media
+  // download routes), bind the URL to it: it is signed and sent as a
+  // query param, so /api/unified/media/file serves the asset from
+  // that gateway only. '' keeps the legacy connection-less URL.
+  connectionId = '',
 ): string {
   if (!path) return '';
   const expiresAt = Date.now() + ttlMs;
-  const signature = signAsset(route, deviceId, chatJid, path, expiresAt).toString('hex');
+  const signature = signAsset(route, deviceId, chatJid, path, expiresAt, connectionId).toString('hex');
   const query = new URLSearchParams({deviceId, chatJid, path, expires: String(expiresAt), signature});
+  if (connectionId) query.set('connectionId', connectionId);
   return `${route}?${query}`;
 }
 
@@ -142,14 +159,35 @@ export async function sendGowaAsset(
   connectionId: string = TRANSITIONAL_CONNECTION_ID,
 ): Promise<void> {
   const {path, expires, signature} = req.query;
+  // Task 1.5 (S2): the connection the URL was issued for, covered by
+  // the HMAC below. '' = a legacy URL without one.
+  const signedConnectionId = typeof req.query.connectionId === 'string' ? req.query.connectionId.trim() : '';
   const expiresAt = typeof expires === 'string' ? Number(expires) : NaN;
   if (typeof path !== 'string' || !path || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() ||
       typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature) ||
-      !timingSafeEqual(Buffer.from(signature, 'hex'), signAsset(route, deviceId, chatJid, path, expiresAt))) {
+      !timingSafeEqual(Buffer.from(signature, 'hex'), signAsset(route, deviceId, chatJid, path, expiresAt, signedConnectionId))) {
+    throw new GowaError(403, 'ASSET_FORBIDDEN', 'رابط الملف غير مصرح به أو انتهت صلاحيته');
+  }
+  // Review fix 8: a signed URL is bound to its gateway. When the
+  // caller resolved a (different) connection — e.g. an unsigned
+  // `connection_id=` retargeting a signed QR link at another gateway —
+  // refuse it instead of serving the other gateway's asset. Either
+  // side empty means a legacy connection-less URL, which keeps the
+  // routing fallback below.
+  if (
+    signedConnectionId &&
+    connectionId &&
+    connectionId !== TRANSITIONAL_CONNECTION_ID &&
+    signedConnectionId !== connectionId
+  ) {
     throw new GowaError(403, 'ASSET_FORBIDDEN', 'رابط الملف غير مصرح به أو انتهت صلاحيته');
   }
 
-  const asset = await fetchGowaAssetCached(deviceId, path, connectionId);
+  // An explicit connection from the caller (the QR route) wins, then
+  // the signed one; a URL without either resolves from the device
+  // (legacy — fail-closed by the S2 tail fix when two connections are
+  // enabled and the device is unknown).
+  const asset = await fetchGowaAssetCached(deviceId, path, connectionId || signedConnectionId);
   const safeHeaders = buildSafeMediaHeaders(asset.contentType, asset.filename);
   const totalLength = asset.buffer.byteLength;
   res.setHeader('Content-Type', asset.contentType);
