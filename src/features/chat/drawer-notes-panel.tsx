@@ -16,7 +16,7 @@ import {Button} from '@/components/ui/button';
 import {FormattedText} from '@/features/chat/formatted-text';
 import {formatDate} from '@/lib/format';
 import {toApiError} from '@/lib/http';
-import {useI18n} from '@/lib/i18n';
+import {useI18n, type AppTranslations} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
 import {buildConversationDeepLink} from '@/lib/deep-links';
 import {cn} from '@/lib/utils';
@@ -29,17 +29,24 @@ function getAuthorInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
 }
 
-function formatRelativeNoteTime(iso: string, lang: 'ar' | 'en'): string {
+// Task 2.11 (U14): the relative labels live in i18n (chats.noteRelative*)
+// instead of inline ar/en strings. `lang` is still needed for the
+// Intl.DateTimeFormat fallback below 7 days.
+function formatRelativeNoteTime(
+  iso: string,
+  t: AppTranslations,
+  lang: 'ar' | 'en',
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   const diffSec = Math.round((Date.now() - date.getTime()) / 1000);
-  if (diffSec < 45) return lang === 'ar' ? 'الآن' : 'Just now';
+  if (diffSec < 45) return t.chats.noteRelativeNow;
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return lang === 'ar' ? `منذ ${diffMin} د` : `${diffMin}m ago`;
+  if (diffMin < 60) return t.chats.noteRelativeMinutes(diffMin);
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return lang === 'ar' ? `منذ ${diffHours} س` : `${diffHours}h ago`;
+  if (diffHours < 24) return t.chats.noteRelativeHours(diffHours);
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return lang === 'ar' ? `منذ ${diffDays} ي` : `${diffDays}d ago`;
+  if (diffDays < 7) return t.chats.noteRelativeDays(diffDays);
   return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
     month: 'short',
     day: 'numeric',
@@ -49,6 +56,11 @@ function formatRelativeNoteTime(iso: string, lang: 'ar' | 'en'): string {
 function NoteRow({
   note,
   deviceId,
+  // Review fix (2.7 residue): the history key is tagged with the chat's
+  // real connection so it matches message-view's key and the lifecycle
+  // invalidation reaches it. The history REQUEST stays bare (follow-up):
+  // its route resolves strictly and fails closed on a duplicated device.
+  connectionId,
   chatJid,
   canPin,
   canEdit,
@@ -60,6 +72,7 @@ function NoteRow({
 }: {
   note: ConversationNote;
   deviceId: string;
+  connectionId?: string;
   chatJid: string;
   canPin: boolean;
   canEdit: boolean;
@@ -78,7 +91,7 @@ function NoteRow({
 
   // P2-7: per-note edit history, fetched only when the section is opened.
   const historyQuery = useQuery({
-    queryKey: ['unified-chat-notes-history', TRANSITIONAL_CONNECTION_ID, deviceId, chatJid, note.id],
+    queryKey: ['unified-chat-notes-history', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId, chatJid, note.id],
     queryFn: () => listNoteEditHistory(deviceId, chatJid, note.id),
     enabled: showHistory,
   });
@@ -132,7 +145,7 @@ function NoteRow({
                 title={formatDate(note.created_at, lang)}
                 className="text-[11px] text-muted-foreground tabular-nums"
               >
-                {formatRelativeNoteTime(note.created_at, lang)}
+                {formatRelativeNoteTime(note.created_at, t, lang)}
               </time>
               {wasEdited && (
                 <>
@@ -376,14 +389,17 @@ export function NotesPanelBody({
   const [pinOnCreate, setPinOnCreate] = useState(false);
 
   const notesQuery = useQuery({
-    queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+    // Review fix (2.7 residue): same tagging as the history key above —
+    // this must match message-view's real-connection key, or the
+    // lifecycle invalidation misses the drawer after a claim/close.
+    queryKey: ['unified-chat-notes', chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatNotes(chat.device_id, chat.jid),
     enabled: !isContentRedacted,
   });
 
   const invalidateNotes = () => {
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+      queryKey: ['unified-chat-notes', chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
   };
 
@@ -398,7 +414,7 @@ export function NotesPanelBody({
       setPinOnCreate(false);
       toastWithView(t.chats.noteAddedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       invalidateNotes();
@@ -420,13 +436,13 @@ export function NotesPanelBody({
       if (vars.content !== undefined)
         toastWithView(t.chats.noteUpdatedToast, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
       else if (vars.is_pinned !== undefined) {
         toastWithView(vars.is_pinned ? t.chats.notePinnedToast : t.chats.noteUnpinnedToast, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
       }
@@ -440,7 +456,7 @@ export function NotesPanelBody({
     onSuccess: () => {
       toastWithView(t.chats.noteDeletedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       invalidateNotes();
@@ -480,6 +496,7 @@ export function NotesPanelBody({
           key={note.id}
           note={note}
           deviceId={chat.device_id}
+          connectionId={chat.connection_id}
           chatJid={chat.jid}
           canPin={canWriteNotes}
           canEdit={canEditNote(note)}

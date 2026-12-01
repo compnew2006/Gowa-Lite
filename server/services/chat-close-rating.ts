@@ -1,22 +1,28 @@
 import {normalizeArabicDigits} from '../../shared/whatsapp-identity.ts';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {
   claimQueuedRating,
   deleteSetting,
   expireChatCloseRatings,
   failRatingPrompt,
   getAccountRatingRows,
+  getFirstEnabledConnectionId,
   getUserRatingRows,
   hasPendingChatCloseRating,
   hasRecordedRatingReply,
   insertQueuedRating,
   listQueuedRatingEvents,
+  listRatingConnectionIds,
+  listGowaConnections,
   listUsersCloseRatingSummaries,
   markRatingPromptSent,
+  migrateLegacySettingToPairs,
   recordPendingRating,
   getAccountAliases,
   getSetting,
   getUserById,
   isChatBlocked,
+  queryAll,
   setSetting,
   upsertCachedMessages,
 } from '../db.ts';
@@ -28,29 +34,112 @@ const RATING_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const DEFAULT_RATING_PROMPT =
   'شكرًا لتواصلك معنا. قيّم الخدمة بإرسال رقم من 1 إلى 5 (5 = ممتاز).\nThanks for contacting us. Rate our service from 1 to 5 (5 = excellent).';
 
-function ratingSettingKey(deviceId: string): string {
-  return `close_rating_enabled:${deviceId}`;
+// Review re-check 1 — close-rating settings live under the
+// (connection, device) pair, like business hours: the key is
+// `close_rating_enabled:<connection>::<device>`. A bare legacy key
+// (`close_rating_enabled:<device>`, no connection) is the pre-migration
+// shape only — reads/writes below never create one.
+function ratingSettingKey(deviceId: string, connectionId = ''): string {
+  return connectionId
+    ? `close_rating_enabled:${scopedDeviceKey(connectionId, deviceId)}`
+    : `close_rating_enabled:${deviceId}`;
 }
 
-function ratingPromptKey(deviceId: string): string {
-  return `close_rating_prompt:${deviceId}`;
+function ratingPromptKey(deviceId: string, connectionId = ''): string {
+  return connectionId
+    ? `close_rating_prompt:${scopedDeviceKey(connectionId, deviceId)}`
+    : `close_rating_prompt:${deviceId}`;
 }
 
-export function getRatingPrompt(deviceId: string): {prompt: string; isCustom: boolean} {
-  const stored = (getSetting(ratingPromptKey(deviceId)) ?? '').trim();
+/**
+ * Review re-check 1 — owners of a device's legacy settings: the
+ * connections owning this device's rating rows, plus the pair being
+ * accessed, else the first enabled connection. The legacy value was
+ * device-wide, so every owner pair inherits it on migration — then the
+ * pairs diverge independently.
+ */
+function ratingSettingOwners(deviceId: string, connectionId = ''): string[] {
+  const owners = new Set<string>(listRatingConnectionIds(deviceId));
+  if (connectionId) owners.add(connectionId);
+  if (owners.size === 0) {
+    const first = getFirstEnabledConnectionId();
+    if (first) owners.add(first);
+  }
+  return [...owners];
+}
+
+/** Copy a legacy device-scoped value to its owner pairs (no-op when absent). */
+function migrateLegacyRatingSettings(deviceId: string, connectionId = ''): void {
+  const owners = ratingSettingOwners(deviceId, connectionId);
+  migrateLegacySettingToPairs(
+    ratingSettingKey(deviceId),
+    (owner) => ratingSettingKey(deviceId, owner),
+    owners,
+  );
+  migrateLegacySettingToPairs(
+    ratingPromptKey(deviceId),
+    (owner) => ratingPromptKey(deviceId, owner),
+    owners,
+  );
+}
+
+/**
+ * Review re-check 1 — eager migration for every legacy device-scoped
+ * rating key in the settings table (run at server boot, after the
+ * connection backfill). A device's value lands on its owner pairs;
+ * devices with no rows land on the first enabled connection.
+ */
+export function migrateLegacyCloseRatingSettings(): void {
+  const rows = queryAll<{key: string}>(
+    `SELECT key FROM settings WHERE key LIKE 'close_rating_enabled:%' OR key LIKE 'close_rating_prompt:%'`,
+  );
+  const devices = new Set<string>();
+  for (const {key} of rows) {
+    const deviceId = key.replace(/^close_rating_(enabled|prompt):/, '');
+    if (deviceId && !deviceId.includes('::')) devices.add(deviceId);
+  }
+  for (const deviceId of devices) migrateLegacyRatingSettings(deviceId);
+}
+
+function isCloseRatingEnabled(deviceId: string, connectionId = ''): boolean {
+  migrateLegacyRatingSettings(deviceId, connectionId);
+  // Transitional '' scope (unbound close: the device was unknown
+  // locally, so the close route could not stamp a connection): the pair
+  // the settings route would have resolved to — the single enabled
+  // connection, if exactly one exists (the spec S2 exception). With
+  // two or more enabled connections '' reads the legacy key, which the
+  // migration above already consumed, so it fails closed to disabled.
+  const effective = connectionId || singleEnabledConnectionId();
+  return getSetting(ratingSettingKey(deviceId, effective)) === 'true';
+}
+
+/** The single enabled connection, or '' when there is not exactly one. */
+function singleEnabledConnectionId(): string {
+  const enabled = listGowaConnections().filter((c) => c.enabled);
+  return enabled.length === 1 ? enabled[0].id : '';
+}
+
+export function getRatingPrompt(
+  deviceId: string,
+  connectionId = '',
+): {prompt: string; isCustom: boolean} {
+  migrateLegacyRatingSettings(deviceId, connectionId);
+  const effective = connectionId || singleEnabledConnectionId();
+  const stored = (getSetting(ratingPromptKey(deviceId, effective)) ?? '').trim();
   if (stored && stored !== DEFAULT_RATING_PROMPT) {
     return {prompt: stored, isCustom: true};
   }
   return {prompt: DEFAULT_RATING_PROMPT, isCustom: false};
 }
 
-export function getAccountCloseRatings(deviceId: string) {
-  const {summary, recent, byUser} = getAccountRatingRows(deviceId);
+export function getAccountCloseRatings(deviceId: string, connectionId = '') {
+  migrateLegacyRatingSettings(deviceId, connectionId);
+  const {summary, recent, byUser} = getAccountRatingRows(deviceId, connectionId);
 
-  const {prompt, isCustom} = getRatingPrompt(deviceId);
+  const {prompt, isCustom} = getRatingPrompt(deviceId, connectionId);
 
   return {
-    enabled: getSetting(ratingSettingKey(deviceId)) === 'true',
+    enabled: isCloseRatingEnabled(deviceId, connectionId),
     webhook_configured: Boolean(process.env.GOWA_WEBHOOK_SECRET?.trim()),
     prompt_message: prompt,
     default_prompt: DEFAULT_RATING_PROMPT,
@@ -64,23 +153,25 @@ export function getAccountCloseRatings(deviceId: string) {
 export function updateAccountCloseRatingSettings(
   deviceId: string,
   patch: {enabled?: boolean; prompt_message?: string},
+  connectionId = '',
 ) {
+  migrateLegacyRatingSettings(deviceId, connectionId);
   if (patch.enabled !== undefined) {
-    setSetting(ratingSettingKey(deviceId), String(patch.enabled));
+    setSetting(ratingSettingKey(deviceId, connectionId), String(patch.enabled));
   }
   if (patch.prompt_message !== undefined) {
     const clean = patch.prompt_message.trim();
     if (!clean || clean === DEFAULT_RATING_PROMPT) {
-      deleteSetting(ratingPromptKey(deviceId));
+      deleteSetting(ratingPromptKey(deviceId, connectionId));
     } else {
-      setSetting(ratingPromptKey(deviceId), clean);
+      setSetting(ratingPromptKey(deviceId, connectionId), clean);
     }
   }
-  return getAccountCloseRatings(deviceId);
+  return getAccountCloseRatings(deviceId, connectionId);
 }
 
-export function setAccountCloseRatingEnabled(deviceId: string, enabled: boolean) {
-  return updateAccountCloseRatingSettings(deviceId, {enabled});
+export function setAccountCloseRatingEnabled(deviceId: string, enabled: boolean, connectionId = '') {
+  return updateAccountCloseRatingSettings(deviceId, {enabled}, connectionId);
 }
 
 export {listUsersCloseRatingSummaries};
@@ -126,7 +217,7 @@ export function queueChatCloseRating(
   connectionId = '',
 ): void {
   if (!/@(s\.whatsapp\.net|lid)$/.test(chatJid) ||
-      getSetting(ratingSettingKey(deviceId)) !== 'true' ||
+      !isCloseRatingEnabled(deviceId, connectionId) ||
       isChatBlocked(deviceId, chatJid, connectionId)) return;
 
   expireChatCloseRatings(deviceId, chatJid, connectionId);
@@ -137,11 +228,11 @@ export async function sendChatCloseRatingPrompt(closedEventId: number): Promise<
   const target = claimQueuedRating(closedEventId, Date.now());
   if (!target) return;
   const {connection_id: connectionId, device_id: deviceId, chat_jid: chatJid} = target;
-  if (getSetting(ratingSettingKey(deviceId)) !== 'true' || isChatBlocked(deviceId, chatJid, connectionId)) {
+  if (!isCloseRatingEnabled(deviceId, connectionId) || isChatBlocked(deviceId, chatJid, connectionId)) {
     expireChatCloseRatings(deviceId, chatJid, connectionId);
     return;
   }
-  const {prompt} = getRatingPrompt(deviceId);
+  const {prompt} = getRatingPrompt(deviceId, connectionId);
   const sentAt = Date.now();
   let messageId: string;
 

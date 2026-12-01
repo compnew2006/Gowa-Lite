@@ -72,7 +72,18 @@ function shouldAutoFetch(message: MessageInfo): boolean {
   return false;
 }
 
-export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceId: string}) {
+export function MessageMedia({
+  message,
+  deviceId,
+  // Task 2.7 (U13): the same device id on two gateways serves different
+  // media — the fetch, the thumbnail, and the local blob cache are all
+  // keyed by the (connection, device) pair.
+  connectionId,
+}: {
+  message: MessageInfo;
+  deviceId: string;
+  connectionId?: string;
+}) {
   const {lang, t} = useI18n();
   const queryClient = useQueryClient();
   const authToken = useAuthStore((s) => s.token);
@@ -80,7 +91,7 @@ export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceI
   const isLink = isLinkMessage(message);
   const linkHref = isLink ? normalizeHref(message.url || message.content) : null;
   const autoFetch = shouldAutoFetch(message);
-  const messageKey = `${scopedChatKey(TRANSITIONAL_CONNECTION_ID, deviceId, message.chat_jid)}::${message.id}`;
+  const messageKey = `${scopedChatKey(connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId, message.chat_jid)}::${message.id}`;
   const initialCached = autoFetch ? getCachedMedia(messageKey) : null;
 
   const [inView, setInView] = useState(!autoFetch || Boolean(initialCached));
@@ -143,7 +154,7 @@ export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceI
     return () => observer.disconnect();
   }, [autoFetch, inView]);
 
-  const mediaQuery = messageMediaQuery(deviceId, message.chat_jid, message.id);
+  const mediaQuery = messageMediaQuery(deviceId, message.chat_jid, message.id, connectionId);
   const query = useQuery({...mediaQuery, enabled: autoFetch && inView});
   const resolvedPath = query.data?.proxy_url || '';
   const isImage = isImageAttachment(message, query.data?.filename);
@@ -170,10 +181,14 @@ export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceI
     }
 
     let active = true;
+    const thumbnailUrl =
+      `/api/unified/media/thumbnail?deviceId=${encodeURIComponent(deviceId)}&messageId=${encodeURIComponent(message.id)}&phone=${encodeURIComponent(message.chat_jid)}` +
+      (connectionId ? `&connection_id=${encodeURIComponent(connectionId)}` : '');
     void getOrFetchCachedMedia(
       thumbKey,
-      `/api/unified/media/thumbnail?deviceId=${encodeURIComponent(deviceId)}&messageId=${encodeURIComponent(message.id)}&phone=${encodeURIComponent(message.chat_jid)}`,
-      (_urlPath, signal) => downloadUnifiedMediaThumbnail(deviceId, message.id, message.chat_jid, signal),
+      thumbnailUrl,
+      (_urlPath, signal) =>
+        downloadUnifiedMediaThumbnail(deviceId, message.id, message.chat_jid, signal, connectionId),
     )
       .then((entry) => {
         if (active) setThumbUrl(entry.objectUrl);
@@ -186,7 +201,7 @@ export function MessageMedia({message, deviceId}: {message: MessageInfo; deviceI
     return () => {
       active = false;
     };
-  }, [autoFetch, deviceId, inView, message.chat_jid, message.id, showThumbnailFirst, thumbKey]);
+  }, [autoFetch, connectionId, deviceId, inView, message.chat_jid, message.id, showThumbnailFirst, thumbKey]);
 
   useEffect(() => {
     if (!autoFetch || !resolvedPath) return;

@@ -16,6 +16,9 @@ export type GroupParticipantAction = 'add' | 'remove' | 'promote' | 'demote';
 // renders the tab and reports clicks.
 export function GroupParticipantsPanel({
   deviceId,
+  // Review fix (2.7 residue): member avatars are per (connection,
+  // device, jid) — the workspace passes its connection_id.
+  connectionId,
   canManageGroups,
   addParticipantsRaw,
   onAddParticipantsRawChange,
@@ -35,6 +38,7 @@ export function GroupParticipantsPanel({
   onParticipantAction,
 }: {
   deviceId: string;
+  connectionId?: string;
   canManageGroups: boolean;
   addParticipantsRaw: string;
   onAddParticipantsRawChange: (value: string) => void;
@@ -135,6 +139,7 @@ export function GroupParticipantsPanel({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <ContactAvatar
                       deviceId={deviceId}
+                      connectionId={connectionId}
                       jid={member.jid}
                       name={member.display_name || member.phone_number || member.jid}
                       sizeClass="size-8"

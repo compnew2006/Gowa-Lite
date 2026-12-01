@@ -37,22 +37,27 @@ export function useChatLifecycleActions({
   const queryClient = useQueryClient();
   const {t} = useI18n();
   const navigate = useNavigate();
+  // Review fix (2.7 residue): the lifecycle scope belongs to the chat's
+  // REAL connection — message-view.tsx reads the real-connection keys,
+  // so invalidating the transitional ('') keys missed every live reader
+  // (only the live WS sync, which invalidates `.all`, masked it).
+  const connectionId = chat.connection_id ?? TRANSITIONAL_CONNECTION_ID;
   const invalidateLifecycleScope = useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+      queryKey: chatLifecycleQueryKeys.chat(connectionId, chat.device_id, chat.jid),
     });
     void queryClient.invalidateQueries({
-      queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+      queryKey: messageQueryKeys.chat(connectionId, chat.device_id, chat.jid),
     });
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-notes', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+      queryKey: ['unified-chat-notes', connectionId, chat.device_id, chat.jid],
     });
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+      queryKey: ['unified-chat-schedules', connectionId, chat.device_id, chat.jid],
     });
     void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
-    void queryClient.invalidateQueries({queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, chat.device_id]});
-  }, [chat.device_id, chat.jid, queryClient]);
+    void queryClient.invalidateQueries({queryKey: ['assignable-agents', connectionId, chat.device_id]});
+  }, [chat.device_id, chat.jid, connectionId, queryClient]);
 
   const applyLifecycleMutationResult = useCallback(
     (data: {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent}) => {
@@ -60,7 +65,7 @@ export function useChatLifecycleActions({
         resetScroll();
       }
       queryClient.setQueryData<ChatLifecycleResponse>(
-        chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+        chatLifecycleQueryKeys.chat(connectionId, chat.device_id, chat.jid),
         (prev) => {
           const prevEvents = prev?.events ?? [];
           const nextEvents =
@@ -78,7 +83,7 @@ export function useChatLifecycleActions({
         scheduleScrollToBottom();
       }
     },
-    [chat.device_id, chat.jid, invalidateLifecycleScope, queryClient, resetScroll, scheduleScrollToBottom],
+    [chat.device_id, chat.jid, connectionId, invalidateLifecycleScope, queryClient, resetScroll, scheduleScrollToBottom],
   );
 
   const claimMutation = useMutation({
@@ -86,7 +91,7 @@ export function useChatLifecycleActions({
     onSuccess: (data) => {
       toastWithView(t.chats.claimedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       applyLifecycleMutationResult(data);
@@ -102,7 +107,7 @@ export function useChatLifecycleActions({
     onSuccess: (data) => {
       toastWithView(t.chats.unassignedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       applyLifecycleMutationResult(data);
@@ -119,13 +124,13 @@ export function useChatLifecycleActions({
       if (data.rating_prompt === 'failed')
         toastWithView(t.chats.ratingPromptFailed, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
           kind: 'warning',
         });
       else toastWithView(t.chats.closedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       applyLifecycleMutationResult(data);
@@ -145,7 +150,7 @@ export function useChatLifecycleActions({
     onSuccess: (data) => {
       toastWithView(t.chats.reopenedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       applyLifecycleMutationResult(data);
@@ -161,7 +166,7 @@ export function useChatLifecycleActions({
     onSuccess: () => {
       toastWithView(t.chats.unblockedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       invalidateLifecycleScope();

@@ -1,6 +1,10 @@
 import {useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react';
 import {CheckSquare, Heart, ListFilter, MessageSquarePlus, RefreshCw, Search} from 'lucide-react';
-import {parseScopedDeviceKey, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
+import {scopedDeviceKey} from '../../../shared/gateway-identity.ts';
+import {
+  MIXED_CONNECTION_FILTER_VALUE,
+  connectionFilterValue,
+} from '@/lib/connection-filter';
 import type {
   AccountSummary,
   ChatListSummary,
@@ -9,7 +13,7 @@ import type {
 } from '@/api/types';
 import {AccountMultiSelect} from '@/features/accounts/account-multi-select';
 import {BulkActionBar} from '@/features/chat/bulk-action-bar';
-import {BulkAssignDialog} from '@/features/chat/bulk-assign-dialog';
+import {BulkAssignDialog, type BulkAssignDevicePair} from '@/features/chat/bulk-assign-dialog';
 import type {BulkLifecycleAction} from '@/features/chat/use-inbox-controller';
 import {formatNumber} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
@@ -63,7 +67,7 @@ export function ChatListToolbar({
   onCancelBulk,
   bulkAssignOpen,
   setBulkAssignOpen,
-  bulkAssignDeviceIds,
+  bulkAssignDevicePairs,
   onBulkAssignConfirm,
 }: {
   headerTitle?: string;
@@ -107,7 +111,9 @@ export function ChatListToolbar({
   onCancelBulk: () => void;
   bulkAssignOpen: boolean;
   setBulkAssignOpen: (open: boolean) => void;
-  bulkAssignDeviceIds: string[];
+  // Review fix (2.7 residue): tagged (connection, device) pairs — the
+  // dialog's assignable-agent list is per pair.
+  bulkAssignDevicePairs: BulkAssignDevicePair[];
   onBulkAssignConfirm: (targetUserId: number, note?: string) => void;
 }) {
   const {isRtl, lang, t} = useI18n();
@@ -126,14 +132,18 @@ export function ChatListToolbar({
     }
     return [...map.entries()].map(([id, name]) => ({id, name}));
   }, [accounts]);
-  const selectedConnectionId = useMemo(() => {
-    if (selectedDeviceIds.length === 0) return '';
-    const parsed = selectedDeviceIds.map((id) => parseScopedDeviceKey(id));
-    if (parsed.some((entry) => entry === null)) return '';
-    const first = (parsed[0] as {connectionId: string}).connectionId;
-    return parsed.every((entry) => entry?.connectionId === first) ? first : '';
-  }, [selectedDeviceIds]);
+  // Task 2.11 (U15): derived from the pair selection via the shared
+  // helper — when the selection spans two gateways the value is the
+  // '__mixed__' sentinel, not '' (which the dropdown renders as
+  // "All connections" while the list is actually filtered).
+  const selectedConnectionId = useMemo(
+    () => connectionFilterValue(selectedDeviceIds),
+    [selectedDeviceIds],
+  );
   const handleConnectionFilterChange = (connectionId: string) => {
+    // The mixed option is disabled and never selectable; guard anyway so
+    // a programmatic value can never wipe the mixed selection.
+    if (connectionId === MIXED_CONNECTION_FILTER_VALUE) return;
     if (!connectionId) {
       onSelectedDeviceIdsChange([]);
       return;
@@ -437,6 +447,11 @@ export function ChatListToolbar({
                 )}
               >
                 <option value="">{t.chats.connectionFilterAll}</option>
+                {selectedConnectionId === MIXED_CONNECTION_FILTER_VALUE && (
+                  <option value={MIXED_CONNECTION_FILTER_VALUE} disabled>
+                    {t.chats.connectionFilterMixed}
+                  </option>
+                )}
                 {connections.map((conn) => (
                   <option key={conn.id} value={conn.id}>
                     {conn.name}
@@ -506,7 +521,7 @@ export function ChatListToolbar({
         <BulkAssignDialog
           open={bulkAssignOpen}
           onOpenChange={setBulkAssignOpen}
-          deviceIds={bulkAssignDeviceIds}
+          devicePairs={bulkAssignDevicePairs}
           selectedCount={selectedBulkCount}
           currentUserId={user?.id}
           canViewAll={Boolean(canViewAll)}

@@ -33,10 +33,11 @@ import {
   type DirectoryKindFilter,
 } from '@/features/groups/groups-sidebar';
 import {NewsletterWorkspacePanel} from '@/features/groups/newsletter-workspace-panel';
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
-import {buildGroupDeepLink} from '@/lib/deep-links';
+import {buildGroupDeepLink, findDeepLinkedGroup, type DeepLinkedGroupTarget} from '@/lib/deep-links';
 import {parseParticipantsList} from '@/lib/participants';
 import {toWhatsAppJid} from '@/lib/phone';
 import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
@@ -45,6 +46,13 @@ const SIDEBAR_STORAGE_KEY = 'gowa-lite:groups-sidebar-width';
 
 function isOnlineAccount(account: AccountSummary): boolean {
   return account.state === 'logged_in' || account.state === 'connected';
+}
+
+// Task 2.1 (U2): the same device id can live on two connections, so the
+// target account is identified by its scoped `connection::device` key,
+// never by the bare id (which would pick the first match).
+function accountKeyOf(account: AccountSummary): string {
+  return scopedDeviceKey(account.connection_id ?? '', account.id);
 }
 
 export default function GroupsPage() {
@@ -61,12 +69,21 @@ export default function GroupsPage() {
   const [search, setSearch] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
+  // Review fix (2.9 vs U12): the deep-link target — connection and
+  // device from the URL — so the landing prefers the matching gateway
+  // instead of the first JID match. Cleared on a manual sidebar pick.
+  const [deepLinkTarget, setDeepLinkTarget] = useState<DeepLinkedGroupTarget | null>(null);
 
   useEffect(() => {
     const paramDevice = searchParams.get('device')?.trim() || '';
     const paramJid = searchParams.get('jid')?.trim() || '';
     if (paramDevice && paramJid && paramJid.toLowerCase().endsWith('@g.us')) {
       setSelectedKey(`group::${paramJid.toLowerCase()}`);
+      setDeepLinkTarget({
+        jid: paramJid,
+        deviceId: paramDevice,
+        connectionId: searchParams.get('connection')?.trim() || null,
+      });
       setMobileShowDetail(true);
     }
   }, [searchParams]);
@@ -102,41 +119,93 @@ export default function GroupsPage() {
 
   const defaultTargetDeviceId = useMemo(() => {
     if (selectedDeviceIds.length > 0) {
-      const match = actionableAccounts.find((a) => selectedDeviceIds.includes(a.id));
-      if (match) return match.id;
+      const match = actionableAccounts.find(
+        (a) => selectedDeviceIds.includes(accountKeyOf(a)) || selectedDeviceIds.includes(a.id),
+      );
+      if (match) return accountKeyOf(match);
     }
-    return actionableAccounts[0]?.id ?? '';
+    return actionableAccounts[0] ? accountKeyOf(actionableAccounts[0]) : '';
   }, [actionableAccounts, selectedDeviceIds]);
 
   const resolvedTargetDeviceId = useMemo(() => {
-    if (targetDeviceId && actionableAccounts.some((a) => a.id === targetDeviceId)) {
+    if (
+      targetDeviceId &&
+      actionableAccounts.some((a) => accountKeyOf(a) === targetDeviceId || a.id === targetDeviceId)
+    ) {
       return targetDeviceId;
     }
     return defaultTargetDeviceId;
   }, [actionableAccounts, defaultTargetDeviceId, targetDeviceId]);
 
+  // The scoped target key split into its pair for the mutations — a bare
+  // legacy value falls back to the transitional '' connection.
+  const resolvedTargetPair = useMemo(() => {
+    const parsed = parseScopedDeviceKey(resolvedTargetDeviceId);
+    return parsed ?? {connectionId: '', deviceId: resolvedTargetDeviceId};
+  }, [resolvedTargetDeviceId]);
+
   const selectedItem = useMemo<UnifiedDirectoryItem | null>(() => {
     if (!selectedKey) return null;
+    // Review fix (2.9 vs U12): a deep-linked selection prefers the
+    // tagged connection/device; an untagged link (or a manual pick,
+    // which clears the target) keeps the old first-match behaviour.
+    if (deepLinkTarget) {
+      const keyJid = selectedKey.startsWith('group::') ? selectedKey.slice('group::'.length) : '';
+      if (keyJid && keyJid === deepLinkTarget.jid.trim().toLowerCase()) {
+        const found = findDeepLinkedGroup(items, deepLinkTarget);
+        // Review re-check 6 — the server merges same-JID groups across
+        // connections into ONE directory item (its top-level pair is
+        // the first-seen connection, accounts[] lists both pairs), so
+        // findDeepLinkedGroup can never return a "B item": it falls
+        // back to the merged item and the workspace would fetch from
+        // A. Re-scope the merged item to the tagged pair when the
+        // target connection is one of its accounts.
+        if (found && deepLinkTarget.connectionId) {
+          const targetAccount = (found.accounts ?? []).find(
+            (acc) => acc.connection_id === deepLinkTarget.connectionId,
+          );
+          if (targetAccount) {
+            return {
+              ...found,
+              connection_id: targetAccount.connection_id,
+              device_id: targetAccount.device_id,
+              device_display_name: targetAccount.device_display_name,
+              device_state: targetAccount.device_state,
+            };
+          }
+        }
+        return found;
+      }
+    }
     return items.find((entry) => directoryItemKey(entry) === selectedKey) ?? null;
-  }, [items, selectedKey]);
+  }, [items, selectedKey, deepLinkTarget]);
 
   const createMutation = useMutation({
     mutationFn: () =>
-      createGroup(resolvedTargetDeviceId, {
-        title: newTitle.trim(),
-        participants: parseParticipantsList(newParticipants),
-      }),
+      createGroup(
+        resolvedTargetPair.deviceId,
+        {
+          title: newTitle.trim(),
+          participants: parseParticipantsList(newParticipants),
+        },
+        resolvedTargetPair.connectionId,
+      ),
     onSuccess: (res) => {
       toastWithView(t.groups.createdToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(resolvedTargetDeviceId, res?.group_id),
+        to: buildGroupDeepLink(resolvedTargetPair.deviceId, res?.group_id, resolvedTargetPair.connectionId),
         navigate,
       });
       setCreateOpen(false);
       setNewTitle('');
       setNewParticipants('');
-      if (res?.group_id && resolvedTargetDeviceId) {
+      if (res?.group_id && resolvedTargetPair.deviceId) {
         setSelectedKey(`group::${res.group_id.trim().toLowerCase()}`);
+        setDeepLinkTarget({
+          jid: res.group_id,
+          deviceId: resolvedTargetPair.deviceId,
+          connectionId: resolvedTargetPair.connectionId,
+        });
         setMobileShowDetail(true);
       }
       void queryClient.invalidateQueries({queryKey: ['unified-groups']});
@@ -145,17 +214,27 @@ export default function GroupsPage() {
   });
 
   const joinMutation = useMutation({
-    mutationFn: () => joinGroupWithLink(resolvedTargetDeviceId, joinLink.trim()),
+    mutationFn: () =>
+      joinGroupWithLink(
+        resolvedTargetPair.deviceId,
+        joinLink.trim(),
+        resolvedTargetPair.connectionId,
+      ),
     onSuccess: (res) => {
       toastWithView(t.groups.joinedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(resolvedTargetDeviceId, res?.group_id),
+        to: buildGroupDeepLink(resolvedTargetPair.deviceId, res?.group_id, resolvedTargetPair.connectionId),
         navigate,
       });
       setJoinOpen(false);
       setJoinLink('');
-      if (res?.group_id && resolvedTargetDeviceId) {
+      if (res?.group_id && resolvedTargetPair.deviceId) {
         setSelectedKey(`group::${res.group_id.trim().toLowerCase()}`);
+        setDeepLinkTarget({
+          jid: res.group_id,
+          deviceId: resolvedTargetPair.deviceId,
+          connectionId: resolvedTargetPair.connectionId,
+        });
         setMobileShowDetail(true);
       }
       void queryClient.invalidateQueries({queryKey: ['unified-groups']});
@@ -164,7 +243,12 @@ export default function GroupsPage() {
   });
 
   const previewMutation = useMutation({
-    mutationFn: () => getGroupInfoFromLink(resolvedTargetDeviceId, previewLink.trim()),
+    mutationFn: () =>
+      getGroupInfoFromLink(
+        resolvedTargetPair.deviceId,
+        previewLink.trim(),
+        resolvedTargetPair.connectionId,
+      ),
     onSuccess: (res) => {
       setPreviewInfo(res);
     },
@@ -195,8 +279,9 @@ export default function GroupsPage() {
           className="mt-1.5 h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           {actionableAccounts.map((acc) => (
-            <option key={acc.id} value={acc.id}>
+            <option key={accountKeyOf(acc)} value={accountKeyOf(acc)}>
               {acc.display_name}
+              {acc.connection_name ? ` — ${acc.connection_name}` : ''}
             </option>
           ))}
         </select>
@@ -231,6 +316,7 @@ export default function GroupsPage() {
             onRefresh={() => void query.refetch()}
             onSelect={(item) => {
               setSelectedKey(directoryItemKey(item));
+              setDeepLinkTarget(null);
               setMobileShowDetail(true);
               if (item.kind === 'group') {
                 const clearedCount = item.unread_count ?? 0;
@@ -260,12 +346,21 @@ export default function GroupsPage() {
                         : oldData,
                   );
                 }
+                // Task 2.1 (U2): mark read per account pair, not per bare
+                // device id — a group on B must not clear A's unread state.
                 const targetDeviceIds =
                   item.accounts && item.accounts.length > 0
-                    ? item.accounts.map((a) => a.device_id)
-                    : [item.device_id];
+                    ? item.accounts.map((a) => ({
+                        deviceId: a.device_id,
+                        connectionId: a.connection_id ?? '',
+                      }))
+                    : [{deviceId: item.device_id, connectionId: item.connection_id ?? ''}];
                 void Promise.all(
-                  targetDeviceIds.map((devId) => markUnifiedGroupRead(devId, item.jid).catch(() => {})),
+                  targetDeviceIds.map((pair) =>
+                    markUnifiedGroupRead(pair.deviceId, item.jid, pair.connectionId).catch(
+                      () => {},
+                    ),
+                  ),
                 ).then(() => {
                   void queryClient.invalidateQueries({queryKey: ['unified-groups-unread']});
                 });

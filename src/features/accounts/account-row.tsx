@@ -45,6 +45,7 @@ export function AccountRowButton({
       {dev.jid || dev.phone_number ? (
         <ContactAvatar
           deviceId={dev.id}
+          connectionId={dev.connection_id}
           jid={dev.jid || dev.phone_number || ''}
           name={title}
           sizeClass="size-11"

@@ -18,6 +18,7 @@ import {
   removeChatViewing,
   removeViewersForConnection,
   type PresenceRegistry,
+  type PresenceViewer,
 } from '../../shared/presence.ts';
 import {getUserById, getUserCacheVersion, hasActiveSession, hashSessionToken, type PublicUser} from '../db.ts';
 import {hasChatReadPermission, hasDeviceAccess} from '../rbac.ts';
@@ -248,6 +249,7 @@ export class ClientHub {
         chatJid,
         userId: liveUser.id,
         connectionId: client.connectionId,
+        gatewayConnectionId: frameConnectionId,
       });
     } else {
       registerChatViewing(this.presence, {
@@ -256,6 +258,10 @@ export class ClientHub {
         deviceId,
         chatJid,
         connectionId: client.connectionId,
+        // Task 2.9 (U8): the socket UUID stays the tab identity above;
+        // the gateway id is stored separately so the same device id on
+        // two gateways keeps two viewer lists.
+        gatewayConnectionId: frameConnectionId ?? '',
       });
     }
     this.broadcastChatViewers(deviceId, chatJid);
@@ -269,27 +275,41 @@ export class ClientHub {
    * only viewer names, no message content, so lifecycle redaction does not
    * apply — but the recipients are exactly the chat's viewers, each of whom
    * already passed the device + chats:read check when they announced.
+   *
+   * Task 2.9 (U8): one broadcast per gateway — the same (device, chat) on
+   * two gateways is two different chats, so each gateway's viewers get
+   * only their own list, and only on their own sockets.
    */
   private broadcastChatViewers(deviceId: string, chatJid: string): void {
-    const viewers = getChatViewers(this.presence, deviceId, chatJid);
-    const payload = buildChatViewersPayload(deviceId, chatJid, viewers);
-    const serialized = JSON.stringify(payload);
-    // Recipients: exactly the clients currently viewing this chat (each
-    // connection id is registered in the presence map for the chat).
-    const viewerConnections = new Set<string>();
+    const normalizedDevice = deviceId.trim();
+    const normalizedJid = chatJid.trim().toLowerCase();
+    // Group the chat's viewers by gateway; each group gets its own
+    // payload, delivered only to that gateway's sockets.
+    const groups = new Map<string, {socketIds: Set<string>; viewers: PresenceViewer[]}>();
     for (const viewer of this.presence.values()) {
-      if (
-        viewer.deviceId === deviceId.trim() &&
-        viewer.chatJid === chatJid.trim().toLowerCase()
-      ) {
-        viewerConnections.add(viewer.connectionId);
+      if (viewer.deviceId !== normalizedDevice || viewer.chatJid !== normalizedJid) {
+        continue;
       }
+      const gateway = viewer.gatewayConnectionId ?? '';
+      let group = groups.get(gateway);
+      if (!group) {
+        group = {
+          socketIds: new Set<string>(),
+          viewers: getChatViewers(this.presence, deviceId, chatJid, gateway),
+        };
+        groups.set(gateway, group);
+      }
+      group.socketIds.add(viewer.connectionId);
     }
-    for (const client of this.clients) {
-      if (!viewerConnections.has(client.connectionId)) continue;
-      if (client.socket.readyState !== WebSocket.OPEN) continue;
-      if (!this.getAuthenticatedClientUser(client)) continue;
-      client.socket.send(serialized);
+    for (const [gateway, group] of groups) {
+      const payload = buildChatViewersPayload(deviceId, chatJid, group.viewers, gateway);
+      const serialized = JSON.stringify(payload);
+      for (const client of this.clients) {
+        if (!group.socketIds.has(client.connectionId)) continue;
+        if (client.socket.readyState !== WebSocket.OPEN) continue;
+        if (!this.getAuthenticatedClientUser(client)) continue;
+        client.socket.send(serialized);
+      }
     }
   }
 

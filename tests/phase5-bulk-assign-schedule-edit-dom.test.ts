@@ -191,7 +191,7 @@ describe('P2-8 BulkAssignDialog', () => {
       el(BulkAssignDialog, {
         open: true,
         onOpenChange: () => undefined,
-        deviceIds: ['dev-alpha'],
+        devicePairs: [{connectionId: '', deviceId: 'dev-alpha'}],
         selectedCount: 2,
         currentUserId: 11,
         canViewAll: false,
@@ -230,7 +230,10 @@ describe('P2-8 BulkAssignDialog', () => {
       el(BulkAssignDialog, {
         open: true,
         onOpenChange: () => undefined,
-        deviceIds: ['dev-alpha', 'dev-beta'],
+        devicePairs: [
+          {connectionId: '', deviceId: 'dev-alpha'},
+          {connectionId: '', deviceId: 'dev-beta'},
+        ],
         selectedCount: 3,
         currentUserId: 11,
         canViewAll: true,

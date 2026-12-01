@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {Link, useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
+import {scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import {deleteDevice, logoutDevice, reconnectDevice} from '@/api/client';
 import type {RegistryDevice} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
@@ -138,6 +139,7 @@ export function AccountWorkspacePanel({
           {device.jid || device.phone_number ? (
             <ContactAvatar
               deviceId={device.id}
+              connectionId={device.connection_id}
               jid={device.jid || device.phone_number || ''}
               name={title}
               sizeClass="size-10"
@@ -344,21 +346,38 @@ export function AccountWorkspacePanel({
 
           {activeTab === 'profile' && (
             <AccountProfilePanel
-              key={device.id}
+              key={scopedDeviceKey(device.connection_id ?? '', device.id)}
               device={device}
               onDeviceUpdated={() => void queryClient.invalidateQueries({queryKey: ['devices']})}
             />
           )}
 
-          {activeTab === 'tools' && canRejectCalls && <RejectCallPanel deviceId={device.id} />}
+          {activeTab === 'tools' && canRejectCalls && (
+            <RejectCallPanel deviceId={device.id} connectionId={device.connection_id} />
+          )}
           {activeTab === 'ratings' && canReadAccounts && (
-            <AccountCloseRatingPanel key={device.id} deviceId={device.id} canWrite={canWriteAccounts} />
+            <AccountCloseRatingPanel
+              key={scopedDeviceKey(device.connection_id ?? '', device.id)}
+              deviceId={device.id}
+              connectionId={device.connection_id}
+              canWrite={canWriteAccounts}
+            />
           )}
           {activeTab === 'dailyReset' && canReadAccounts && (
-            <AccountDailyResetPanel key={device.id} deviceId={device.id} canWrite={canWriteAccounts} />
+            <AccountDailyResetPanel
+              key={scopedDeviceKey(device.connection_id ?? '', device.id)}
+              deviceId={device.id}
+              connectionId={device.connection_id}
+              canWrite={canWriteAccounts}
+            />
           )}
           {activeTab === 'businessHours' && canWriteAccounts && (
-            <AccountBusinessHoursPanel key={device.id} deviceId={device.id} canWrite={canWriteAccounts} />
+            <AccountBusinessHoursPanel
+              key={scopedDeviceKey(device.connection_id ?? '', device.id)}
+              deviceId={device.id}
+              connectionId={device.connection_id}
+              canWrite={canWriteAccounts}
+            />
           )}
         </div>
       </div>

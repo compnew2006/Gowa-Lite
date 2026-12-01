@@ -30,9 +30,11 @@ import {
 import {useInboxController} from '@/features/chat/use-inbox-controller';
 import {
   filterExistingDeviceIds,
+  findAccountByDeviceKey,
   readSavedChatDeviceIds,
   saveChatDeviceIds,
 } from '@/lib/active-device';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {useI18n} from '@/lib/i18n';
 import {toWhatsAppJid} from '@/lib/phone';
 import {cn} from '@/lib/utils';
@@ -76,8 +78,12 @@ function SplitWorkspacePane({
   const paneLabel = useMemo(() => {
     if (pane.deviceIds.length === 0) return t.chats.columnTitle(index + 1);
     if (pane.deviceIds.length === 1) {
-      const acc = accounts.find((a) => a.id === pane.deviceIds[0]);
-      return acc?.display_name ?? pane.deviceIds[0];
+      // Task 2.2 (U3): the pane holds a scoped key — look it up by pair,
+      // and show the connection name so two connections sharing one
+      // device id are distinguishable.
+      const acc = findAccountByDeviceKey(accounts, pane.deviceIds[0]);
+      if (!acc) return pane.deviceIds[0];
+      return acc.connection_name ? `${acc.display_name} — ${acc.connection_name}` : acc.display_name;
     }
     return t.chats.selectedAccountsCount(pane.deviceIds.length);
   }, [index, pane.deviceIds, accounts, t.chats]);
@@ -182,10 +188,15 @@ export default function ChatsPage() {
   // accounts:read and it errors), the inbox accounts are the fallback so
   // a chat-only operator loses nothing.
   const devicesQuery = useDevicesQuery();
+  // Task 2.2 (U3): the saved filter holds scoped `connection::device`
+  // keys, so the known ids must be scoped too — bare ids made the
+  // prune drop every saved filter on reload.
   const knownDeviceIds = useMemo(() => {
     const shared = devicesQuery.data ?? [];
-    if (shared.length > 0) return shared.map((d) => d.id);
-    return accounts.map((a) => a.id);
+    if (shared.length > 0) {
+      return shared.map((d) => scopedDeviceKey(d.connection_id ?? '', d.id));
+    }
+    return accounts.map((a) => scopedDeviceKey(a.connection_id ?? '', a.id));
   }, [devicesQuery.data, accounts]);
 
   useEffect(() => {
@@ -211,10 +222,13 @@ export default function ChatsPage() {
     const rawTarget = searchParams.get('jid')?.trim() || searchParams.get('phone')?.trim() || '';
     const resolvedJid = rawTarget ? toWhatsAppJid(rawTarget) : '';
     const lowerResolved = resolvedJid.toLowerCase();
+    // Task 2.9 (U12): the gateway the link was built for — without it
+    // openChat falls back to the first matching gateway.
+    const paramConnection = searchParams.get('connection')?.trim() || '';
 
     if (paramDevice && resolvedJid && lowerResolved.endsWith('@g.us')) {
       navigate(
-        `/groups?device=${encodeURIComponent(paramDevice)}&jid=${encodeURIComponent(resolvedJid)}`,
+        `/groups?device=${encodeURIComponent(paramDevice)}&jid=${encodeURIComponent(resolvedJid)}${paramConnection ? `&connection=${encodeURIComponent(paramConnection)}` : ''}`,
         {replace: true},
       );
       return;
@@ -227,7 +241,9 @@ export default function ChatsPage() {
       lowerResolved !== 'status@broadcast'
     ) {
       setMode('unified');
-      if (openChat(paramDevice, resolvedJid)) setMobileShowMessages(true);
+      if (openChat(paramDevice, resolvedJid, paramConnection || undefined)) {
+        setMobileShowMessages(true);
+      }
     } else if (paramDevice) {
       setMode('unified');
       setSelectedDeviceIds([paramDevice]);
@@ -384,8 +400,8 @@ export default function ChatsPage() {
               selectChat(chat);
               setMobileShowMessages(true);
             }}
-            onStartChat={(deviceId, jid) => {
-              if (openChat(deviceId, jid)) setMobileShowMessages(true);
+            onStartChat={(deviceId, jid, connectionId) => {
+              if (openChat(deviceId, jid, connectionId)) setMobileShowMessages(true);
             }}
           />
         }
@@ -401,8 +417,8 @@ export default function ChatsPage() {
                 selectedChat.jid,
                 selectedChat.connection_id,
               )}
-              onSwitchAccount={(targetDeviceId, jid) => {
-                if (openChat(targetDeviceId, jid)) setMobileShowMessages(true);
+              onSwitchAccount={(targetDeviceId, jid, connectionId) => {
+                if (openChat(targetDeviceId, jid, connectionId)) setMobileShowMessages(true);
               }}
               onBack={() => setMobileShowMessages(false)}
             />

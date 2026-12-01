@@ -38,14 +38,18 @@ export function AccountProfilePanel({
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Review fix (2.7 residue): the panel reads the (connection, device)
+  // pair — device.connection_id is the tag for the privacy key, the
+  // avatar invalidations, and every write to this account.
+  const connectionId = device.connection_id;
   const privacyQuery = useQuery({
-    queryKey: ['account-privacy', TRANSITIONAL_CONNECTION_ID, device.id],
-    queryFn: () => getAccountPrivacy(device.id),
+    queryKey: ['account-privacy', connectionId ?? TRANSITIONAL_CONNECTION_ID, device.id],
+    queryFn: () => getAccountPrivacy(device.id, connectionId),
     retry: 1,
   });
 
   const pushNameMutation = useMutation({
-    mutationFn: () => changeAccountPushName(device.id, pushName.trim()),
+    mutationFn: () => changeAccountPushName(device.id, pushName.trim(), connectionId),
     onSuccess: () => {
       toastWithView(t.account.pushNameUpdatedToast, {
         label: t.scheduled.viewAction,
@@ -61,7 +65,7 @@ export function AccountProfilePanel({
   const avatarMutation = useMutation({
     mutationFn: async (file: File) => {
       const payload = await fileToImageUpload(file);
-      await changeAccountAvatar(device.id, payload);
+      await changeAccountAvatar(device.id, payload, connectionId);
     },
     onSuccess: () => {
       toastWithView(t.account.avatarUpdatedToast, {
@@ -70,7 +74,7 @@ export function AccountProfilePanel({
         navigate,
       });
       setMyAvatarUrl(null);
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, device.id]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', connectionId ?? TRANSITIONAL_CONNECTION_ID, device.id]});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
@@ -79,10 +83,10 @@ export function AccountProfilePanel({
     mutationFn: async () => {
       const target = device.jid || device.phone_number || '';
       if (!target) throw new Error(t.account.noAvatarFound);
-      return lookupUserAvatar(device.id, target, false, false);
+      return lookupUserAvatar(device.id, target, false, false, connectionId);
     },
     onSuccess: (res) => {
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, device.id]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', connectionId ?? TRANSITIONAL_CONNECTION_ID, device.id]});
       if (!res?.url) {
         toast.info(t.account.noAvatarFound);
         setMyAvatarUrl(null);
@@ -114,6 +118,7 @@ export function AccountProfilePanel({
             ) : device.jid || device.phone_number ? (
               <ContactAvatar
                 deviceId={device.id}
+                connectionId={device.connection_id}
                 jid={device.jid || device.phone_number || ''}
                 name={title}
                 sizeClass="size-16"

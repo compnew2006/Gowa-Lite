@@ -50,20 +50,24 @@ function toDraft(window: BusinessHourWindowInput): WindowDraft {
 
 export function AccountBusinessHoursPanel({
   deviceId,
+  // Review fix (2.7 residue): the settings belong to the (connection,
+  // device) pair — the workspace passes the device's connection_id.
+  connectionId,
   canWrite,
 }: {
   deviceId: string;
+  connectionId?: string;
   canWrite: boolean;
 }) {
   const {t} = useI18n();
   const navigate = useNavigate();
   const copy = t.accounts.businessHours;
   const queryClient = useQueryClient();
-  const queryKey = ['account-business-hours', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
+  const queryKey = ['account-business-hours', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const query = useQuery({
     queryKey,
-    queryFn: () => getBusinessHours(deviceId),
+    queryFn: () => getBusinessHours(deviceId, connectionId),
     staleTime: 0,
   });
 
@@ -92,14 +96,18 @@ export function AccountBusinessHoursPanel({
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      saveBusinessHours(deviceId, {
-        enabled,
-        utc_offset_min: utcOffsetMin,
-        away_messages: variants.map((v) => v.trim()),
-        min_delay_min: minDelay,
-        max_delay_min: maxDelay,
-        windows: windows.map(({days, start_time, end_time}) => ({days, start_time, end_time})),
-      }),
+      saveBusinessHours(
+        deviceId,
+        {
+          enabled,
+          utc_offset_min: utcOffsetMin,
+          away_messages: variants.map((v) => v.trim()),
+          min_delay_min: minDelay,
+          max_delay_min: maxDelay,
+          windows: windows.map(({days, start_time, end_time}) => ({days, start_time, end_time})),
+        },
+        connectionId,
+      ),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKey, saved);
       toastWithView(copy.savedToast, {

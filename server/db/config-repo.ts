@@ -25,6 +25,36 @@ export function deleteSetting(key: string): void {
   db.prepare('DELETE FROM settings WHERE key = ?').run(key);
 }
 
+/**
+ * Review re-check 1 — migrate one legacy device-scoped settings key to
+ * its owning (connection, device) pairs. The legacy value is copied to
+ * every owner pair that has no pair value yet, then the legacy key is
+ * deleted so a later pair never inherits another pair's edits. Returns
+ * false (and writes nothing) when no legacy key exists. Owners are
+ * resolved by the caller: the connections owning the feature's rows,
+ * else the first enabled connection.
+ */
+export function migrateLegacySettingToPairs(
+  legacyKey: string,
+  pairKeyFor: (connectionId: string) => string,
+  ownerConnectionIds: string[],
+): boolean {
+  const value = getSetting(legacyKey);
+  if (value === null) return false;
+  // No real owner yet (no rating rows, no accessed pair, no enabled
+  // connection): keep the legacy key — deleting it now would LOSE the
+  // setting before any pair could inherit it. The next lazy migration,
+  // once an owner exists, copies it then.
+  const owners = ownerConnectionIds.filter(Boolean);
+  if (owners.length === 0) return false;
+  for (const connectionId of owners) {
+    const pairKey = pairKeyFor(connectionId);
+    if (getSetting(pairKey) === null) setSetting(pairKey, value);
+  }
+  deleteSetting(legacyKey);
+  return true;
+}
+
 export function deleteCachedAvatars(deviceId: string, jid?: string, connectionId = ''): void {
   if (jid === undefined) {
     db.prepare('DELETE FROM contact_avatars WHERE connection_id = ? AND device_id = ?').run(connectionId, deviceId);

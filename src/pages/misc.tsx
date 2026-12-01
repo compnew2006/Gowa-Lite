@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {TRANSITIONAL_CONNECTION_ID} from '../../shared/gateway-identity.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   CircleDashed,
@@ -54,6 +54,7 @@ export default function MiscPage() {
 
   const deviceState = useActiveDevice();
   const deviceId = deviceState.selectedDeviceId;
+  const connectionId = deviceState.selectedConnectionId;
   const activeDevice = deviceState.selectedDevice;
   const latestDeviceIdRef = useRef(deviceId);
   latestDeviceIdRef.current = deviceId;
@@ -104,9 +105,13 @@ export default function MiscPage() {
 
   // Status tab shows the single active account only, like every other
   // misc tab: the server scopes the fetch to that device.
+  // Task 2.7 (U13): keys are tagged with the scoped pair, and the
+  // fetches name the connection — the same device id on two gateways
+  // must not share one cached list or fetch the wrong gateway's data.
+  const statusesKey = scopedDeviceKey(connectionId, deviceId);
   const statusesQuery = useQuery({
-    queryKey: ['misc-statuses', deviceId],
-    queryFn: () => listMiscStatuses(deviceId ? [deviceId] : []),
+    queryKey: ['misc-statuses', statusesKey],
+    queryFn: () => listMiscStatuses(deviceId ? [statusesKey] : []),
     enabled: canViewStatuses && mode === 'status' && Boolean(deviceId),
     retry: 1,
     refetchInterval: 60_000,
@@ -115,15 +120,15 @@ export default function MiscPage() {
   const isChannelTab = mode === 'following' || mode === 'discover' || mode === 'lookup';
 
   const followingQuery = useQuery({
-    queryKey: ['newsletters', deviceId],
-    queryFn: () => listDeviceNewsletters(deviceId),
+    queryKey: ['newsletters', statusesKey],
+    queryFn: () => listDeviceNewsletters(deviceId, connectionId),
     enabled: Boolean(deviceId) && canManageChannels && isChannelTab,
     retry: 1,
   });
 
   const liveUpdatesQuery = useQuery({
-    queryKey: ['newsletter-live-updates', deviceId],
-    queryFn: () => listNewsletterLiveUpdates(deviceId),
+    queryKey: ['newsletter-live-updates', statusesKey],
+    queryFn: () => listNewsletterLiveUpdates(deviceId, connectionId),
     enabled: Boolean(deviceId) && canManageChannels && isChannelTab,
     retry: false,
   });
@@ -278,8 +283,8 @@ export default function MiscPage() {
           }
         }}
         onChanged={() => {
-          void queryClient.invalidateQueries({queryKey: ['newsletters', deviceId]});
-          void queryClient.invalidateQueries({queryKey: ['newsletter-live-updates', deviceId]});
+          void queryClient.invalidateQueries({queryKey: ['newsletters', statusesKey]});
+          void queryClient.invalidateQueries({queryKey: ['newsletter-live-updates', statusesKey]});
           void queryClient.invalidateQueries({queryKey: ['unified-groups']});
         }}
       />

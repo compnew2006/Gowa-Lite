@@ -80,9 +80,11 @@ export function useChatReadSync(chat: UnifiedChat, isContentRedacted = false): v
       return;
     }
 
-    markPrivateChatReadInInboxCache(queryClient, chat.device_id, chat.jid);
+    markPrivateChatReadInInboxCache(queryClient, chat.device_id, chat.jid, chat.connection_id);
 
-    void markUnifiedChatRead(chat.device_id, chat.jid)
+    // Task 2.9 (U7): the server route resolves the write connection
+    // strictly, so pass it — a bare duplicated device 400s there.
+    void markUnifiedChatRead(chat.device_id, chat.jid, chat.connection_id ?? '')
       .then(() => {
         void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
       })

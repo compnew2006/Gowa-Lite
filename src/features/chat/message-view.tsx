@@ -96,7 +96,11 @@ export function MessageView({
   // chat is open; the header badges the other viewers. Announced even when
   // content is redacted — a pending chat is exactly where two agents
   // collide — and never gates claim or send.
-  const presenceViewers = useChatPresence({deviceId: chat.device_id, chatJid: chat.jid});
+  const presenceViewers = useChatPresence({
+    deviceId: chat.device_id,
+    chatJid: chat.jid,
+    connectionId: chat.connection_id,
+  });
   const canWriteSchedules = hasUserPermission(user, 'schedules:write');
   const canManageSchedules = hasUserPermission(user, 'schedules:manage');
   const composerInputRef = useRef<HTMLInputElement>(null);
@@ -216,6 +220,7 @@ export function MessageView({
 
   const mediaBatch = useMediaBatch({
     deviceId: chat.device_id,
+    connectionId: chat.connection_id,
     chatJid: chat.jid,
     downloadableMessages,
   });
@@ -464,6 +469,7 @@ export function MessageView({
                 timelineContentRef={timelineContentRef}
               lang={lang}
               deviceId={chat.device_id}
+              connectionId={chat.connection_id}
               isDeviceReady={isDeviceReady}
               canWriteChats={canWriteChats}
               canRevokeOwnChats={canRevokeOwnChats}
@@ -587,6 +593,7 @@ export function MessageView({
             open={assignDialogOpen}
             onOpenChange={setAssignDialogOpen}
             deviceId={chat.device_id}
+            connectionId={chat.connection_id}
             chatJid={chat.jid}
             chatTitle={displayName}
             currentAssigneeId={effectiveLifecycle?.assigned_user_id ?? null}

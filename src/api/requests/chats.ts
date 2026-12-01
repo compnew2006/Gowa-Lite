@@ -175,8 +175,15 @@ export function forwardUnifiedMessage(
 export function markUnifiedChatRead(
   deviceId: string,
   chatJid: string,
+  // Task 2.9 (U7): the server route resolves the write connection
+  // strictly — a duplicated device without connection_id 400s there.
+  connectionId?: string,
 ): Promise<{chat_jid: string; last_read_seq: number}> {
-  return results(http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/read`));
+  return results(
+    http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/read`, {
+      connection_id: connectionId ?? '',
+    }),
+  );
 }
 
 // Chat Row Menu Actions & Custom Lists

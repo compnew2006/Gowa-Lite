@@ -9,9 +9,16 @@ export async function fetchAuthorizedBlobUrl(urlPath: string): Promise<string> {
   return URL.createObjectURL(response.data);
 }
 
-export async function fetchContactAvatarBlob(deviceId: string, jid: string): Promise<Blob | null> {
+export async function fetchContactAvatarBlob(
+  deviceId: string,
+  jid: string,
+  // Review fix (2.7 residue): the avatar route resolves the pair — a
+  // bare request for a duplicated device fails closed, so the avatar
+  // must name its connection.
+  connectionId?: string,
+): Promise<Blob | null> {
   const response = await http.get<Blob>('/unified/avatar', {
-    params: {deviceId, jid},
+    params: {deviceId, jid, connection_id: connectionId || undefined},
     responseType: 'blob',
   });
   if (response.status === 204 || !response.data || response.data.size === 0) {
@@ -25,6 +32,9 @@ export function downloadUnifiedMedia(
   messageId: string,
   phone: string,
   signal?: AbortSignal,
+  // Task 2.7 (U13): the same device id on two connections downloads the
+  // wrong gateway's media when the connection is not named.
+  connectionId?: string,
 ): Promise<DownloadedMedia> {
   return results(
     http.get('/unified/media/download', {
@@ -32,6 +42,7 @@ export function downloadUnifiedMedia(
         deviceId,
         messageId,
         phone,
+        connection_id: connectionId || undefined,
       },
       signal,
     }),
@@ -43,8 +54,11 @@ export async function downloadUnifiedMediaThumbnail(
   messageId: string,
   phone: string,
   signal?: AbortSignal,
+  // Task 2.7 (U13): same pair threading as the download above.
+  connectionId?: string,
 ): Promise<{bytes: Uint8Array<ArrayBuffer>; contentType: string}> {
   const params = new URLSearchParams({deviceId, messageId, phone});
+  if (connectionId) params.set('connection_id', connectionId);
   return fetchAuthorizedMediaBytes(`/api/unified/media/thumbnail?${params}`, signal);
 }
 

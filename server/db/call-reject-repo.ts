@@ -1,5 +1,13 @@
 import {db} from './connection.ts';
 
+/** Review re-check 1 — '' rows (pre-migration / unbound writes) are listed only when exactly one connection is enabled (see close-rating-repo.ts). */
+function includeLegacyScope(): boolean {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS n FROM gowa_connections WHERE enabled = 1`,
+  ).get() as {n: number} | undefined;
+  return Number(row?.n ?? 0) === 1;
+}
+
 export type CallRejectStatus = 'pending' | 'rejected' | 'already_rejected' | 'failed';
 export type CallReplyStatus = 'pending' | 'sent' | 'failed' | 'no_message' | 'skipped';
 
@@ -15,15 +23,16 @@ export interface CallAutoRejectLogEntry {
 }
 
 export function listRecentCallRejections(deviceId: string, connectionId = ''): CallAutoRejectLogEntry[] {
+  const legacy = includeLegacyScope() ? 1 : 0;
   const rows = db
     .prepare(
       `SELECT device_id, call_id, caller_jid, caller_name, reject_status, reply_status, reply_message, created_at
        FROM call_auto_reject_logs
-       WHERE connection_id = ? AND device_id = ?
+       WHERE (connection_id = ? OR (? = 1 AND connection_id = '')) AND device_id = ?
        ORDER BY created_at_ms DESC
        LIMIT 15`,
     )
-    .all(connectionId, deviceId);
+    .all(connectionId, legacy, deviceId);
 
   return rows.map((row) => ({
     device_id: String(row.device_id ?? ''),
@@ -36,6 +45,14 @@ export function listRecentCallRejections(deviceId: string, connectionId = ''): C
     created_at: String(row.created_at ?? ''),
   }));
 
+}
+
+/** Review re-check 1 — distinct real connections owning reject-log rows for a device (migration owners). */
+export function listCallRejectConnectionIds(deviceId: string): string[] {
+  return db.prepare(
+    `SELECT DISTINCT connection_id FROM call_auto_reject_logs
+     WHERE device_id = ? AND connection_id <> '' ORDER BY connection_id`,
+  ).all(deviceId).map((row) => String((row as {connection_id: string}).connection_id));
 }
 
 export function beginCallRejection(

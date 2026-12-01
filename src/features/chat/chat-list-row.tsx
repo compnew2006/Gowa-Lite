@@ -152,6 +152,7 @@ export const ChatListRow = memo(function ChatListRow({
         >
           <ContactAvatar
             deviceId={chat.device_id}
+            connectionId={chat.connection_id}
             jid={chat.jid}
             name={name}
             sizeClass="size-11"

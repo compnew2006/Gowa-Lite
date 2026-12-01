@@ -52,20 +52,24 @@ function formatHourOption(hour: number, lang: 'ar' | 'en'): string {
 
 export function AccountDailyResetPanel({
   deviceId,
+  // Review fix (2.7 residue): the settings belong to the (connection,
+  // device) pair — the workspace passes the device's connection_id.
+  connectionId,
   canWrite,
 }: {
   deviceId: string;
+  connectionId?: string;
   canWrite: boolean;
 }) {
   const {lang, t} = useI18n();
   const navigate = useNavigate();
   const copy = t.accounts.dailyReset;
   const queryClient = useQueryClient();
-  const queryKey = ['account-daily-reset', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
+  const queryKey = ['account-daily-reset', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const query = useQuery({
     queryKey,
-    queryFn: () => getAccountDailyReset(deviceId),
+    queryFn: () => getAccountDailyReset(deviceId, connectionId),
     staleTime: 0,
   });
 
@@ -83,7 +87,7 @@ export function AccountDailyResetPanel({
 
   useEffect(() => {
     setConfirmRunNow(false);
-  }, [deviceId]);
+  }, [deviceId, connectionId]);
 
   const browserTimezone = useMemo(() => {
     try {
@@ -102,11 +106,15 @@ export function AccountDailyResetPanel({
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      saveAccountDailyReset(deviceId, {
-        enabled,
-        reset_hour: resetHour,
-        timezone,
-      }),
+      saveAccountDailyReset(
+        deviceId,
+        {
+          enabled,
+          reset_hour: resetHour,
+          timezone,
+        },
+        connectionId,
+      ),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKey, saved);
       toastWithView(copy.savedToast, {
@@ -119,7 +127,7 @@ export function AccountDailyResetPanel({
   });
 
   const runNowMutation = useMutation({
-    mutationFn: () => runAccountDailyResetNow(deviceId),
+    mutationFn: () => runAccountDailyResetNow(deviceId, connectionId),
     onSuccess: (res) => {
       setConfirmRunNow(false);
       toastWithView(copy.runNowSuccess(res.reset_count), {

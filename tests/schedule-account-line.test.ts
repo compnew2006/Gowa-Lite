@@ -312,7 +312,10 @@ describe('ScheduledPage create form (page entry point)', () => {
       '#active-device-select',
     ) as HTMLSelectElement | null;
     assert.ok(select, 'account selector renders');
-    setInputValue(select, 'dev-tayba');
+    // Task 2.3 (U4): the selector's values are scoped `connection::device`
+    // keys — these fixture devices carry no connection, so Tayba's value
+    // is '::dev-tayba' (the transitional '' connection).
+    setInputValue(select, '::dev-tayba');
     await flushTimers();
     const after = accountLineText();
     assert.ok(after.includes('خدمات طيبة'), 'form follows the newly selected device');

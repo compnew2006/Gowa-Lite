@@ -11,6 +11,7 @@ import type {
   ScheduledSend,
 } from '@/api/types';
 import {DeviceSelectorBar, useActiveDevice} from '@/components/device-selector-bar';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {Button} from '@/components/ui/button';
 import {ScheduleEditDialog} from '@/features/schedules/schedule-edit-dialog';
 import {ScheduleCancelDialog} from '@/features/schedules/schedule-cancel-dialog';
@@ -32,7 +33,7 @@ import {hasUserPermission, useAuthStore} from '@/stores/auth';
 const PAGE_SIZE = 25;
 
 export default function ScheduledPage() {
-  const {lang, t} = useI18n();
+  const {t} = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -40,6 +41,10 @@ export default function ScheduledPage() {
   const canManageSchedules = hasUserPermission(user, 'schedules:manage');
   const deviceState = useActiveDevice();
   const deviceId = deviceState.selectedDeviceId;
+  const connectionId = deviceState.selectedConnectionId;
+  // Task 2.3 (U4): the query key is tagged with the scoped pair — the
+  // same device id on two connections must not share one cached list.
+  const schedulesKey = scopedDeviceKey(connectionId, deviceId);
 
   // P2-6: refetch the shared ['devices'] query on entry when the cached
   // copy is older than the app QueryClient's default staleTime (15s) —
@@ -90,15 +95,19 @@ export default function ScheduledPage() {
   const normalizedSearch = normalizePhoneQueryForGowa(searchInput);
 
   const schedulesQuery = useQuery({
-    queryKey: ['schedules', deviceId, statusFilter, messageTypeFilter, normalizedSearch, offset],
+    queryKey: ['schedules', schedulesKey, statusFilter, messageTypeFilter, normalizedSearch, offset],
     queryFn: () =>
-      listSchedules(deviceId, {
-        status: statusFilter,
-        message_type: messageTypeFilter,
-        search: normalizedSearch,
-        limit: PAGE_SIZE,
-        offset,
-      }),
+      listSchedules(
+        deviceId,
+        {
+          status: statusFilter,
+          message_type: messageTypeFilter,
+          search: normalizedSearch,
+          limit: PAGE_SIZE,
+          offset,
+        },
+        connectionId,
+      ),
     enabled: Boolean(deviceId),
     retry: 1,
   });
@@ -112,7 +121,7 @@ export default function ScheduledPage() {
       id: string;
       action: 'pause' | 'resume' | 'cancel';
       recipient?: string;
-    }) => actionSchedule(deviceId, id, action),
+    }) => actionSchedule(deviceId, id, action, connectionId),
     onSuccess: (_data, vars) => {
       if (vars.action === 'pause')
         toastWithView(t.scheduled.pausedToast, {
@@ -134,7 +143,7 @@ export default function ScheduledPage() {
         });
         setConfirmCancelTarget(null);
       }
-      void queryClient.invalidateQueries({queryKey: ['schedules', deviceId]});
+      void queryClient.invalidateQueries({queryKey: ['schedules', schedulesKey]});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
@@ -152,7 +161,7 @@ export default function ScheduledPage() {
       id: string;
       payload: {scheduled_at: string; message?: string};
       recipient?: string;
-    }) => rescheduleSchedule(deviceId, id, payload),
+    }) => rescheduleSchedule(deviceId, id, payload, connectionId),
     onSuccess: (_data, vars) => {
       toastWithView(t.scheduled.editedToast, {
         label: t.scheduled.viewAction,
@@ -160,7 +169,7 @@ export default function ScheduledPage() {
         navigate,
       });
       setEditTarget(null);
-      void queryClient.invalidateQueries({queryKey: ['schedules', deviceId]});
+      void queryClient.invalidateQueries({queryKey: ['schedules', schedulesKey]});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
@@ -185,17 +194,18 @@ export default function ScheduledPage() {
         },
         {
           pastTime: t.chats.schedulePastError,
-          invalidEndAt:
-            lang === 'ar'
-              ? 'تاريخ انتهاء التكرار يجب أن يكون بعد موعد البدء'
-              : 'End date must be after scheduled send time',
+          invalidEndAt: t.scheduled.recurrenceEndAfterStart,
           recurrenceEndRequired: t.scheduled.recurrenceEndRequired,
         },
       );
-      return createSchedule(deviceId, {
-        phone: normalizeSearchInput(phone) || phone.trim(),
-        ...validated,
-      });
+      return createSchedule(
+        deviceId,
+        {
+          phone: normalizeSearchInput(phone) || phone.trim(),
+          ...validated,
+        },
+        connectionId,
+      );
     },
     onSuccess: () => {
       toastWithView(t.scheduled.createdToast, {
@@ -211,7 +221,7 @@ export default function ScheduledPage() {
       setWeekdays([]);
       setOccurrenceLimit('');
       setEndAtLocal('');
-      void queryClient.invalidateQueries({queryKey: ['schedules', deviceId]});
+      void queryClient.invalidateQueries({queryKey: ['schedules', schedulesKey]});
     },
     onError: (err) => {
       if (err instanceof ScheduleValidationError) {

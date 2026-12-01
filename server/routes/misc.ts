@@ -19,13 +19,19 @@ import {
 } from '../middleware/auth.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
-import {resolveDefaultConnectionId, resolveOwnedDeviceConnection} from '../services/gateway-binding.ts';
+import {resolveOwnedDeviceConnection} from '../services/gateway-binding.ts';
+import {listDevicesForAllConnections} from '../services/connection-device-list.ts';
+import {matchesSelectedDevice} from '../services/group-directory.ts';
 import {
   getCallAutoRejectSettings,
   updateCallAutoRejectSettings,
 } from '../services/call-auto-reject.ts';
 import {normalizeWhatsAppJid, resolveAccountDisplayName} from '../services/chat-sync.ts';
 import {extractGowaArray as extractArrayResult} from '../../shared/gowa-payload.ts';
+import {
+  parseScopedDeviceKey,
+  scopedDeviceKey,
+} from '../../shared/gateway-identity.ts';
 import type {AuthedRequest} from '../types.ts';
 import {callAutoRejectSettingsSchema, parseSchema} from '../validation/schemas.ts';
 
@@ -49,27 +55,39 @@ export function registerMiscRoutes(): Router {
       );
 
       try {
+        // Task 2.7 (U13): the filter carries scoped `connection::device`
+        // keys — check RBAC on the pair, never on the whole key as a bare
+        // device id (that 403s a restricted user holding exactly the pair
+        // they asked for). Same treatment as the groups directory (2.1).
         for (const requestedId of selectedDeviceSet) {
-          assertDeviceAccess(req.user, requestedId);
+          const parsed = parseScopedDeviceKey(requestedId);
+          if (parsed) {
+            assertDeviceAccess(req.user, parsed.deviceId, parsed.connectionId);
+          } else {
+            assertDeviceAccess(req.user, requestedId);
+          }
         }
         const aliases = getAccountAliases();
-        // Phase 3: device-less list — the default connection only
-        // (the multi-connection merge lands in phase 5).
-        // Stage 6 convergence (3a): these devices came from the
-        // default connection — tag each one with it BEFORE filtering,
-        // so the pair check is exact (an untagged device matches on
-        // ANY connection, which let a (B,d1)-only agent see A's d1).
-        const defaultConnectionId = resolveDefaultConnectionId();
-        const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-          connectionId: defaultConnectionId,
-        })) ?? [];
+        // Task 2.7 (U13): devices come from EVERY enabled connection,
+        // each tagged with the connection it was listed from — the
+        // default connection alone hides the other gateway's accounts
+        // and makes the filter compare against ids that never match.
+        const listing = await listDevicesForAllConnections({timeoutMs: 10_000});
+        if (listing.perConnection.length === 0) {
+          // No gateway at all (and no legacy URL): keep the old failure —
+          // the page shows the setup notice instead of an empty list.
+          throw new GowaError(503, 'GOWA_NOT_CONFIGURED', 'لم يتم إعداد عنوان خادم gowa بعد');
+        }
+        const connectionNames = new Map(
+          listing.perConnection.map((pc) => [pc.connectionId, pc.connectionName]),
+        );
         const devices = filterAllowedDevices(
           req.user!,
-          allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+          listing.perConnection.flatMap((pc) => pc.devices),
         );
         const targetDevices =
           selectedDeviceSet.size > 0
-            ? devices.filter((d) => selectedDeviceSet.has(d.id))
+            ? devices.filter((d) => matchesSelectedDevice(d, selectedDeviceSet, devices))
             : devices;
 
       const statusCounts = new Map<string, number>();
@@ -77,6 +95,8 @@ export function registerMiscRoutes(): Router {
       const items: Array<
         GowaMessageInfo & {
           device_id: string;
+          // Task 2.7 (U13): the connection the status was fetched from.
+          connection_id: string;
           device_display_name: string;
           device_state: GowaDevice['state'];
           sender_display_name: string;
@@ -86,17 +106,20 @@ export function registerMiscRoutes(): Router {
       await Promise.all(
         targetDevices.map(async (dev) => {
           const displayName = resolveAccountDisplayName(dev, aliases);
-          statusCounts.set(dev.id, 0);
+          // Task 2.7 (U13): counts are keyed by the scoped pair — the
+          // same device id on two connections must not overwrite each
+          // other's count.
+          const scopedKey = scopedDeviceKey(dev.connection_id ?? '', dev.id);
+          statusCounts.set(scopedKey, 0);
           if (dev.state !== 'logged_in' && dev.state !== 'connected') {
             return;
           }
           try {
-            // The device was listed from the tagged connection above —
-            // fetch its statuses from that gateway, never a re-resolved
-            // (possibly ambiguous) one. The fallback only fires for a
-            // device that somehow arrived untagged: resolve it from
-            // what the caller holds (Task 1.5, S2), never by guessing.
-            const connectionId = dev.connection_id || resolveOwnedDeviceConnection(req.user!, dev.id);
+            // Task 2.7 (U13): this device was listed from the tagged
+            // connection — fetch its statuses from that same gateway.
+            // Re-resolving by bare id is ambiguous when the id exists
+            // on two connections and would drop the statuses.
+            const connectionId = dev.connection_id ?? '';
             const [msgRes, contactsRes] = await Promise.all([
               gowaFetch<{data?: GowaMessageInfo[]; pagination?: GowaPagination} | null>(
                 '/chat/status@broadcast/messages',
@@ -152,11 +175,14 @@ export function registerMiscRoutes(): Router {
                 sender_jid: normalizedSender || senderJid,
                 sender_display_name: resolvedSenderName,
                 device_id: dev.id,
+                // Task 2.7 (U13): tag the status with its connection so
+                // the client can tell the same device id apart.
+                connection_id: dev.connection_id ?? '',
                 device_display_name: displayName,
                 device_state: dev.state,
               });
             }
-            statusCounts.set(dev.id, count);
+            statusCounts.set(scopedKey, count);
           } catch (err) {
             const msg = err instanceof GowaError ? err.message : 'تعذر جلب الحالات';
             deviceErrors.push({
@@ -175,7 +201,12 @@ export function registerMiscRoutes(): Router {
         display_name: resolveAccountDisplayName(dev, aliases),
         phone_number: dev.phone_number,
         state: dev.state,
-        status_count: statusCounts.get(dev.id) ?? 0,
+        status_count: statusCounts.get(scopedDeviceKey(dev.connection_id ?? '', dev.id)) ?? 0,
+        // Task 2.7 (U13): the client builds scoped `connection::device`
+        // filter keys from these — without them the same device id on
+        // two connections collapses into one indistinguishable account.
+        connection_id: dev.connection_id ?? '',
+        connection_name: connectionNames.get(dev.connection_id ?? ''),
       }));
 
       res.json({

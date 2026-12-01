@@ -112,6 +112,27 @@ export function CannedResponsesForm({canWrite}: {canWrite: boolean}) {
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
         </p>
+      ) : responsesQuery.isError ? (
+        // Task 2.8 (U9): a failed fetch is not "no responses yet" —
+        // say so and offer a retry instead of the empty state.
+        <div data-testid="canned-responses-error" className="flex flex-col gap-2">
+          <p className="text-xs font-semibold text-destructive">
+            {t.settings.cannedResponsesLoadError}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {toApiError(responsesQuery.error).message}
+          </p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void responsesQuery.refetch()}
+            >
+              {t.retry}
+            </Button>
+          </div>
+        </div>
       ) : responses.length === 0 ? (
         <p data-testid="canned-responses-empty" className="text-xs text-muted-foreground">
           {t.settings.cannedResponsesEmpty}

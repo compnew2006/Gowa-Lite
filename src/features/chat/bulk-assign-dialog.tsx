@@ -1,5 +1,4 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react';
-import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQueries} from '@tanstack/react-query';
 import {AlertTriangle, Check, Loader2, Search, UserCheck} from 'lucide-react';
 import {listAssignableAgents} from '@/api/client';
@@ -11,6 +10,12 @@ import {Label} from '@/components/ui/label';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
+
+/** One (connection, device) pair whose agents may be assigned in bulk. */
+export interface BulkAssignDevicePair {
+  connectionId: string;
+  deviceId: string;
+}
 
 /**
  * P2-8: bulk assign — pick one agent for the whole selection. The selection
@@ -46,7 +51,10 @@ export function intersectAssignableAgents(lists: AssignableAgent[][]): Assignabl
 export function BulkAssignDialog({
   open,
   onOpenChange,
-  deviceIds,
+  // Review fix (2.7 residue): the assignable-agent list is per
+  // (connection, device) pair — bare device ids collide for a duplicated
+  // device, so the caller passes tagged pairs (see chat-list.tsx).
+  devicePairs,
   selectedCount,
   currentUserId,
   canViewAll,
@@ -55,7 +63,7 @@ export function BulkAssignDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  deviceIds: string[];
+  devicePairs: BulkAssignDevicePair[];
   selectedCount: number;
   currentUserId?: number;
   canViewAll: boolean;
@@ -66,18 +74,21 @@ export function BulkAssignDialog({
   const [search, setSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const pairKeys = devicePairs
+    .map(({connectionId, deviceId}) => `${connectionId}::${deviceId}`)
+    .join(',');
 
   useEffect(() => {
     if (!open) return;
     setSearch('');
     setSelectedUserId(null);
     setNote('');
-  }, [open, deviceIds.join(',')]);
+  }, [open, pairKeys]);
 
   const agentQueries = useQueries({
-    queries: deviceIds.map((deviceId) => ({
-      queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId],
-      queryFn: () => listAssignableAgents(deviceId),
+    queries: devicePairs.map(({connectionId, deviceId}) => ({
+      queryKey: ['assignable-agents', connectionId, deviceId],
+      queryFn: () => listAssignableAgents(deviceId, connectionId),
       enabled: open && Boolean(deviceId),
       staleTime: 10_000,
     })),
@@ -126,7 +137,7 @@ export function BulkAssignDialog({
       className="max-w-lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {deviceIds.length > 1 && (
+        {devicePairs.length > 1 && (
           <p className="text-xs text-muted-foreground">{t.chats.bulkAssignMultiDeviceHint}</p>
         )}
         <div className="relative">

@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
-import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
+import {TRANSITIONAL_CONNECTION_ID, scopedChatKey, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -60,6 +60,10 @@ export function GroupWorkspacePanel({
   const user = useAuthStore((s) => s.user);
   const canManageGroups = hasUserPermission(user, 'groups:manage');
   const deviceId = item.device_id;
+  // Task 2.7 (U13): the workspace is the (connection, device) pair's
+  // group — the same device id on two gateways shows two different
+  // groups under one bare id.
+  const connectionId = item.connection_id ?? '';
   const groupId = item.jid;
 
   const [tab, setTab] = useState<'messages' | 'overview' | 'participants' | 'settings'>('messages');
@@ -71,8 +75,8 @@ export function GroupWorkspacePanel({
   const [topicInput, setTopicInput] = useState('');
 
   const infoQuery = useQuery({
-    queryKey: ['group-info', deviceId, groupId],
-    queryFn: () => getGroupInfo(deviceId, groupId),
+    queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId],
+    queryFn: () => getGroupInfo(deviceId, groupId, connectionId),
     enabled: Boolean(deviceId && groupId),
     retry: 1,
   });
@@ -120,27 +124,27 @@ export function GroupWorkspacePanel({
   }, [activeGroup]);
 
   const participantsQuery = useQuery({
-    queryKey: ['group-participants', deviceId, groupId],
-    queryFn: () => listGroupParticipants(deviceId, groupId),
+    queryKey: ['group-participants', scopedDeviceKey(connectionId, deviceId), groupId],
+    queryFn: () => listGroupParticipants(deviceId, groupId, connectionId),
     enabled: Boolean(deviceId && groupId && tab === 'participants'),
     retry: 1,
   });
 
   const requestsQuery = useQuery({
-    queryKey: ['group-requests', deviceId, groupId],
-    queryFn: () => listGroupParticipantRequests(deviceId, groupId),
+    queryKey: ['group-requests', scopedDeviceKey(connectionId, deviceId), groupId],
+    queryFn: () => listGroupParticipantRequests(deviceId, groupId, connectionId),
     enabled: Boolean(deviceId && groupId && tab === 'participants'),
     retry: false,
   });
 
   const inviteLinkMutation = useMutation({
-    mutationFn: (reset: boolean) => getGroupInviteLink(deviceId, groupId, reset),
+    mutationFn: (reset: boolean) => getGroupInviteLink(deviceId, groupId, reset, connectionId),
     onSuccess: (res, reset) => {
       setInviteLink(res.invite_link || '');
       if (reset)
         toastWithView(t.groups.inviteLinkResetToast, {
           label: t.scheduled.viewAction,
-          to: buildGroupDeepLink(deviceId, groupId),
+          to: buildGroupDeepLink(deviceId, groupId, connectionId),
           navigate,
         });
     },
@@ -174,31 +178,31 @@ export function GroupWorkspacePanel({
       if (vars.action === 'add') {
         toastWithView(t.groups.participantsAddedToast, {
           label: t.scheduled.viewAction,
-          to: buildGroupDeepLink(deviceId, groupId),
+          to: buildGroupDeepLink(deviceId, groupId, connectionId),
           navigate,
         });
         setAddParticipantsRaw('');
       } else if (vars.action === 'promote') {
         toastWithView(t.groups.promotedToast, {
           label: t.scheduled.viewAction,
-          to: buildGroupDeepLink(deviceId, groupId),
+          to: buildGroupDeepLink(deviceId, groupId, connectionId),
           navigate,
         });
       } else if (vars.action === 'demote') {
         toastWithView(t.groups.demotedToast, {
           label: t.scheduled.viewAction,
-          to: buildGroupDeepLink(deviceId, groupId),
+          to: buildGroupDeepLink(deviceId, groupId, connectionId),
           navigate,
         });
       } else {
         toastWithView(t.groups.removedToast, {
           label: t.scheduled.viewAction,
-          to: buildGroupDeepLink(deviceId, groupId),
+          to: buildGroupDeepLink(deviceId, groupId, connectionId),
           navigate,
         });
       }
-      void queryClient.invalidateQueries({queryKey: ['group-participants', deviceId, groupId]});
-      void queryClient.invalidateQueries({queryKey: ['group-info', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-participants', scopedDeviceKey(connectionId, deviceId), groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -210,11 +214,11 @@ export function GroupWorkspacePanel({
     onSuccess: (_res, vars) => {
       toastWithView(vars.decision === 'approve' ? t.groups.requestApprovedToast : t.groups.requestRejectedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['group-requests', deviceId, groupId]});
-      void queryClient.invalidateQueries({queryKey: ['group-participants', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-requests', scopedDeviceKey(connectionId, deviceId), groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-participants', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -241,10 +245,10 @@ export function GroupWorkspacePanel({
     onSuccess: () => {
       toastWithView(t.groups.nameUpdatedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['group-info', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -255,10 +259,10 @@ export function GroupWorkspacePanel({
     onSuccess: () => {
       toastWithView(t.groups.topicUpdatedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['group-info', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -276,10 +280,10 @@ export function GroupWorkspacePanel({
     onSuccess: () => {
       toastWithView(t.groups.photoUpdatedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['contact-avatar', connectionId, deviceId, groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -290,10 +294,10 @@ export function GroupWorkspacePanel({
     onSuccess: () => {
       toastWithView(t.groups.settingUpdatedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['group-info', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -304,10 +308,10 @@ export function GroupWorkspacePanel({
     onSuccess: () => {
       toastWithView(t.groups.settingUpdatedToast, {
         label: t.scheduled.viewAction,
-        to: buildGroupDeepLink(deviceId, groupId),
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['group-info', deviceId, groupId]});
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
       onChanged();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -349,6 +353,7 @@ export function GroupWorkspacePanel({
 
           <ContactAvatar
             deviceId={deviceId}
+            connectionId={connectionId}
             jid={groupId}
             name={activeGroup.Name || groupId}
             sizeClass="size-10"
@@ -460,6 +465,7 @@ export function GroupWorkspacePanel({
           {tab === 'participants' && (
             <GroupParticipantsPanel
               deviceId={deviceId}
+              connectionId={connectionId}
               canManageGroups={canManageGroups}
               addParticipantsRaw={addParticipantsRaw}
               onAddParticipantsRawChange={setAddParticipantsRaw}

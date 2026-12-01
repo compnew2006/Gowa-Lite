@@ -101,6 +101,29 @@ export function InboxPolicyForm({canWrite}: {canWrite: boolean}) {
         <p className="mt-1 text-xs text-muted-foreground">{t.settings.inboxPolicySubtitle}</p>
       </div>
 
+      {policyQuery.isError && (
+        // Task 2.8 (U9): the policy never loaded — say so instead of
+        // showing the default options as if they were the saved ones,
+        // and keep save disabled below until the real policy arrives.
+        <div
+          data-testid="inbox-policy-load-error"
+          className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs"
+        >
+          <p className="font-semibold text-destructive">{t.settings.policyLoadError}</p>
+          <p className="text-muted-foreground">{toApiError(policyQuery.error).message}</p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void policyQuery.refetch()}
+            >
+              {t.retry}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <fieldset disabled={!canWrite} className="flex flex-col gap-2">
         <legend className="mb-1 text-xs font-semibold text-foreground">
           {t.settings.unassignedReplyLabel}
@@ -167,7 +190,15 @@ export function InboxPolicyForm({canWrite}: {canWrite: boolean}) {
         <div className="flex justify-end border-t border-border pt-4">
           <Button
             type="submit"
-            disabled={savePolicyMutation.isPending || policyQuery.isLoading}
+            // Task 2.8 (U9): keep save disabled until the real policy
+            // loads successfully — saving the defaults over it would
+            // silently overwrite the saved policy.
+            disabled={
+              savePolicyMutation.isPending ||
+              policyQuery.isLoading ||
+              policyQuery.isError ||
+              !policyQuery.data
+            }
           >
             {savePolicyMutation.isPending ? (
               <Loader2 className="size-4 animate-spin" />

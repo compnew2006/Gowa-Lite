@@ -72,7 +72,7 @@ export function useChatRowActions({
             await archiveUnifiedChat(chat.device_id, chat.jid, action.archived);
             toastWithView(action.archived ? t.chats.archivedToast : t.chats.unarchivedToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
               navigate,
             });
             invalidateChats();
@@ -82,7 +82,7 @@ export function useChatRowActions({
             await pinUnifiedChat(chat.device_id, chat.jid, action.pinned);
             toastWithView(action.pinned ? t.chats.pinnedToast : t.chats.unpinnedToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
               navigate,
             });
             invalidateChats();
@@ -92,7 +92,7 @@ export function useChatRowActions({
             await muteUnifiedChat(chat.device_id, chat.jid, action.duration);
             toastWithView(action.duration === 'unmute' ? t.chats.unmutedToast : t.chats.mutedToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
               navigate,
             });
             invalidateChats();
@@ -102,7 +102,7 @@ export function useChatRowActions({
             await setUnifiedChatUnread(chat.device_id, chat.jid, action.unread);
             toastWithView(action.unread ? t.chats.markedUnreadToast : t.chats.markedReadToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
               navigate,
             });
             invalidateChats();
@@ -112,7 +112,7 @@ export function useChatRowActions({
             await favouriteUnifiedChat(chat.device_id, chat.jid, action.favourite);
             toastWithView(action.favourite ? t.chats.favouriteAddedToast : t.chats.favouriteRemovedToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
               navigate,
             });
             invalidateChats();
@@ -152,7 +152,7 @@ export function useChatRowActions({
         await blockUnifiedChat(chat.device_id, chat.jid, blocked);
         toastWithView(blocked ? t.chats.blockedToast : t.chats.unblockedToast, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
         invalidateChats();
@@ -160,11 +160,11 @@ export function useChatRowActions({
         await clearUnifiedChat(chat.device_id, chat.jid);
         toastWithView(t.chats.clearedToast, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
         void queryClient.invalidateQueries({
-          queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+          queryKey: messageQueryKeys.chat(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
         });
         invalidateChats();
         onChatCleared?.(chat);
@@ -176,7 +176,7 @@ export function useChatRowActions({
           navigate,
         });
         void queryClient.removeQueries({
-          queryKey: messageQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
+          queryKey: messageQueryKeys.chat(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
         });
         invalidateChats();
         onChatDeleted?.(chat);

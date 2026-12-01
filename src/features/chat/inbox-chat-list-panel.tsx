@@ -43,7 +43,7 @@ export function InboxChatListPanel({
   onSelectedDeviceIdsChange: (deviceIds: string[]) => void;
   onChatDeleted?: (chat: UnifiedChat) => void;
   onSelect: (chat: UnifiedChat) => void;
-  onStartChat: (deviceId: string, jid: string) => void;
+  onStartChat: (deviceId: string, jid: string, connectionId?: string) => void;
 }) {
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');

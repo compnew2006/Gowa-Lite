@@ -30,16 +30,24 @@ function formatCallerLabel(callerName: string, callerJid: string): string {
   return cleanJid || callerJid;
 }
 
-export function RejectCallPanel({deviceId}: {deviceId: string}) {
+export function RejectCallPanel({
+  deviceId,
+  // Review fix (2.7 residue): the settings belong to the (connection,
+  // device) pair — the workspace passes the device's connection_id.
+  connectionId,
+}: {
+  deviceId: string;
+  connectionId?: string;
+}) {
   const {lang, t} = useI18n();
   const navigate = useNavigate();
   const copy = t.misc.callAutoReject;
   const queryClient = useQueryClient();
-  const queryKey = ['call-auto-reject', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
+  const queryKey = ['call-auto-reject', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId] as const;
 
   const settingsQuery = useQuery({
     queryKey,
-    queryFn: () => getCallAutoRejectSettings(deviceId),
+    queryFn: () => getCallAutoRejectSettings(deviceId, connectionId),
     enabled: Boolean(deviceId),
     staleTime: 0,
   });
@@ -52,7 +60,7 @@ export function RejectCallPanel({deviceId}: {deviceId: string}) {
   useEffect(() => {
     setSyncedFrom(null);
     setReplyDraft('');
-  }, [deviceId]);
+  }, [deviceId, connectionId]);
 
   useEffect(() => {
     if (settingsQuery.data && syncedFrom === null) {
@@ -62,7 +70,8 @@ export function RejectCallPanel({deviceId}: {deviceId: string}) {
   }, [settingsQuery.data, syncedFrom]);
 
   const toggleMutation = useMutation({
-    mutationFn: (enabled: boolean) => saveCallAutoRejectSettings(deviceId, {enabled}),
+    mutationFn: (enabled: boolean) =>
+      saveCallAutoRejectSettings(deviceId, {enabled}, connectionId),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data);
       toastWithView(copy.saved, {
@@ -76,7 +85,7 @@ export function RejectCallPanel({deviceId}: {deviceId: string}) {
 
   const replyMutation = useMutation({
     mutationFn: (payload: {reply_message?: string; reset_message?: boolean}) =>
-      saveCallAutoRejectSettings(deviceId, payload),
+      saveCallAutoRejectSettings(deviceId, payload, connectionId),
     onSuccess: (data, variables) => {
       queryClient.setQueryData(queryKey, data);
       setReplyDraft(data.reply_message);
@@ -92,17 +101,21 @@ export function RejectCallPanel({deviceId}: {deviceId: string}) {
 
   const rejectCallMutation = useMutation({
     mutationFn: () =>
-      rejectCall(deviceId, {
-        caller_jid: callerJid.trim(),
-        call_id: callId.trim(),
-      }),
+      rejectCall(
+        deviceId,
+        {
+          caller_jid: callerJid.trim(),
+          call_id: callId.trim(),
+        },
+        connectionId,
+      ),
     onSuccess: () => {
       // P2-10: the rejected call's caller chat is the viewable item —
       // capture the JID before the form is cleared below.
       const target = toWhatsAppJid(callerJid.trim());
       toastWithView(t.misc.callRejectedToast, {
         label: t.scheduled.viewAction,
-        to: target ? buildConversationDeepLink(deviceId, target) : '/account',
+        to: target ? buildConversationDeepLink(deviceId, target, connectionId) : '/account',
         navigate,
       });
       setCallerJid('');

@@ -5,6 +5,7 @@ import {getAuthStatus} from '@/api/client';
 import type {ChatAssignmentSummary, UnifiedChatsResponse, User} from '@/api/types';
 import {onWsBatch, type WsEvent} from '@/lib/events';
 import type {useI18n} from '@/lib/i18n';
+import {applyBridgeStatusEvent} from '@/lib/bridge-status';
 import {syncLiveQueryBatch, syncLiveQueryCache} from '@/lib/live-query-sync';
 import {
   extractIncomingAlertData,
@@ -13,6 +14,12 @@ import {
   shouldAlertIncomingChat,
   useNotificationPrefsStore,
 } from '@/lib/notifications';
+import {useWsStore} from '@/lib/ws';
+import {
+  invalidateLiveQueriesAfterReconnect,
+  nextWsReconnectState,
+  type WsReconnectTracker,
+} from '@/lib/ws-catchup';
 import {hasSameAccessScope, useAuthStore} from '@/stores/auth';
 import {
   TRANSITIONAL_CONNECTION_ID,
@@ -83,6 +90,13 @@ export function useLiveCoordinator({
   // skipCacheSync is set by handleLiveBatch, which already applied the whole
   // batch's cache patches (with one coalesced inbox invalidation) up front.
   const handleLiveEvent = useEffectEvent((event: WsEvent, skipCacheSync = false) => {
+    // Task 2.4 (U5): a BRIDGE_STATUS frame is status, not a message —
+    // apply it to the bridge store and stop; it needs no cache sync,
+    // lifecycle patch, or alert.
+    if ((event.code || '').toUpperCase() === 'BRIDGE_STATUS') {
+      applyBridgeStatusEvent(event);
+      return;
+    }
     if (!user) return;
     const code = (event.code || '').toUpperCase();
     if (code === 'USER_ACCESS_UPDATED') {
@@ -194,8 +208,10 @@ export function useLiveCoordinator({
         );
         notif.onclick = () => {
           window.focus();
+          // Task 2.9 (U12): carry the gateway so the click opens the
+          // chat on the right connection, not the first match.
           navigate(
-            `/chats?device=${encodeURIComponent(alert.deviceId)}&jid=${encodeURIComponent(alert.chatJid)}`,
+            `/chats?device=${encodeURIComponent(alert.deviceId)}&jid=${encodeURIComponent(alert.chatJid)}${alert.connectionId ? `&connection=${encodeURIComponent(alert.connectionId)}` : ''}`,
           );
           notif.close();
         };
@@ -219,4 +235,19 @@ export function useLiveCoordinator({
   useEffect(() => {
     if (hasSession) return onWsBatch(handleLiveBatch);
   }, [hasSession]);
+
+  // Task 2.5 (U6): watch the socket state — on a RECONNECT (connected
+  // again after having been connected before), refetch the live lists
+  // so messages missed while the socket was down appear without the
+  // operator switching chats. A first connect is not a reconnect.
+  const wsStatus = useWsStore((state) => state.status);
+  const reconnectTrackerRef = useRef<WsReconnectTracker>({hadConnected: false});
+  useEffect(() => {
+    const {state, reconnected} = nextWsReconnectState(
+      reconnectTrackerRef.current,
+      wsStatus,
+    );
+    reconnectTrackerRef.current = state;
+    if (reconnected && user) invalidateLiveQueriesAfterReconnect(queryClient);
+  }, [wsStatus, user, queryClient]);
 }

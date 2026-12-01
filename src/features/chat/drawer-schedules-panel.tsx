@@ -273,7 +273,10 @@ export function ScheduledPanelBody({
   const canManageSchedules = hasUserPermission(user, 'schedules:manage');
 
   const schedulesQuery = useQuery({
-    queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+    // Review fix (2.7 residue): tagged with the chat's real connection
+    // so it matches message-view's key and the lifecycle invalidation
+    // reaches it (the schedules REQUEST stays bare — follow-up).
+    queryKey: ['unified-chat-schedules', chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     queryFn: () => listUnifiedChatSchedules(chat.device_id, chat.jid),
     enabled: !isContentRedacted,
   });

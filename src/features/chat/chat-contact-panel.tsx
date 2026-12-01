@@ -85,6 +85,7 @@ export function ChatContactPanelBody({
       <div className="flex flex-col items-center gap-2 border-b border-border px-4 py-5 text-center">
         <ContactAvatar
           deviceId={chat.device_id}
+          connectionId={chat.connection_id}
           jid={chat.jid}
           name={name}
           sizeClass="size-16"

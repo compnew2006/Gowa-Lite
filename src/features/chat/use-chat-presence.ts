@@ -28,10 +28,14 @@ export {PRESENCE_HEARTBEAT_MS};
 export function useChatPresence({
   deviceId,
   chatJid,
+  connectionId,
   enabled = true,
 }: {
   deviceId: string;
   chatJid: string;
+  // Task 2.9 (U8): the gateway the chat is open on — without it the
+  // hook would show the other gateway's viewers for a duplicated device.
+  connectionId?: string;
   enabled?: boolean;
 }): ChatPresenceViewer[] {
   const userId = useAuthStore((s) => s.user?.id);
@@ -40,12 +44,12 @@ export function useChatPresence({
 
   useEffect(() => {
     setViewers([]);
-  }, [deviceId, chatJid]);
+  }, [deviceId, chatJid, connectionId]);
 
   useEffect(() => {
     if (!enabled || !deviceId || !chatJid || userId === undefined) return undefined;
     const send = (code: 'CHAT_VIEWING' | 'CHAT_VIEWING_HEARTBEAT' | 'CHAT_LEAVING') =>
-      wsClient.sendPresenceMessage(code, deviceId, chatJid);
+      wsClient.sendPresenceMessage(code, deviceId, chatJid, connectionId);
     send('CHAT_VIEWING');
     const timer = window.setInterval(
       () => send('CHAT_VIEWING_HEARTBEAT'),
@@ -56,6 +60,15 @@ export function useChatPresence({
       if (!parsed) return;
       if (parsed.deviceId !== deviceId) return;
       if (parsed.chatJid.toLowerCase() !== chatJid.toLowerCase()) return;
+      // Task 2.9 (U8): ignore the other gateway's list. A frame with no
+      // connection stamped is the legacy single-gateway case — accept it
+      // only when this hook also has no gateway to match against.
+      if (
+        connectionId !== undefined &&
+        (parsed.connectionId ?? '') !== connectionId
+      ) {
+        return;
+      }
       setViewers(parsed.viewers);
     });
     return () => {
@@ -63,7 +76,7 @@ export function useChatPresence({
       off();
       send('CHAT_LEAVING');
     };
-  }, [deviceId, chatJid, enabled, userId, wsStatus]);
+  }, [deviceId, chatJid, connectionId, enabled, userId, wsStatus]);
 
   return viewers;
 }

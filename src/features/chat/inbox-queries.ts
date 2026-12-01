@@ -87,6 +87,11 @@ function patchPrivateChatReadResponse(
   old: UnifiedChatsResponse | undefined,
   deviceId: string,
   jid: string,
+  // Task 2.9 (U7): when the connection is known, clear only that
+  // connection's copy — the same (device, chat) on another gateway is a
+  // different chat, so clearing both hides the other's unread.
+  // Mirrors markExtraChatRead in use-paginated-chats.ts.
+  connectionId?: string,
 ): UnifiedChatsResponse | undefined {
   if (!old) return old;
 
@@ -95,6 +100,7 @@ function patchPrivateChatReadResponse(
     if (
       item.device_id === deviceId &&
       item.jid === jid &&
+      (connectionId === undefined || (item.connection_id ?? '') === connectionId) &&
       (item.unread_count ?? 0) > 0
     ) {
       removed += item.unread_count ?? 0;
@@ -115,9 +121,10 @@ export function markPrivateChatReadInInboxCache(
   queryClient: Pick<QueryClient, 'setQueriesData'>,
   deviceId: string,
   jid: string,
+  connectionId?: string,
 ): void {
   queryClient.setQueriesData<UnifiedChatsResponse>(
     {queryKey: UNIFIED_CHATS_QUERY_PREFIX},
-    (old) => patchPrivateChatReadResponse(old, deviceId, jid),
+    (old) => patchPrivateChatReadResponse(old, deviceId, jid, connectionId),
   );
 }

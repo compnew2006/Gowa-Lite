@@ -116,6 +116,7 @@ export function StatusGroupList({
                 >
                   <ContactAvatar
                     deviceId={group.device_id}
+                    connectionId={group.items[0]?.connection_id}
                     jid={group.sender_jid || group.device_id}
                     name={group.sender_display_name}
                     sizeClass="size-11"
@@ -186,6 +187,7 @@ function StatusItemCard({item}: {item: UnifiedStatusItem}) {
         <div className="mt-2">
           <MessageMedia
             deviceId={item.device_id}
+            connectionId={item.connection_id}
             message={{
               id: item.id,
               chat_jid: 'status@broadcast',
@@ -246,6 +248,7 @@ export function StatusDetailPanel({
 
           <ContactAvatar
             deviceId={group.device_id}
+            connectionId={group.items[0]?.connection_id}
             jid={group.sender_jid || group.device_id}
             name={group.sender_display_name}
             sizeClass="size-10"

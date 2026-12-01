@@ -349,6 +349,7 @@ export function GroupsSidebar({
                     ) : (
                       <ContactAvatar
                         deviceId={item.device_id}
+                        connectionId={item.connection_id}
                         jid={item.jid}
                         name={item.name}
                         sizeClass="size-11"

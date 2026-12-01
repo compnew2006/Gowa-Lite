@@ -21,8 +21,17 @@ function unwrapArrayPayload<T>(raw: unknown): T[] {
   return [];
 }
 
-export async function listDeviceNewsletters(deviceId: string): Promise<NewsletterMetadata[]> {
-  const res = await results<unknown>(http.get(`/devices/${enc(deviceId)}/newsletters`));
+export async function listDeviceNewsletters(
+  deviceId: string,
+  // Task 2.7 (U13): the same device id on two connections lists the
+  // wrong gateway's channels when the connection is not named.
+  connectionId?: string,
+): Promise<NewsletterMetadata[]> {
+  const res = await results<unknown>(
+    http.get(`/devices/${enc(deviceId)}/newsletters`, {
+      params: {connection_id: connectionId || undefined},
+    }),
+  );
   return unwrapArrayPayload<NewsletterMetadata>(res);
 }
 
@@ -103,9 +112,13 @@ export function downloadNewsletterMedia(
 
 export async function listNewsletterLiveUpdates(
   deviceId: string,
+  // Task 2.7 (U13): same pair threading as the newsletters list above.
+  connectionId?: string,
 ): Promise<LiveUpdatesSubscription[]> {
   const res = await results<unknown>(
-    http.get(`/devices/${enc(deviceId)}/newsletters/live-updates`),
+    http.get(`/devices/${enc(deviceId)}/newsletters/live-updates`, {
+      params: {connection_id: connectionId || undefined},
+    }),
   );
   return unwrapArrayPayload<LiveUpdatesSubscription>(res);
 }

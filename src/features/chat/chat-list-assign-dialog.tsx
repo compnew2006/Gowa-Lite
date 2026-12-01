@@ -47,7 +47,7 @@ export function ChatListAssignDialog({
     onSuccess: (created) => {
       toastWithView(t.chats.listCreatedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat?.device_id, chat?.jid),
+        to: buildConversationDeepLink(chat?.device_id, chat?.jid, chat?.connection_id),
         navigate,
       });
       setNewListName('');
@@ -62,7 +62,7 @@ export function ChatListAssignDialog({
     onSuccess: (_data, listId) => {
       toastWithView(t.chats.listDeletedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat?.device_id, chat?.jid),
+        to: buildConversationDeepLink(chat?.device_id, chat?.jid, chat?.connection_id),
         navigate,
       });
       setSelectedIds((prev) => prev.filter((id) => id !== listId));
@@ -81,7 +81,7 @@ export function ChatListAssignDialog({
     onSuccess: () => {
       toastWithView(t.chats.listsSavedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat?.device_id, chat?.jid),
+        to: buildConversationDeepLink(chat?.device_id, chat?.jid, chat?.connection_id),
         navigate,
       });
       invalidate();

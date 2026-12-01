@@ -231,21 +231,21 @@ describe('useActiveDevice persistence (P1-8)', () => {
     const client = makeQueryClient();
     await render(el(QueryClientProvider, {client}, el(ActiveDeviceProbe, {})));
     await flushTimers();
-    assert.equal(activeDeviceSelect().value, 'dev-tayba');
+    assert.equal(activeDeviceSelect().value, '::dev-tayba');
   });
 
   it('persists a newly selected device and restores it after remount', async () => {
     const client = makeQueryClient();
     await render(el(QueryClientProvider, {client}, el(ActiveDeviceProbe, {})));
     await flushTimers();
-    assert.equal(activeDeviceSelect().value, 'dev-asir');
+    assert.equal(activeDeviceSelect().value, '::dev-asir');
 
-    setSelectValue(activeDeviceSelect(), 'dev-tayba');
+    setSelectValue(activeDeviceSelect(), '::dev-tayba');
     await flushTimers();
     // Stage 6 (multi-gateway): the persisted active device is the scoped
     // `connection::device` pair key — the fixture devices carry no
-    // connection, so the stored key is '::dev-tayba'. The select itself
-    // still shows the bare id (see the remount assertion below).
+    // connection, so the stored key is '::dev-tayba'. Task 2.3 (U4): the
+    // select itself now shows the scoped key too.
     assert.equal(window.localStorage.getItem('gowa-lite:active-device'), '::dev-tayba');
 
     await act(async () => {
@@ -259,7 +259,7 @@ describe('useActiveDevice persistence (P1-8)', () => {
     const client2 = makeQueryClient();
     await render(el(QueryClientProvider, {client: client2}, el(ActiveDeviceProbe, {})));
     await flushTimers();
-    assert.equal(activeDeviceSelect().value, 'dev-tayba');
+    assert.equal(activeDeviceSelect().value, '::dev-tayba');
   });
 
   it('falls back to the first logged-in device when the saved device is gone', async () => {
@@ -267,7 +267,7 @@ describe('useActiveDevice persistence (P1-8)', () => {
     const client = makeQueryClient();
     await render(el(QueryClientProvider, {client}, el(ActiveDeviceProbe, {})));
     await flushTimers();
-    assert.equal(activeDeviceSelect().value, 'dev-asir');
+    assert.equal(activeDeviceSelect().value, '::dev-asir');
   });
 
   it('does not restore a saved device that is no longer logged in', async () => {
@@ -275,7 +275,7 @@ describe('useActiveDevice persistence (P1-8)', () => {
     const client = makeQueryClient();
     await render(el(QueryClientProvider, {client}, el(ActiveDeviceProbe, {})));
     await flushTimers();
-    assert.equal(activeDeviceSelect().value, 'dev-asir');
+    assert.equal(activeDeviceSelect().value, '::dev-asir');
   });
 });
 

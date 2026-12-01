@@ -22,6 +22,9 @@ export function AssignChatDialog({
   open,
   onOpenChange,
   deviceId,
+  // Task 2.7 (U13): the assignable-agents list and the assign action
+  // belong to the (connection, device) pair, not the bare device id.
+  connectionId,
   chatJid,
   chatTitle,
   currentAssigneeId,
@@ -32,6 +35,7 @@ export function AssignChatDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   deviceId: string;
+  connectionId?: string;
   chatJid: string;
   chatTitle: string;
   currentAssigneeId: number | null;
@@ -54,8 +58,8 @@ export function AssignChatDialog({
   }, [open, currentAssigneeId, deviceId, chatJid]);
 
   const agentsQuery = useQuery({
-    queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId],
-    queryFn: () => listAssignableAgents(deviceId),
+    queryKey: ['assignable-agents', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId],
+    queryFn: () => listAssignableAgents(deviceId, connectionId),
     enabled: open && Boolean(deviceId),
     staleTime: 10_000,
   });
@@ -74,26 +78,39 @@ export function AssignChatDialog({
 
   const assignMutation = useMutation({
     mutationFn: (targetUserId: number | null) =>
-      assignUnifiedChat(deviceId, chatJid, {
-        assigned_user_id: targetUserId,
-        note: note.trim() || undefined,
-        cached_title: chatTitle,
-      }),
+      assignUnifiedChat(
+        deviceId,
+        chatJid,
+        {
+          assigned_user_id: targetUserId,
+          note: note.trim() || undefined,
+          cached_title: chatTitle,
+        },
+        connectionId,
+      ),
     onSuccess: (_res, targetUserId) => {
       toastWithView(targetUserId === null ? t.chats.unassignedToast : t.chats.assignedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(deviceId, chatJid),
+        to: buildConversationDeepLink(deviceId, chatJid, connectionId),
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid)});
+      void queryClient.invalidateQueries({
+        queryKey: chatLifecycleQueryKeys.chat(
+          connectionId ?? TRANSITIONAL_CONNECTION_ID,
+          deviceId,
+          chatJid,
+        ),
+      });
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
-      void queryClient.invalidateQueries({queryKey: ['assignable-agents', TRANSITIONAL_CONNECTION_ID, deviceId]});
+      void queryClient.invalidateQueries({
+        queryKey: ['assignable-agents', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId],
+      });
       onCompleted?.();
       onOpenChange(false);
     },
     onError: (err) => {
       toast.error(toApiError(err).message);
-      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(TRANSITIONAL_CONNECTION_ID, deviceId, chatJid)});
+      void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.chat(connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId, chatJid)});
       void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
     },
   });

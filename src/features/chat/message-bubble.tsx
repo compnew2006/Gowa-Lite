@@ -351,6 +351,9 @@ export const MessageBubble = memo(function MessageBubble({
   message,
   quoted,
   deviceId,
+  // Task 2.7 (U13): the media inside the bubble belongs to the
+  // (connection, device) pair, not the bare device id.
+  connectionId,
   isDeviceReady,
   canReactAndReply = true,
   isReactionPickerOpen,
@@ -368,6 +371,7 @@ export const MessageBubble = memo(function MessageBubble({
   message: MessageInfo;
   quoted: MessageInfo | null | undefined;
   deviceId: string;
+  connectionId?: string;
   isDeviceReady: boolean;
   canReactAndReply?: boolean;
   isReactionPickerOpen: boolean;
@@ -487,7 +491,7 @@ export const MessageBubble = memo(function MessageBubble({
           ) : message.content || hasMedia ? (
             <div className={cn(isRevoked && 'opacity-70')}>
               {message.content && <FormattedText text={message.content} />}
-              {hasMedia && <MessageMedia message={message} deviceId={deviceId} />}
+              {hasMedia && <MessageMedia message={message} deviceId={deviceId} connectionId={connectionId} />}
             </div>
           ) : isRevoked ? (
             <p className="text-xs italic text-muted-foreground opacity-75">

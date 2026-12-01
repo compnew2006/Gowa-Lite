@@ -7,6 +7,14 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {useI18n} from '@/lib/i18n';
 import {toWhatsAppJid} from '@/lib/phone';
+import {parseScopedDeviceKey, scopedDeviceKey} from '../../../shared/gateway-identity.ts';
+
+/** Review re-check 2 (U12): the picker value is the pair-scoped key —
+// the same device id on two gateways is two accounts, and a bare id
+// cannot tell them apart. */
+function accountKey(account: AccountSummary): string {
+  return scopedDeviceKey(account.connection_id ?? '', account.id);
+}
 
 export function NewChatDialog({
   open,
@@ -19,7 +27,7 @@ export function NewChatDialog({
   onOpenChange: (open: boolean) => void;
   accounts: AccountSummary[];
   defaultDeviceId?: string;
-  onStartChat: (deviceId: string, jid: string) => void;
+  onStartChat: (deviceId: string, jid: string, connectionId?: string) => void;
 }) {
   const {t} = useI18n();
   const [deviceId, setDeviceId] = useState('');
@@ -29,16 +37,19 @@ export function NewChatDialog({
   useEffect(() => {
     if (!open) return;
     const preferred =
-      (defaultDeviceId && accounts.find((a) => a.id === defaultDeviceId)?.id) ||
-      accounts.find((a) => a.state === 'logged_in')?.id ||
-      accounts[0]?.id ||
-      '';
-    setDeviceId(preferred);
+      // defaultDeviceId is a scoped key; a bare id still matches its
+      // account for callers that pass one.
+      (defaultDeviceId &&
+        (accounts.find((a) => accountKey(a) === defaultDeviceId) ??
+          accounts.find((a) => a.id === defaultDeviceId))) ||
+      accounts.find((a) => a.state === 'logged_in') ||
+      accounts[0];
+    setDeviceId(preferred ? accountKey(preferred) : '');
     setRecipient('');
     setError(null);
   }, [accounts, defaultDeviceId, open]);
 
-  const selectedAccount = accounts.find((a) => a.id === deviceId);
+  const selectedAccount = accounts.find((a) => accountKey(a) === deviceId);
   const isSelectedOffline = Boolean(selectedAccount && selectedAccount.state !== 'logged_in');
 
   const handleSubmit = (event: FormEvent) => {
@@ -49,7 +60,8 @@ export function NewChatDialog({
       setError(t.chats.newChatInvalidRecipient);
       return;
     }
-    onStartChat(deviceId, jid);
+    const parsed = parseScopedDeviceKey(deviceId);
+    onStartChat(parsed?.deviceId ?? deviceId, jid, parsed?.connectionId);
     onOpenChange(false);
   };
 
@@ -74,8 +86,9 @@ export function NewChatDialog({
               <option value="">{t.chats.noAccountsAvailable}</option>
             ) : (
               accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
+                <option key={accountKey(acc)} value={accountKey(acc)}>
                   {acc.display_name}
+                  {acc.connection_name ? ` — ${acc.connection_name}` : ''}
                   {acc.state !== 'logged_in' ? ` ${t.chats.offlineTag}` : ''}
                 </option>
               ))

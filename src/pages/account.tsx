@@ -1,4 +1,5 @@
 import {useMemo, useState} from 'react';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {useQuery} from '@tanstack/react-query';
 import {RefreshCw, Search} from 'lucide-react';
 import {useSearchParams} from 'react-router-dom';
@@ -34,6 +35,7 @@ export default function AccountPage() {
 
   const deviceState = useActiveDevice(initialDeviceParam);
   const deviceId = deviceState.selectedDeviceId;
+  const connectionId = deviceState.selectedConnectionId;
   const activeDevice = deviceState.selectedDevice;
 
   const [contactSearch, setContactSearch] = useState('');
@@ -44,8 +46,10 @@ export default function AccountPage() {
   const lookup = useAccountLookup(deviceId);
 
   const contactsQuery = useQuery({
-    queryKey: ['account-contacts', deviceId],
-    queryFn: () => listAccountContacts(deviceId),
+    // Task 2.7 (U13): the key is tagged with the scoped pair — the same
+    // device id on two connections must not share one cached list.
+    queryKey: ['account-contacts', scopedDeviceKey(connectionId, deviceId)],
+    queryFn: () => listAccountContacts(deviceId, connectionId),
     enabled: Boolean(deviceId),
     retry: 1,
   });
@@ -210,6 +214,7 @@ export default function AccountPage() {
                       >
                         <ContactAvatar
                           deviceId={deviceId}
+                          connectionId={connectionId}
                           jid={contact.jid}
                           name={display}
                           sizeClass="size-10"
@@ -238,6 +243,7 @@ export default function AccountPage() {
         hasDetail ? (
           <AccountLookupDetail
             deviceId={deviceId}
+            connectionId={connectionId}
             lookupTarget={lookupTarget}
             selectedContactName={selectedContactName}
             onLookupTargetChange={setLookupTarget}

@@ -29,6 +29,7 @@ import {formatJidPhone} from '@/features/chat/display-name';
 import type {OtherAccountRef} from '@/features/chat/other-accounts';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
+import {scopedDeviceKey} from '../../../shared/gateway-identity.ts';
 
 export function MessageViewHeader({
   chat,
@@ -201,6 +202,7 @@ export function MessageViewHeader({
           )}
           <ContactAvatar
             deviceId={chat.device_id}
+            connectionId={chat.connection_id}
             jid={chat.jid}
             name={displayName}
             sizeClass="size-10"
@@ -258,7 +260,7 @@ export function MessageViewHeader({
                 <ArrowLeftRight className="size-3 shrink-0" />
                 <span className="font-medium">{t.chats.alsoOnOtherAccountPrefix}</span>
                 {otherAccounts.map((acc, index) => (
-                  <span key={acc.device_id} className="inline-flex items-center gap-1">
+                  <span key={scopedDeviceKey(acc.connection_id ?? '', acc.device_id)} className="inline-flex items-center gap-1">
                     {index > 0 && <span aria-hidden="true">·</span>}
                     {onSwitchAccount ? (
                       <button

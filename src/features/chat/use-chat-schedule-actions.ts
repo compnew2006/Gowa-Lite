@@ -32,7 +32,7 @@ export function useChatScheduleActions(chat: UnifiedChat) {
 
   const invalidateSchedules = () => {
     void queryClient.invalidateQueries({
-      queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+      queryKey: ['unified-chat-schedules', chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
     });
     // Rows may belong to other devices (P1-1), so invalidate the whole
     // scheduled-page list prefix, not just this chat's device.

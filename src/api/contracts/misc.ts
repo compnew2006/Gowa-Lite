@@ -60,6 +60,10 @@ export interface UnifiedStatusAccountSummary {
   phone_number?: string;
   state: DeviceState;
   status_count: number;
+  // Task 2.7 (U13): the connection the account was listed from — the
+  // same device id on two connections is two accounts.
+  connection_id?: string;
+  connection_name?: string;
 }
 
 export interface UnifiedStatusItem {
@@ -77,6 +81,8 @@ export interface UnifiedStatusItem {
   device_id: string;
   device_display_name: string;
   device_state: DeviceState;
+  // Task 2.7 (U13): the connection the status was fetched from.
+  connection_id?: string;
 }
 
 export interface UnifiedStatusesResponse {

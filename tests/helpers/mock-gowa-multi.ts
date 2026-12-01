@@ -311,6 +311,34 @@ async function startOne(
         sendJson({data: [{JID: '120363000000000001@g.us', Name: `Group on ${name}`, gateway: connectionId}]});
         return;
       }
+      // Task 2.7 (U13): gateway-tagged group workspace endpoints, so a
+      // test can prove info / participants / requests / invite-link were
+      // fetched from exactly one gateway.
+      if (url.pathname === '/group/info' && req.method === 'GET') {
+        sendJson({JID: '120363000000000001@g.us', Name: `Group on ${name}`, gateway: connectionId});
+        return;
+      }
+      if (url.pathname === '/group/participants' && req.method === 'GET') {
+        sendJson({
+          group_id: '120363000000000001@g.us',
+          name: `Group on ${name}`,
+          participants: [{jid: '111@s.whatsapp.net', name: `Member on ${name}`, gateway: connectionId}],
+        });
+        return;
+      }
+      if (url.pathname === '/group/participant-requests' && req.method === 'GET') {
+        sendJson({
+          data: [{jid: '222@s.whatsapp.net', name: `Requester on ${name}`, gateway: connectionId}],
+        });
+        return;
+      }
+      if (url.pathname === '/group/invite-link' && req.method === 'GET') {
+        sendJson({
+          invite_link: `https://chat.whatsapp.com/invite-${connectionId}`,
+          gateway: connectionId,
+        });
+        return;
+      }
       if (url.pathname === '/send/schedules' && req.method === 'GET') {
         sendJson({data: [], gateway: connectionId});
         return;

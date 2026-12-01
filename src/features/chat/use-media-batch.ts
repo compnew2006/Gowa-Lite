@@ -59,10 +59,14 @@ function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
 
 export function useMediaBatch({
   deviceId,
+  // Task 2.7 (U13): the batch download fetches media from the
+  // (connection, device) pair, not the bare device id.
+  connectionId,
   chatJid,
   downloadableMessages,
 }: {
   deviceId: string;
+  connectionId?: string;
   chatJid: string;
   downloadableMessages: MessageInfo[];
 }) {
@@ -154,13 +158,15 @@ export function useMediaBatch({
       message: MessageInfo,
       signal: AbortSignal,
     ): Promise<{bytes: Uint8Array<ArrayBuffer>; contentType: string; filename: string}> => {
-      const resolved = await queryClient.fetchQuery(messageMediaQuery(deviceId, message.chat_jid, message.id, signal));
+      const resolved = await queryClient.fetchQuery(
+        messageMediaQuery(deviceId, message.chat_jid, message.id, connectionId, signal),
+      );
       if (!resolved?.proxy_url) throw new Error(t.chats.mediaUnavailable);
       const {bytes, contentType} = await fetchAuthorizedMediaBytes(resolved.proxy_url, signal);
       const filename = resolveChatMediaFilename(message, contentType, resolved.filename);
       return {bytes, contentType, filename};
     },
-    [deviceId, queryClient, t.chats.mediaUnavailable],
+    [connectionId, deviceId, queryClient, t.chats.mediaUnavailable],
   );
 
   const runBatch = useCallback(

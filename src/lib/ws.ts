@@ -46,10 +46,20 @@ class WsClient {
     code: 'CHAT_VIEWING' | 'CHAT_VIEWING_HEARTBEAT' | 'CHAT_LEAVING',
     deviceId: string,
     chatJid: string,
+    // Task 2.9 (U8): the gateway the chat is open on — the server keeps
+    // one viewer list per gateway for a duplicated device id.
+    connectionId?: string,
   ): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
     try {
-      this.socket.send(JSON.stringify({code, device_id: deviceId, chat_jid: chatJid}));
+      this.socket.send(
+        JSON.stringify({
+          code,
+          device_id: deviceId,
+          chat_jid: chatJid,
+          ...(connectionId ? {connection_id: connectionId} : {}),
+        }),
+      );
       return true;
     } catch {
       return false;

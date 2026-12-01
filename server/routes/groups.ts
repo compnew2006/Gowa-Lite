@@ -3,6 +3,7 @@ import {getGroupUnreadSummaryForUser} from '../db.ts';
 import {
   createApiRouter,
   handleRouteError,
+  readRequestConnectionId,
   requireAuth,
   requirePermission,
 } from '../middleware/auth.ts';
@@ -102,7 +103,12 @@ export function registerGroupRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       const rawJid = decodeRouteParam(req.params.jid);
       try {
-        const {chatJid, lastReadSeq} = await markGroupRead({user: req.user!, deviceId, rawJid});
+        const {chatJid, lastReadSeq} = await markGroupRead({
+          user: req.user!,
+          deviceId,
+          rawJid,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({
           code: 'SUCCESS',
           message: 'ok',
@@ -160,7 +166,12 @@ export function registerGroupRoutes(): Router {
       const body = req.body as {link?: unknown};
       const link = typeof body.link === 'string' ? body.link.trim() : '';
       try {
-        const result = await joinGroupWithLink({user: req.user!, deviceId, link});
+        const result = await joinGroupWithLink({
+          user: req.user!,
+          deviceId,
+          link,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'تم الانضمام للمجموعة', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -176,7 +187,12 @@ export function registerGroupRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       const link = typeof req.query.link === 'string' ? req.query.link.trim() : '';
       try {
-        const result = await getGroupInfoFromLink({user: req.user!, deviceId, link});
+        const result = await getGroupInfoFromLink({
+          user: req.user!,
+          deviceId,
+          link,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -192,7 +208,12 @@ export function registerGroupRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       const groupId = typeof req.query.group_id === 'string' ? req.query.group_id.trim() : '';
       try {
-        const result = await getGroupInfo({user: req.user!, deviceId, groupId});
+        const result = await getGroupInfo({
+          user: req.user!,
+          deviceId,
+          groupId,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -225,7 +246,12 @@ export function registerGroupRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       const groupId = typeof req.query.group_id === 'string' ? req.query.group_id.trim() : '';
       try {
-        const result = await listGroupParticipants({user: req.user!, deviceId, groupId});
+        const result = await listGroupParticipants({
+          user: req.user!,
+          deviceId,
+          groupId,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);
@@ -283,7 +309,12 @@ export function registerGroupRoutes(): Router {
       const deviceId = decodeRouteParam(req.params.deviceId);
       const groupId = typeof req.query.group_id === 'string' ? req.query.group_id.trim() : '';
       try {
-        const result = await listParticipantRequests({user: req.user!, deviceId, groupId});
+        const result = await listParticipantRequests({
+          user: req.user!,
+          deviceId,
+          groupId,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result ?? []});
       } catch (err) {
         handleRouteError(res, err);
@@ -394,7 +425,13 @@ export function registerGroupRoutes(): Router {
       const groupId = typeof req.query.group_id === 'string' ? req.query.group_id.trim() : '';
       const reset = req.query.reset === 'true';
       try {
-        const result = await getGroupInviteLink({user: req.user!, deviceId, groupId, reset});
+        const result = await getGroupInviteLink({
+          user: req.user!,
+          deviceId,
+          groupId,
+          reset,
+          connectionId: readRequestConnectionId(req),
+        });
         res.json({code: 'SUCCESS', message: 'ok', results: result});
       } catch (err) {
         handleRouteError(res, err);

@@ -112,7 +112,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
           if (source === 'manual') {
             toastWithView(t.chats.historyRequestedToast, {
               label: t.scheduled.viewAction,
-              to: buildConversationDeepLink(chat.device_id, chat.jid),
+              to: buildConversationDeepLink(chat.device_id, chat.jid, connectionId),
               navigate,
             });
           }
@@ -219,7 +219,7 @@ export function useMessageHistory({chat, openNonce, search, mediaOnly, redaction
       await requestUnifiedChatHistory(chat.device_id, chat.jid, PAGE_SIZE);
       toastWithView(t.chats.historyRequestedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, connectionId),
         navigate,
       });
       setHistoryPollUntil(Date.now() + HISTORY_POLL_WINDOW_MS);

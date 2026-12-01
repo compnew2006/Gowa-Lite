@@ -25,6 +25,9 @@ export function MessageTimelineList({
   timelineContentRef,
   lang,
   deviceId,
+  // Task 2.7 (U13): the media inside the bubbles belongs to the
+  // (connection, device) pair, not the bare device id.
+  connectionId,
   isDeviceReady,
   canWriteChats,
   canRevokeOwnChats,
@@ -46,6 +49,7 @@ export function MessageTimelineList({
   timelineContentRef: RefObject<HTMLDivElement | null>;
   lang: LanguagePreference;
   deviceId: string;
+  connectionId?: string;
   isDeviceReady: boolean;
   canWriteChats: boolean;
   canRevokeOwnChats: boolean;
@@ -158,6 +162,7 @@ export function MessageTimelineList({
                 message={item.message}
                 quoted={replyTarget(item.message)}
                 deviceId={deviceId}
+                connectionId={connectionId}
                 isDeviceReady={isDeviceReady}
                 canReactAndReply={canWriteChats && !isSendingBlocked}
                 isReactionPickerOpen={reactionPickerMessageId === item.message.id}

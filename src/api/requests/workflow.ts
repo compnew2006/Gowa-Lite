@@ -10,9 +10,16 @@ import type {
 const enc = encodeURIComponent;
 
 // Chat Lifecycle & Assignment
-export async function listAssignableAgents(deviceId: string): Promise<AssignableAgent[]> {
+export async function listAssignableAgents(
+  deviceId: string,
+  // Task 2.7 (U13): the same device id on two connections lists the
+  // wrong gateway's agents when the connection is not named.
+  connectionId?: string,
+): Promise<AssignableAgent[]> {
   const res = await results<AssignableAgent[] | null>(
-    http.get('/unified/assignable-agents', {params: {deviceId}}),
+    http.get('/unified/assignable-agents', {
+      params: {deviceId, connection_id: connectionId || undefined},
+    }),
   );
   return res ?? [];
 }
@@ -37,8 +44,16 @@ export function assignUnifiedChat(
   deviceId: string,
   chatJid: string,
   payload: {assigned_user_id: number | null; note?: string; cached_title?: string},
+  // Task 2.7 (U13): the assign action resolves the write connection
+  // strictly — a duplicated device id without its connection fails.
+  connectionId?: string,
 ): Promise<{assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent}> {
-  return results(http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/assign`, payload));
+  return results(
+    http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/assign`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
 export function releaseUnifiedChat(

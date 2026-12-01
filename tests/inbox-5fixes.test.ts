@@ -103,7 +103,10 @@ describe('Gowa Lite 5 Targeted Fixes Verification', () => {
     assert.match(readSyncSrc, /if \(isGroup\) \{[\s\S]*?markUnifiedGroupRead\(/);
     assert.match(
       readSyncSrc,
-      /markPrivateChatReadInInboxCache\(queryClient, chat\.device_id, chat\.jid\)[\s\S]*?markUnifiedChatRead\(/,
+      // Task 2.9 (U7): the cache patch is scoped to the open chat's
+      // connection — the same (device, chat) on another gateway keeps
+      // its unread. The server persistence call below it is unchanged.
+      /markPrivateChatReadInInboxCache\(queryClient, chat\.device_id, chat\.jid, chat\.connection_id\)[\s\S]*?markUnifiedChatRead\(/,
       'private-chat read should keep its existing server persistence call',
     );
   });

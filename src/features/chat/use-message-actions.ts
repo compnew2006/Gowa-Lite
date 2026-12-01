@@ -47,7 +47,7 @@ export function useMessageActions({
     ) {
       toastWithView(t.chats.sendAlreadyInProgress, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       return;
@@ -79,7 +79,7 @@ export function useMessageActions({
       if (result?.status === 'unknown') {
         toastWithView(t.chats.sendStatusUnknown, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
         // F-NEW-1 — keep the retained key: the manual repress of the
@@ -110,7 +110,7 @@ export function useMessageActions({
       if (result?.status === 'unknown') {
         toastWithView(t.chats.sendStatusUnknown, {
           label: t.scheduled.viewAction,
-          to: buildConversationDeepLink(chat.device_id, chat.jid),
+          to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
           navigate,
         });
         // F-NEW-1 — keep the retained key (see the text send above).
@@ -209,7 +209,7 @@ export function useMessageActions({
     onSuccess: () => {
       toastWithView(t.chats.revokedToast, {
         label: t.scheduled.viewAction,
-        to: buildConversationDeepLink(chat.device_id, chat.jid),
+        to: buildConversationDeepLink(chat.device_id, chat.jid, chat.connection_id),
         navigate,
       });
       onRevoked();

@@ -47,7 +47,12 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
-        res.json({code: 'SUCCESS', message: 'ok', results: getAccountCloseRatings(deviceId)});
+        // Review re-check 1: the settings and the report are scoped to
+        // the (connection, device) pair — the route resolves the pair
+        // and passes it through, so an agent on B can neither read nor
+        // change A's rating settings or report.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        res.json({code: 'SUCCESS', message: 'ok', results: getAccountCloseRatings(deviceId, connectionId)});
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -62,11 +67,13 @@ export function registerAccountRoutes(wsBridge?: GowaWsBridge): Router {
       try {
         const deviceId = decodeRouteParam(req.params.deviceId);
         assertDeviceAccess(req.user, deviceId);
+        // Review re-check 1: same pair resolution as the GET above.
+        const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
         const parsed = parseSchema(closeRatingSettingsSchema, req.body ?? {});
         res.json({
           code: 'SUCCESS',
           message: 'ok',
-          results: updateAccountCloseRatingSettings(deviceId, parsed),
+          results: updateAccountCloseRatingSettings(deviceId, parsed, connectionId),
         });
       } catch (err) {
         handleRouteError(res, err);

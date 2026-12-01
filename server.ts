@@ -25,7 +25,8 @@ import {registerRoleRoutes} from './server/routes/roles.ts';
 import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
 import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
-import {resumeQueuedChatCloseRatings} from './server/services/chat-close-rating.ts';
+import {resumeQueuedChatCloseRatings, migrateLegacyCloseRatingSettings} from './server/services/chat-close-rating.ts';
+import {migrateLegacyCallAutoRejectSettings} from './server/services/call-auto-reject.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
 import {parseTrustProxySetting} from './server/security.ts';
@@ -103,6 +104,22 @@ async function startServer(): Promise<void> {
   } catch (err) {
     console.error(
       '[migration] legacy-connection backfill FAILED — server starts with legacy rows intact; will retry next restart',
+      err,
+    );
+  }
+  // Review re-check 1: migrate legacy device-scoped close-rating and
+  // call-auto-reject settings to their owning (connection, device)
+  // pairs. Same posture as the backfill above: a failure must NOT block
+  // startup (the lazy migration in the services covers the same keys on
+  // first pair access), but it is loud, and the next restart retries
+  // (the legacy key is deleted only on success).
+  try {
+    migrateLegacyCloseRatingSettings();
+    migrateLegacyCallAutoRejectSettings();
+    console.log('[migration] legacy pair settings: migrated');
+  } catch (err) {
+    console.error(
+      '[migration] legacy pair-settings migration FAILED — server starts with legacy keys intact; will retry next restart',
       err,
     );
   }

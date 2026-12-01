@@ -1,12 +1,14 @@
 import {extractGowaArray} from '../../shared/gowa-payload.ts';
 import {
+  parseScopedDeviceKey,
   TRANSITIONAL_CONNECTION_ID,
   scopedChatKey,
   scopedDeviceKey,
 } from '../../shared/gateway-identity.ts';
 import {getAccountAliases, getGroupUnreadSummaryForUser, type PublicUser} from '../db.ts';
 import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
-import {resolveDefaultConnectionId, resolveRoutingConnectionId} from './gateway-binding.ts';
+import {resolveRoutingConnectionId} from './gateway-binding.ts';
+import {listDevicesForAllConnections} from './connection-device-list.ts';
 import {assertInboxDeviceAccess} from '../middleware/inbox-guard.ts';
 import {filterAllowedDevices} from '../rbac.ts';
 import {normalizeWhatsAppJid, resolveAccountDisplayName} from './chat-sync.ts';
@@ -167,6 +169,23 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
   }).finally(() => {
     backgroundEnrichInflight.delete(inflightKey);
   });
+}
+
+/**
+ * Task 2.1 (U2) — does a listed device match the directory filter? A
+ * scoped `connection::device` key matches exactly that pair; a legacy
+ * bare id matches only when it names exactly one listed device (a bare
+ * id shared by two connections matches neither — the caller must pick
+ * one, the same rule AccountMultiSelect applies client-side).
+ */
+export function matchesSelectedDevice(
+  device: {id: string; connection_id?: string},
+  selected: Set<string>,
+  all: Array<{id: string; connection_id?: string}>,
+): boolean {
+  if (selected.has(scopedDeviceKey(device.connection_id ?? '', device.id))) return true;
+  if (!selected.has(device.id)) return false;
+  return all.filter((other) => other.id === device.id).length === 1;
 }
 
 export interface UnifiedDirectoryAccountRef {
@@ -335,7 +354,14 @@ export interface UnifiedDirectoryResults {
   groups_count: number;
   newsletters_count: number;
   total_unread: number;
-  accounts: Array<{id: string; display_name: string; phone_number: string | null; state: GowaDevice['state']}>;
+  accounts: Array<{
+    id: string;
+    display_name: string;
+    phone_number: string | null;
+    state: GowaDevice['state'];
+    connection_id?: string;
+    connection_name?: string;
+  }>;
   device_errors: Array<{device_id: string; display_name: string; message: string}>;
 }
 
@@ -359,28 +385,48 @@ export async function listUnifiedDirectory(params: {
     }
   }
 
+  // Task 2.1 (U2): the filter carries scoped `connection::device` keys —
+  // check RBAC on the pair at this call site, never on the whole key as
+  // a bare device id (that 403s a restricted user holding exactly the
+  // pair they asked for).
   for (const requestedId of selectedDeviceSet) {
-    assertInboxDeviceAccess(user, requestedId);
+    const parsed = parseScopedDeviceKey(requestedId);
+    if (parsed) {
+      assertInboxDeviceAccess(user, parsed.deviceId, parsed.connectionId);
+    } else {
+      assertInboxDeviceAccess(user, requestedId);
+    }
   }
   const aliases = getAccountAliases();
-  // Stage 6 (F2): this fetch is default-connection only (the
-  // multi-connection merge is still open here); tag the devices with that
-  // connection so the pair check is exact instead of bare-id.
-  const defaultConnectionId = resolveDefaultConnectionId();
-  const allDevices = (await gowaFetch<GowaDevice[]>('/devices', {
-    connectionId: defaultConnectionId,
-    timeoutMs: 10_000,
-  })) ?? [];
+  // Task 2.1 (U2): devices come from EVERY enabled connection (a down
+  // one falls back to its cached devices), each tagged with the
+  // connection it was listed from — the default connection alone hides
+  // the other gateway's accounts and makes the filter compare against
+  // ids that never match.
+  const listing = await listDevicesForAllConnections({timeoutMs: 10_000});
+  if (listing.perConnection.length === 0) {
+    // No gateway at all (and no legacy URL): keep the old failure —
+    // the page shows the setup notice instead of an empty list.
+    throw new GowaError(503, 'GOWA_NOT_CONFIGURED', 'لم يتم إعداد عنوان خادم gowa بعد');
+  }
+  const connectionNames = new Map(
+    listing.perConnection.map((pc) => [pc.connectionId, pc.connectionName]),
+  );
   const devices = filterAllowedDevices(
     user,
-    allDevices.map((d) => ({...d, connection_id: defaultConnectionId})),
+    listing.perConnection.flatMap((pc) => pc.devices),
   );
+  const deviceErrors: Array<{device_id: string; display_name: string; message: string}> =
+    listing.connectionErrors.map((entry) => ({
+      device_id: '',
+      display_name: entry.connection_name,
+      message: entry.message,
+    }));
   const targetDevices =
     selectedDeviceSet.size > 0
-      ? devices.filter((d) => selectedDeviceSet.has(d.id))
+      ? devices.filter((d) => matchesSelectedDevice(d, selectedDeviceSet, devices))
       : devices;
 
-  const deviceErrors: Array<{device_id: string; display_name: string; message: string}> = [];
   const rawItems: UnifiedDirectoryEntry[] = [];
 
   await Promise.all(
@@ -390,22 +436,11 @@ export async function listUnifiedDirectory(params: {
         return;
       }
 
-      // Phase 3: resolve this device's connection once for the whole
-      // per-device fetch — a device whose connection cannot be resolved
-      // (ambiguous) reports a per-device error instead of rejecting the
-      // whole directory fetch.
-      let deviceConnectionId: string;
-      try {
-        deviceConnectionId = resolveRoutingConnectionId(dev.id);
-      } catch (err) {
-        deviceErrors.push({
-          device_id: dev.id,
-          display_name: displayName,
-          message:
-            err instanceof GowaError ? err.message : 'تعذر تحديد اتصال الحساب',
-        });
-        return;
-      }
+      // Task 2.1 (U2): this device was listed from `dev.connection_id` —
+      // fetch its groups from that same gateway. Re-resolving by bare id
+      // is ambiguous when the id exists on two connections (400) and
+      // would drop the group with a device error instead of showing it.
+      const deviceConnectionId = dev.connection_id ?? '';
 
       const [groupsResult, newslettersResult, liveUpdatesResult] = await Promise.all([
         gowaFetch<unknown>('/user/my/groups', {
@@ -502,9 +537,11 @@ export async function listUnifiedDirectory(params: {
     }),
   );
 
+  // Task 2.1 (U2): scope the unread summary to the same pairs the
+  // directory was filtered to, so a group on B never borrows A's counts.
   const unreadSummary = getGroupUnreadSummaryForUser(
     user,
-    targetDevices.map((d) => d.id),
+    targetDevices.map((d) => ({connectionId: d.connection_id ?? '', deviceId: d.id})),
   );
   for (const item of rawItems) {
     if (item.kind === 'group') {
@@ -541,6 +578,11 @@ export async function listUnifiedDirectory(params: {
       display_name: resolveAccountDisplayName(d, aliases),
       phone_number: d.phone_number ?? null,
       state: d.state,
+      // Task 2.1 (U2): the client builds scoped `connection::device`
+      // filter keys from these — without them the same device id on two
+      // connections collapses into one indistinguishable account.
+      connection_id: d.connection_id ?? '',
+      connection_name: connectionNames.get(d.connection_id ?? ''),
     })),
     device_errors: deviceErrors,
   };

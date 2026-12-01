@@ -22,6 +22,13 @@ export function avatarToneClass(seed: string): string {
 
 export function ContactAvatar({
   deviceId,
+  // Review fix (2.7 residue): the avatar is per (connection, device,
+  // jid) — a duplicated device id on two gateways must not share one
+  // cache entry. Callers that know the connection pass it; the
+  // transitional fallback stays only for callers whose scope has no
+  // connection (see the grep sweep allowlist in
+  // tests/tagged-query-keys.test.ts).
+  connectionId,
   jid,
   name,
   sizeClass = 'size-10',
@@ -30,6 +37,7 @@ export function ContactAvatar({
   eager = false,
 }: {
   deviceId: string;
+  connectionId?: string;
   jid: string;
   name?: string | null;
   sizeClass?: string;
@@ -71,8 +79,8 @@ export function ContactAvatar({
   }, [eager, inView, canFetch]);
 
   const avatarQuery = useQuery({
-    queryKey: ['contact-avatar', TRANSITIONAL_CONNECTION_ID, deviceId, normalizedJid],
-    queryFn: () => fetchContactAvatarBlob(deviceId, normalizedJid),
+    queryKey: ['contact-avatar', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId, normalizedJid],
+    queryFn: () => fetchContactAvatarBlob(deviceId, normalizedJid, connectionId),
     enabled: inView && canFetch,
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,

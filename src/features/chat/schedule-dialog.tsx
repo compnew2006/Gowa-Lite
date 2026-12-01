@@ -49,7 +49,7 @@ export function ScheduleMessageDialog({
   initialAttachment?: File | null;
   onScheduled?: (submittedMessage: string, hadAttachment?: boolean) => void;
 }) {
-  const {lang, t} = useI18n();
+  const {t} = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -110,10 +110,7 @@ export function ScheduleMessageDialog({
         {
           pastTime: t.chats.schedulePastError,
           emptyTime: t.chats.scheduleTimeRequired,
-          invalidEndAt:
-            lang === 'ar'
-              ? 'تاريخ انتهاء التكرار يجب أن يكون بعد موعد البدء'
-              : 'End date must be after scheduled send time',
+          invalidEndAt: t.scheduled.recurrenceEndAfterStart,
           recurrenceEndRequired: t.scheduled.recurrenceEndRequired,
         },
       );
@@ -147,9 +144,14 @@ export function ScheduleMessageDialog({
       onOpenChange(false);
       onScheduled?.(message.trim(), Boolean(attachment));
       void queryClient.invalidateQueries({
-        queryKey: ['unified-chat-schedules', TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
+        queryKey: ['unified-chat-schedules', chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid],
       });
-      void queryClient.invalidateQueries({queryKey: ['schedules', chat.device_id]});
+      // Review re-check 3 — invalidate the ['schedules'] root: the
+      // /scheduled page reads ['schedules', scopedDeviceKey(...), ...],
+      // so the old bare ['schedules', chat.device_id] prefix matched no
+      // stored key and the list never refreshed after creating a
+      // schedule from the drawer.
+      void queryClient.invalidateQueries({queryKey: ['schedules']});
     },
     onError: (err) => {
       if (err instanceof ScheduleValidationError) {

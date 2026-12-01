@@ -38,14 +38,15 @@ export async function markGroupRead(params: {
   user: PublicUser;
   deviceId: string;
   rawJid: string;
+  connectionId?: string;
 }): Promise<{chatJid: string; lastReadSeq: number}> {
-  const {user, deviceId, rawJid} = params;
+  const {user, deviceId, rawJid, connectionId} = params;
   const groupJid = normalizeWhatsAppJid(rawJid) || rawJid;
-  assertInboxDeviceAccess(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, connectionId);
   if (!groupJid || !isGroupJid(groupJid)) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف المجموعة غير صالح');
   }
-  const lastReadSeq = markChatReadForUser(user.id, deviceId, groupJid);
+  const lastReadSeq = markChatReadForUser(user.id, deviceId, groupJid, connectionId ?? '');
   return {chatJid: groupJid, lastReadSeq};
 }
 
@@ -74,21 +75,22 @@ export async function createDeviceGroup(params: {
   deviceId: string;
   title: string;
   participantsRaw: unknown;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, title} = params;
+  const {user, deviceId, title, connectionId} = params;
   const participants = parseParticipants(params.participantsRaw);
   if (!title) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'اسم المجموعة مطلوب');
   }
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, connectionId);
+  const resolvedConnectionId = resolveOwnedDeviceConnection(user, deviceId, connectionId);
   const result = await gowaFetch('/group', {
     method: 'POST',
     deviceId,
-    connectionId,
+    connectionId: resolvedConnectionId,
     body: {title, participants},
   });
-  invalidateGroupMetaCache(deviceId, undefined, connectionId);
+  invalidateGroupMetaCache(deviceId, undefined, resolvedConnectionId);
   return result;
 }
 
@@ -96,13 +98,14 @@ export async function joinGroupWithLink(params: {
   user: PublicUser;
   deviceId: string;
   link: string;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, link} = params;
+  const {user, deviceId, link, connectionId: requestedConnectionId} = params;
   if (!link) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'رابط الدعوة مطلوب');
   }
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   const result = await gowaFetch('/group/join-with-link', {
     method: 'POST',
     deviceId,
@@ -117,13 +120,14 @@ export async function getGroupInfoFromLink(params: {
   user: PublicUser;
   deviceId: string;
   link: string;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, link} = params;
+  const {user, deviceId, link, connectionId: requestedConnectionId} = params;
   if (!link) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'رابط الدعوة مطلوب');
   }
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   return gowaFetch('/group/info-from-link', {
     deviceId,
     connectionId,
@@ -135,11 +139,12 @@ export async function getGroupInfo(params: {
   user: PublicUser;
   deviceId: string;
   groupId: string;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, groupId} = params;
+  const {user, deviceId, groupId, connectionId: requestedConnectionId} = params;
   requireGroupId(groupId);
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   return gowaFetch('/group/info', {
     deviceId,
     connectionId,
@@ -169,11 +174,12 @@ export async function listGroupParticipants(params: {
   user: PublicUser;
   deviceId: string;
   groupId: string;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, groupId} = params;
+  const {user, deviceId, groupId, connectionId: requestedConnectionId} = params;
   requireGroupId(groupId);
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   return gowaFetch('/group/participants', {
     deviceId,
     connectionId,
@@ -236,11 +242,12 @@ export async function listParticipantRequests(params: {
   user: PublicUser;
   deviceId: string;
   groupId: string;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, groupId} = params;
+  const {user, deviceId, groupId, connectionId: requestedConnectionId} = params;
   requireGroupId(groupId);
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   const result = await gowaFetch('/group/participant-requests', {
     deviceId,
     connectionId,
@@ -369,16 +376,17 @@ export async function getGroupInviteLink(params: {
   deviceId: string;
   groupId: string;
   reset: boolean;
+  connectionId?: string;
 }): Promise<unknown> {
-  const {user, deviceId, groupId, reset} = params;
+  const {user, deviceId, groupId, reset, connectionId: requestedConnectionId} = params;
   if (!groupId) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'معرّف المجموعة مطلوب');
   }
   if (reset && !hasPermission(user, 'groups', 'manage')) {
     throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إعادة تعيين رابط دعوة المجموعة');
   }
-  assertInboxDeviceAccess(user, deviceId);
-  const connectionId = resolveOwnedDeviceConnection(user, deviceId);
+  assertInboxDeviceAccess(user, deviceId, requestedConnectionId);
+  const connectionId = resolveOwnedDeviceConnection(user, deviceId, requestedConnectionId);
   return gowaFetch('/group/invite-link', {
     deviceId,
     connectionId,

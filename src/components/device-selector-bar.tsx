@@ -155,11 +155,16 @@ export function useActiveDevice(preferredDeviceId?: string) {
     }
   }, [devices, isLoading, preferredDeviceId, selectedPair]);
 
+  // Task 2.3 (U4): the bare fallback picks the first device with the id
+  // — on two connections that is the wrong gateway. Fall back to a bare
+  // match only when no connection was chosen at all (legacy '' pair).
   const selectedDevice: RegistryDevice | null =
     devices.find(
       (d) => d.id === selectedDeviceId && (d.connection_id ?? '') === selectedConnectionId,
     ) ??
-    devices.find((d) => d.id === selectedDeviceId) ??
+    (selectedConnectionId === ''
+      ? devices.find((d) => d.id === selectedDeviceId)
+      : undefined) ??
     null;
 
   return {
@@ -316,6 +321,13 @@ export function DeviceSelectorBar({
 
   const isOffline = selectedDevice && selectedDevice.state !== 'logged_in';
 
+  // Task 2.3 (U4): option values are scoped `connection::device` keys —
+  // the same device id on two connections is two distinct options,
+  // labelled with the connection name (same as SidebarAccountSelect).
+  const selectedKey = selectedDevice
+    ? scopedDeviceKey(selectedDevice.connection_id ?? '', selectedDevice.id)
+    : '';
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3">
@@ -329,19 +341,21 @@ export function DeviceSelectorBar({
           </label>
           <select
             id="active-device-select"
-            value={selectedDeviceId}
+            value={selectedKey}
             onChange={(e) => onSelectDevice(e.target.value)}
             className="h-9 min-w-[220px] max-w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             {devices.map((dev) => {
+              const key = scopedDeviceKey(dev.connection_id ?? '', dev.id);
               const title = dev.resolved_name || dev.alias || dev.display_name || dev.id;
               const statusText =
                 dev.state === 'logged_in'
                   ? t.deviceSelector.stateLoggedIn
                   : t.deviceSelector.stateOffline;
               return (
-                <option key={dev.id} value={dev.id}>
-                  {title} ({dev.phone_number || dev.id}) — {statusText}
+                <option key={key} value={key}>
+                  {title} ({dev.phone_number || dev.id})
+                  {dev.connection_name ? ` — ${dev.connection_name}` : ''} — {statusText}
                 </option>
               );
             })}

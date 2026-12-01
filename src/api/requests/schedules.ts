@@ -73,6 +73,9 @@ export async function actionUnifiedChatSchedule(
 export async function listSchedules(
   deviceId: string,
   params: {status?: string; search?: string; message_type?: string; limit?: number; offset?: number},
+  // Task 2.3 (U4): the same device id on two connections lists the wrong
+  // gateway's schedules when the connection is not named.
+  connectionId?: string,
 ): Promise<ScheduleList> {
   const res = await results<ScheduleList | null>(
     http.get(`/devices/${enc(deviceId)}/schedules`, {
@@ -83,6 +86,7 @@ export async function listSchedules(
           params.message_type && params.message_type !== 'all' ? params.message_type : undefined,
         limit: params.limit ?? 25,
         offset: params.offset ?? 0,
+        connection_id: connectionId || undefined,
       },
     }),
   );
@@ -92,16 +96,29 @@ export async function listSchedules(
   };
 }
 
-export function createSchedule(deviceId: string, payload: CreateSchedulePayload): Promise<unknown> {
-  return results(http.post(`/devices/${enc(deviceId)}/schedules`, payload));
+export function createSchedule(
+  deviceId: string,
+  payload: CreateSchedulePayload,
+  connectionId?: string,
+): Promise<unknown> {
+  return results(
+    http.post(`/devices/${enc(deviceId)}/schedules`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
 export async function actionSchedule(
   deviceId: string,
   scheduleId: string,
   action: 'pause' | 'resume' | 'cancel',
+  connectionId?: string,
 ): Promise<void> {
-  await http.post(`/devices/${enc(deviceId)}/schedules/${enc(scheduleId)}/${action}`);
+  await http.post(
+    `/devices/${enc(deviceId)}/schedules/${enc(scheduleId)}/${action}`,
+    connectionId ? {connection_id: connectionId} : {},
+  );
 }
 
 // P2-9: edit a schedule from the Scheduled page (time, and text for text
@@ -110,8 +127,12 @@ export function rescheduleSchedule(
   deviceId: string,
   scheduleId: string,
   payload: {scheduled_at: string; message?: string},
+  connectionId?: string,
 ): Promise<unknown> {
   return results(
-    http.patch(`/devices/${enc(deviceId)}/schedules/${enc(scheduleId)}`, payload),
+    http.patch(`/devices/${enc(deviceId)}/schedules/${enc(scheduleId)}`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
   );
 }

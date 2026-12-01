@@ -14,7 +14,9 @@ import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {useDevicesQuery} from '@/components/device-selector-bar';
 import {GowaConnectionForm} from '@/features/settings/gowa-connection-form';
-import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
+import {invalidateConnectionScopedQueries} from '@/lib/connection-invalidation';
+import {isBridgeStatusFresh, useBridgeStatusStore} from '@/lib/bridge-status';
+import {useWsStore} from '@/lib/ws';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
@@ -40,7 +42,28 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
   const connectionsQuery = useQuery({
     queryKey: ['gowa-connections'],
     queryFn: listGowaConnections,
+    // Task 2.4 (U5): fallback polling while no BRIDGE_STATUS frame has
+    // arrived yet — the live frame replaces this snapshot the moment it
+    // lands (see liveStatusById below).
+    refetchInterval: 30_000,
   });
+  // Task 2.4 (U5): the latest BRIDGE_STATUS frame, when one has arrived.
+  // Review fix (2.4 expiry): the frame is trusted ONLY while it is
+  // fresh (~60s) AND the socket is still up — a dropped socket leaves
+  // the last frame on screen forever, shadowing the newer REST
+  // snapshot. Otherwise the REST snapshot (30s polling) wins.
+  const liveConnections = useBridgeStatusStore((state) => state.connections);
+  const liveReceivedAt = useBridgeStatusStore((state) => state.receivedAt);
+  const wsStatus = useWsStore((state) => state.status);
+  const liveIsFresh = isBridgeStatusFresh(liveReceivedAt) && wsStatus === 'connected';
+  const liveStatusById = useMemo(() => {
+    const byId = new Map<string, GowaConnectionStatus>();
+    if (!liveIsFresh) return byId;
+    for (const connection of liveConnections) {
+      byId.set(connection.connection_id, connection.status);
+    }
+    return byId;
+  }, [liveConnections, liveIsFresh]);
   const devicesQuery = useDevicesQuery();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<GowaConnection | null>(null);
@@ -56,10 +79,11 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
     return counts;
   }, [devicesQuery.data]);
 
+  // Task 2.6 (U10): one shared invalidation for every connection-scoped
+  // list — a gateway change must not leave groups, schedules, or
+  // contacts showing the pre-change snapshot.
   const invalidate = () => {
-    void queryClient.invalidateQueries({queryKey: ['gowa-connections']});
-    void queryClient.invalidateQueries({queryKey: ['devices']});
-    void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
+    invalidateConnectionScopedQueries(queryClient);
   };
 
   const toggleMutation = useMutation({
@@ -137,13 +161,39 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
         <div className="rounded-xl border border-border bg-card p-6 text-xs text-muted-foreground">
           {t.loading}
         </div>
+      ) : connectionsQuery.isError ? (
+        // Task 2.8 (U9): a failed fetch is not "no connections yet" —
+        // say so, show the server's message, and offer a retry.
+        <div
+          data-testid="gateways-load-error"
+          className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-6 text-xs"
+        >
+          <p className="font-semibold text-destructive">{t.settings.gateways.loadError}</p>
+          <p className="text-muted-foreground">{toApiError(connectionsQuery.error).message}</p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void connectionsQuery.refetch()}
+            >
+              {t.retry}
+            </Button>
+          </div>
+        </div>
       ) : connections.length === 0 && !formActive ? (
         <div className="rounded-xl border border-border bg-card p-6 text-xs text-muted-foreground">
           {t.settings.gateways.emptyList}
         </div>
       ) : (
         <ul className="flex flex-col gap-3">
-          {connections.map((connection) => (
+          {connections.map((connection) => {
+            // Task 2.4 (U5): prefer the live bridge status for this
+            // connection when a frame has arrived; the REST snapshot is
+            // only the fallback for before the first frame.
+            const liveStatus = liveStatusById.get(connection.id);
+            const status = liveStatus ?? connection.status;
+            return (
             <li
               key={connection.id}
               className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
@@ -159,9 +209,9 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
                   </p>
                 </div>
                 <span
-                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLES[connection.status]}`}
+                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLES[status]}`}
                 >
-                  {t.settings.gateways.status[connection.status]}
+                  {t.settings.gateways.status[status]}
                 </span>
               </div>
 
@@ -217,12 +267,13 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
                 )}
               </div>
 
-              {(connection.status === 'unreachable' || connection.status === 'auth_failed') &&
+              {(status === 'unreachable' || status === 'auth_failed') &&
                 connection.last_error && (
                   <p className="text-xs text-destructive">{connection.last_error}</p>
                 )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

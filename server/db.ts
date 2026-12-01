@@ -60,6 +60,7 @@ export {
   getGowaConfig,
   getSetting,
   listKnownDeviceIds,
+  migrateLegacySettingToPairs,
   setAccountAlias,
   setGowaConfig,
   setSetting,
@@ -157,6 +158,7 @@ export {
   hasRecordedRatingReply,
   insertQueuedRating,
   listQueuedRatingEvents,
+  listRatingConnectionIds,
   listUsersCloseRatingSummaries,
   markRatingPromptSent,
   recordPendingRating,
@@ -165,6 +167,7 @@ export {
 export {
   beginCallRejection,
   completeCallRejection,
+  listCallRejectConnectionIds,
   listRecentCallRejections,
   type CallAutoRejectLogEntry,
   type CallRejectStatus,

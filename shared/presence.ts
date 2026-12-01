@@ -24,7 +24,13 @@ export interface ChatViewer {
   displayName: string;
   deviceId: string;
   chatJid: string;
+  // Tab identity (random socket UUID): dedups tabs and evicts on close.
   connectionId: string;
+  // Task 2.9 (U8): the GOWA gateway this viewer is watching through.
+  // The same device id on two gateways is two different chats, so the
+  // viewer list of one must never leak into the other's. '' = the
+  // single-gateway legacy case (frame carried no connection_id).
+  gatewayConnectionId: string;
   lastSeenAt: number;
 }
 
@@ -64,20 +70,24 @@ function viewerKey(
 
 export function registerChatViewing(
   registry: PresenceRegistry,
-  viewer: Omit<ChatViewer, 'lastSeenAt'> & {lastSeenAt?: number},
+  viewer: Omit<ChatViewer, 'lastSeenAt' | 'gatewayConnectionId'> & {
+    lastSeenAt?: number;
+    gatewayConnectionId?: string;
+  },
   now: number = Date.now(),
 ): PresenceViewer[] {
   const entry: ChatViewer = {
     ...viewer,
     deviceId: viewer.deviceId.trim(),
     chatJid: normalizePresenceChatJid(viewer.chatJid),
+    gatewayConnectionId: viewer.gatewayConnectionId ?? '',
     lastSeenAt: viewer.lastSeenAt ?? now,
   };
   registry.set(
     viewerKey(entry.deviceId, entry.chatJid, entry.userId, entry.connectionId),
     entry,
   );
-  return getChatViewers(registry, entry.deviceId, entry.chatJid);
+  return getChatViewers(registry, entry.deviceId, entry.chatJid, entry.gatewayConnectionId);
 }
 
 /** A heartbeat is an upsert with a fresh timestamp. */
@@ -85,12 +95,18 @@ export const refreshChatViewing = registerChatViewing;
 
 export function removeChatViewing(
   registry: PresenceRegistry,
-  target: {deviceId: string; chatJid: string; userId: number; connectionId: string},
+  target: {
+    deviceId: string;
+    chatJid: string;
+    userId: number;
+    connectionId: string;
+    gatewayConnectionId?: string;
+  },
 ): PresenceViewer[] {
   registry.delete(
     viewerKey(target.deviceId, target.chatJid, target.userId, target.connectionId),
   );
-  return getChatViewers(registry, target.deviceId, target.chatJid);
+  return getChatViewers(registry, target.deviceId, target.chatJid, target.gatewayConnectionId);
 }
 
 /**
@@ -149,16 +165,27 @@ export function pruneExpiredViewers(
  * Viewers of one chat, deduped by user (a user in two tabs appears once,
  * with the freshest heartbeat). The list is the full set, including the
  * requesting user — clients filter themselves out of the badge.
+ *
+ * Task 2.9 (U8): when `gatewayConnectionId` is given, only that gateway's
+ * viewers are listed — the same (device, chat) on another gateway is a
+ * different chat. Without it the legacy full list is returned.
  */
 export function getChatViewers(
   registry: PresenceRegistry,
   deviceId: string,
   chatJid: string,
+  gatewayConnectionId?: string,
 ): PresenceViewer[] {
   const chatKey = presenceChatKey(deviceId, chatJid);
   const byUser = new Map<number, PresenceViewer>();
   for (const viewer of registry.values()) {
     if (presenceChatKey(viewer.deviceId, viewer.chatJid) !== chatKey) continue;
+    if (
+      gatewayConnectionId !== undefined &&
+      (viewer.gatewayConnectionId ?? '') !== gatewayConnectionId
+    ) {
+      continue;
+    }
     byUser.set(viewer.userId, {user_id: viewer.userId, display_name: viewer.displayName});
   }
   return [...byUser.values()];
@@ -168,11 +195,31 @@ export function buildChatViewersPayload(
   deviceId: string,
   chatJid: string,
   viewers: PresenceViewer[],
-): {code: 'CHAT_VIEWERS'; message: string; device_id: string; result: {device_id: string; chat_jid: string; viewers: PresenceViewer[]}} {
+  // Task 2.9 (U8): stamped so clients can ignore the other gateway's list.
+  gatewayConnectionId?: string,
+): {
+  code: 'CHAT_VIEWERS';
+  message: string;
+  device_id: string;
+  connection_id: string;
+  result: {
+    device_id: string;
+    chat_jid: string;
+    connection_id: string;
+    viewers: PresenceViewer[];
+  };
+} {
+  const connectionId = gatewayConnectionId ?? '';
   return {
     code: 'CHAT_VIEWERS',
     message: '',
     device_id: deviceId,
-    result: {device_id: deviceId, chat_jid: chatJid, viewers},
+    connection_id: connectionId,
+    result: {
+      device_id: deviceId,
+      chat_jid: chatJid,
+      connection_id: connectionId,
+      viewers,
+    },
   };
 }

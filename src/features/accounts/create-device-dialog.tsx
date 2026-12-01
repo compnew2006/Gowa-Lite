@@ -9,7 +9,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
-import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
+import {invalidateConnectionScopedQueries} from '@/lib/connection-invalidation';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
@@ -53,8 +53,9 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
         to: '/accounts',
         navigate,
       });
-      void queryClient.invalidateQueries({queryKey: ['devices']});
-      void queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
+      // Task 2.6 (U10): a new device changes every connection-scoped
+      // list, not just the devices list and the inbox.
+      invalidateConnectionScopedQueries(queryClient);
       setDeviceId('');
       setDisplayName('');
       setConnectionId('');
@@ -123,10 +124,29 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
                 </option>
               ))}
             </select>
-            {enabledConnections.length === 0 && !connectionsQuery.isLoading && (
-              <p className="text-xs text-muted-foreground">
-                {t.accounts.noEnabledConnection}
-              </p>
+            {connectionsQuery.isError ? (
+              // Task 2.8 (U9): a failed fetch is not "no enabled
+              // connection" — say so and offer a retry.
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold text-destructive">
+                  {t.accounts.connectionsLoadError}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void connectionsQuery.refetch()}
+                >
+                  {t.retry}
+                </Button>
+              </div>
+            ) : (
+              enabledConnections.length === 0 &&
+              !connectionsQuery.isLoading && (
+                <p className="text-xs text-muted-foreground">
+                  {t.accounts.noEnabledConnection}
+                </p>
+              )
             )}
           </div>
 

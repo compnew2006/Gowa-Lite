@@ -89,11 +89,43 @@ export function saveChatDeviceIds(deviceIds: string[]): void {
   }
 }
 
-/** Keep only the ids that still exist among the currently available devices. */
+/**
+ * Task 2.2 (U3): keep only the ids that still exist among the currently
+ * available devices. A scoped `connection::device` key matches exactly
+ * that pair; a legacy bare id matches only when it names exactly one
+ * available device — an ambiguous bare id is dropped, the operator
+ * must pick one connection (the same rule as everywhere else).
+ */
 export function filterExistingDeviceIds(
   savedIds: string[],
   availableIds: string[],
 ): string[] {
   const available = new Set(availableIds);
-  return savedIds.filter((id) => available.has(id));
+  return savedIds.filter((id) => {
+    if (available.has(id)) return true;
+    if (parseScopedDeviceKey(id)) return false;
+    const matches = availableIds.filter((candidate) => {
+      const parsed = parseScopedDeviceKey(candidate);
+      return parsed ? parsed.deviceId === id : candidate === id;
+    });
+    return matches.length === 1;
+  });
+}
+
+/**
+ * Task 2.2 (U3): find the account a (possibly scoped) device key refers
+ * to — a scoped key matches only its own connection's account, so two
+ * connections sharing one device id never collapse into each other.
+ */
+export function findAccountByDeviceKey<T extends {id: string; connection_id?: string}>(
+  accounts: T[],
+  deviceKey: string,
+): T | undefined {
+  const parsed = parseScopedDeviceKey(deviceKey);
+  if (parsed) {
+    return accounts.find(
+      (a) => a.id === parsed.deviceId && (a.connection_id ?? '') === parsed.connectionId,
+    );
+  }
+  return accounts.find((a) => a.id === deviceKey);
 }

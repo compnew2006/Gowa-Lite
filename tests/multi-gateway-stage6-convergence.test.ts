@@ -646,6 +646,12 @@ describe('multi-gateway-stage6-convergence', () => {
   });
 
   it('3a: misc statuses tag devices with their connection — a (B,d1) manager sees no A statuses', async () => {
+    // Task 2.7 (U13): the route lists devices from EVERY connection now
+    // (the old default-connection-only listing hid the B device entirely,
+    // so the old assertions — no d1 account at all, zero items — pinned
+    // the bug, not the intent). The intent is isolation: the (B,d1)
+    // manager sees HIS copy, tagged with B, and nothing from A. Bare
+    // 'd1' is unique among HIS allowed devices, so it selects the B copy.
     const asManagerB = await api(
       '/api/misc/statuses?deviceIds=d1',
       'GET',
@@ -656,13 +662,31 @@ describe('multi-gateway-stage6-convergence', () => {
     const accountsB = (asManagerB.json.results as Record<string, unknown>).accounts as Array<
       Record<string, unknown>
     >;
-    assert.ok(!accountsB.some((a) => a.id === 'd1'), 'B-only manager must not see the A device');
+    assert.ok(
+      accountsB.some((a) => a.id === 'd1' && a.connection_id === connBId),
+      'B-only manager must see his own B device, tagged with B',
+    );
+    assert.ok(
+      !accountsB.some((a) => a.connection_id === connAId),
+      'B-only manager must not see the A device',
+    );
     const itemsB = (asManagerB.json.results as Record<string, unknown>).data as Array<
       Record<string, unknown>
     >;
-    assert.equal(itemsB.length, 0, 'B-only manager must see no status items from A');
+    assert.ok(itemsB.length > 0, 'B-only manager must see his own B statuses');
+    assert.ok(
+      itemsB.every((item) => item.connection_id === connBId),
+      'every B-manager status must come from gateway B',
+    );
 
-    const asAdmin = await api('/api/misc/statuses?deviceIds=d1', 'GET', undefined, adminToken);
+    // The admin asks for A's copy by its scoped key and gets A's
+    // statuses, tagged with A.
+    const asAdmin = await api(
+      `/api/misc/statuses?deviceIds=${encodeURIComponent(`${connAId}::d1`)}`,
+      'GET',
+      undefined,
+      adminToken,
+    );
     assert.equal(asAdmin.status, 200, JSON.stringify(asAdmin.json));
     const accountsAdmin = (asAdmin.json.results as Record<string, unknown>).accounts as Array<
       Record<string, unknown>
@@ -673,6 +697,20 @@ describe('multi-gateway-stage6-convergence', () => {
     >;
     assert.ok(itemsAdmin.length > 0, 'admin must see status items from the tagged connection');
     assert.ok(itemsAdmin.every((item) => item.device_id === 'd1'));
+    assert.ok(
+      itemsAdmin.every((item) => item.connection_id === connAId),
+      'admin scoped-A statuses must all come from gateway A',
+    );
+
+    // A bare duplicated filter is ambiguous: it matches no copy (the
+    // unique-bare rule shared with the groups directory), never the
+    // wrong gateway's data and never a 400.
+    const asAdminBare = await api('/api/misc/statuses?deviceIds=d1', 'GET', undefined, adminToken);
+    assert.equal(asAdminBare.status, 200, JSON.stringify(asAdminBare.json));
+    const itemsAdminBare = (asAdminBare.json.results as Record<string, unknown>).data as Array<
+      Record<string, unknown>
+    >;
+    assert.equal(itemsAdminBare.length, 0, 'ambiguous bare d1 must match no copy');
   });
 
   it('3d: a bare device filter selects only the single allowed copy; ambiguous bare is 400', async () => {

@@ -198,7 +198,12 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
         messageHistoryOptions(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid),
       );
       paginated.markExtraChatRead(chat.device_id, chat.jid, chat.connection_id);
-      markPrivateChatReadInInboxCache(queryClient, chat.device_id, chat.jid);
+      markPrivateChatReadInInboxCache(
+        queryClient,
+        chat.device_id,
+        chat.jid,
+        chat.connection_id,
+      );
     }
     setAdHocChat(null);
     setRetainedChat(redacted ? chat : {...chat, unread_count: 0});

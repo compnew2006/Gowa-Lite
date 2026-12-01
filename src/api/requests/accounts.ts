@@ -17,34 +17,82 @@ import type {
 
 const enc = encodeURIComponent;
 
-export function getAccountCloseRatings(deviceId: string): Promise<AccountCloseRatings> {
-  return results(http.get(`/devices/${enc(deviceId)}/close-ratings`));
+export function getAccountCloseRatings(
+  deviceId: string,
+  // Review fix (2.7 residue): the route resolves the pair — a bare
+  // request for a duplicated device fails closed (404).
+  connectionId?: string,
+): Promise<AccountCloseRatings> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/close-ratings`, {
+      params: {connection_id: connectionId || undefined},
+    }),
+  );
 }
 
 export function saveAccountCloseRatings(
   deviceId: string,
   payload: {enabled?: boolean; prompt_message?: string},
+  // Review fix (2.7 residue): see getAccountCloseRatings above.
+  connectionId?: string,
 ): Promise<AccountCloseRatings> {
-  return results(http.put(`/devices/${enc(deviceId)}/close-ratings`, payload));
+  return results(
+    http.put(`/devices/${enc(deviceId)}/close-ratings`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
-export function getAccountDailyReset(deviceId: string): Promise<AccountDailyResetSettings> {
-  return results(http.get(`/devices/${enc(deviceId)}/daily-reset`));
+export function getAccountDailyReset(
+  deviceId: string,
+  // Review fix (2.7 residue): see getAccountCloseRatings above.
+  connectionId?: string,
+): Promise<AccountDailyResetSettings> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/daily-reset`, {
+      params: {connection_id: connectionId || undefined},
+    }),
+  );
 }
 
 export function saveAccountDailyReset(
   deviceId: string,
   payload: {enabled: boolean; reset_hour: number; timezone: string},
+  // Review fix (2.7 residue): see getAccountCloseRatings above.
+  connectionId?: string,
 ): Promise<AccountDailyResetSettings> {
-  return results(http.put(`/devices/${enc(deviceId)}/daily-reset`, payload));
+  return results(
+    http.put(`/devices/${enc(deviceId)}/daily-reset`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
-export function runAccountDailyResetNow(deviceId: string): Promise<DailyResetRunResult> {
-  return results(http.post(`/devices/${enc(deviceId)}/daily-reset/run`));
+export function runAccountDailyResetNow(
+  deviceId: string,
+  // Review fix (2.7 residue): see getAccountCloseRatings above.
+  connectionId?: string,
+): Promise<DailyResetRunResult> {
+  return results(
+    http.post(`/devices/${enc(deviceId)}/daily-reset/run`, {
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
-export function getBusinessHours(deviceId: string): Promise<BusinessHoursSettings> {
-  return results(http.get(`/accounts/${enc(deviceId)}/business-hours`));
+export function getBusinessHours(
+  deviceId: string,
+  // Review fix (2.7 residue): the route resolves the pair strictly —
+  // a bare request for a duplicated device is 400.
+  connectionId?: string,
+): Promise<BusinessHoursSettings> {
+  return results(
+    http.get(`/accounts/${enc(deviceId)}/business-hours`, {
+      params: {connection_id: connectionId || undefined},
+    }),
+  );
 }
 
 export function saveBusinessHours(
@@ -57,8 +105,15 @@ export function saveBusinessHours(
     max_delay_min: number;
     windows: BusinessHourWindowInput[];
   },
+  // Review fix (2.7 residue): see getBusinessHours above.
+  connectionId?: string,
 ): Promise<BusinessHoursSettings> {
-  return results(http.put(`/accounts/${enc(deviceId)}/business-hours`, payload));
+  return results(
+    http.put(`/accounts/${enc(deviceId)}/business-hours`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
 }
 
 export function listUnifiedAccounts(): Promise<AccountSummary[]> {

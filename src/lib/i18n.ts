@@ -120,6 +120,7 @@ const ar = {
     filterByAccountAria: 'تصفية حسب الحسابات',
     filterByConnectionAria: 'تصفية حسب الاتصال',
     connectionFilterAll: 'كل الاتصالات',
+    connectionFilterMixed: 'اتصالات متعددة',
     allAccounts: (count: number) => `كل الحسابات (${count})`,
     selectedAccountsCount: (count: number) => `${count} حسابات محددة`,
     clearSelectionShowAll: 'عرض كل الحسابات',
@@ -227,6 +228,10 @@ const ar = {
     pinNote: 'تثبيت الملاحظة',
     unpinNote: 'إلغاء التثبيت',
     editedMarker: 'معدّلة',
+    noteRelativeNow: 'الآن',
+    noteRelativeMinutes: (count: number) => `منذ ${count} د`,
+    noteRelativeHours: (count: number) => `منذ ${count} س`,
+    noteRelativeDays: (count: number) => `منذ ${count} ي`,
     noteHistoryTitle: 'سجل التعديلات',
     noteHistoryShow: 'عرض سجل التعديلات',
     noteHistoryHide: 'إخفاء سجل التعديلات',
@@ -509,6 +514,8 @@ const ar = {
     createConnectionLabel: 'الاتصال',
     chooseConnection: 'اختر الاتصال…',
     noEnabledConnection: 'لا يوجد اتصال مفعّل — فعّل اتصالاً من الإعدادات أولاً.',
+    // Task 2.8 (U9): a failed fetch is not "no enabled connection".
+    connectionsLoadError: 'تعذّر تحميل الاتصالات.',
     createdToast: 'تم إنشاء الحساب بنجاح',
     editAliasTitle: 'تعديل اسم عرض الحساب',
     editAliasDesc: 'يظهر هذا الاسم في قائمة المحادثات الموحدة لتمييز الحساب.',
@@ -791,6 +798,8 @@ const ar = {
       enabledToast: 'تم تمكين الاتصال',
       disabledToast: 'تم تعطيل الاتصال',
       emptyList: 'لا توجد اتصالات بعد — أضف أول اتصال بخادم gowa.',
+      // Task 2.8 (U9): a failed fetch is not "no connections yet".
+      loadError: 'تعذّر تحميل الاتصالات.',
     },
     inboxPolicyTitle: 'سياسة الصندوق ودورة حياة المحادثات',
     inboxPolicySubtitle: 'اضبط سلوك الرد على المحادثات غير المستلمة والمحادثات المغلقة لجميع الوكلاء.',
@@ -807,6 +816,9 @@ const ar = {
     closedReopenTitle: 'إعادة فتح واستلام تلقائي عند الرد',
     closedReopenDesc: 'إرسال رد يفتح المحادثة المغلقة ويسندها للمرسل مباشرة.',
     savePolicyBtn: 'حفظ سياسة الصندوق',
+    // Task 2.8 (U9): saving before the real policy loads would
+    // overwrite it with defaults — the error state keeps save disabled.
+    policyLoadError: 'تعذّر تحميل سياسة الصندوق.',
     policySavedToast: 'تم حفظ سياسة الصندوق ودورة الحياة',
     cannedResponsesTitle: 'الردود الجاهزة',
     cannedResponsesSubtitle: 'ردود عامة لكل الفريق تظهر في مربع الكتابة؛ إدارتها للأدمن فقط.',
@@ -823,6 +835,8 @@ const ar = {
     cannedResponseDeleteDesc: (title: string) =>
       `سيتم حذف الرد «${title}» نهائيًا ولن يظهر في مربع الكتابة بعد ذلك.`,
     cannedResponsesEmpty: 'لا توجد ردود جاهزة بعد.',
+    // Task 2.8 (U9): a failed fetch is not "no responses yet".
+    cannedResponsesLoadError: 'تعذّر تحميل الردود الجاهزة.',
     cannedResponseSavedToast: 'تم حفظ الرد الجاهز',
     cannedResponseDeletedToast: 'تم حذف الرد الجاهز',
   },
@@ -1008,6 +1022,7 @@ const ar = {
     occurrenceLimitLabel: 'حد التكرارات (اختياري)',
     endAtLabel: 'تاريخ الانتهاء (اختياري)',
     recurrenceEndRequired: 'التكرار يتطلب تاريخ انتهاء أو حد مرات — أدخل أحدهما',
+    recurrenceEndAfterStart: 'تاريخ انتهاء التكرار يجب أن يكون بعد موعد البدء',
     recurrenceEndHint: 'أدخل تاريخ انتهاء أو حد مرات — أحدهما إلزامي للتكرار',
     createSubmit: 'إنشاء الجدولة',
     createdToast: 'تمت جدولة الرسالة بنجاح',
@@ -1293,6 +1308,12 @@ const ar = {
 
 let englishTranslations: Promise<AppTranslations> | undefined;
 export type AppTranslations = typeof ar;
+
+// Task 2.11 (U14/U15): the Arabic catalogue, exported for the i18n
+// parity test (tests/i18n-parity.test.ts) — `en` is already typed
+// AppTranslations, so a key missing in English fails the build, but
+// the reverse direction needs this runtime comparison.
+export const arabicTranslations: AppTranslations = ar;
 
 export function loadEnglishTranslations(): Promise<AppTranslations> {
   return englishTranslations ??= import('./i18n-en').then((module) => module.default);

@@ -75,8 +75,11 @@ describe('misc status tab: single active account (MISC-SINGLE-ACCOUNT)', () => {
   it('misc status query is keyed and scoped by the active device', () => {
     const misc = readSource('src/pages/misc.tsx');
 
-    assert.ok(misc.includes("queryKey: ['misc-statuses', deviceId]"));
-    assert.ok(misc.includes('listMiscStatuses(deviceId ? [deviceId] : [])'));
+    // Task 2.7 (U13): the key is tagged with the scoped pair, and the
+    // fetch names that pair — a bare device id would fetch (and cache)
+    // the wrong gateway's statuses for a duplicated device.
+    assert.ok(misc.includes("queryKey: ['misc-statuses', statusesKey]"));
+    assert.ok(misc.includes('listMiscStatuses(deviceId ? [statusesKey] : [])'));
     assert.ok(misc.includes("enabled: canViewStatuses && mode === 'status' && Boolean(deviceId)"));
     // The client-side guard passes the active device, never 'all' by default.
     assert.ok(misc.includes("filterStatusGroups(statusGroups, deviceId || 'all', statusSearch)"));

@@ -16,15 +16,28 @@ import {toastWithView} from '@/lib/toast-with-view';
 
 const MAX_PROMPT_LENGTH = 1000;
 
-export function AccountCloseRatingPanel({deviceId, canWrite}: {deviceId: string; canWrite: boolean}) {
+export function AccountCloseRatingPanel({
+  deviceId,
+  // Review fix (2.7 residue): the ratings belong to the (connection,
+  // device) pair — the workspace passes the device's connection_id.
+  // NOTE: the stored settings and the rating report stay device-scoped
+  // (server/routes/account.ts) — the tag prevents cache collisions and
+  // the route validates the pair.
+  connectionId,
+  canWrite,
+}: {
+  deviceId: string;
+  connectionId?: string;
+  canWrite: boolean;
+}) {
   const {lang, t} = useI18n();
   const navigate = useNavigate();
   const copy = t.accounts.closeRatings;
   const queryClient = useQueryClient();
-  const queryKey = ['account-close-ratings', TRANSITIONAL_CONNECTION_ID, deviceId] as const;
+  const queryKey = ['account-close-ratings', connectionId ?? TRANSITIONAL_CONNECTION_ID, deviceId] as const;
   const query = useQuery({
     queryKey,
-    queryFn: () => getAccountCloseRatings(deviceId),
+    queryFn: () => getAccountCloseRatings(deviceId, connectionId),
     staleTime: 0,
   });
 
@@ -34,7 +47,7 @@ export function AccountCloseRatingPanel({deviceId, canWrite}: {deviceId: string;
   useEffect(() => {
     setPromptSyncedFrom(null);
     setPromptDraft('');
-  }, [deviceId]);
+  }, [deviceId, connectionId]);
 
   useEffect(() => {
     if (query.data && promptSyncedFrom === null) {
@@ -44,7 +57,8 @@ export function AccountCloseRatingPanel({deviceId, canWrite}: {deviceId: string;
   }, [query.data, promptSyncedFrom]);
 
   const toggleSave = useMutation({
-    mutationFn: (enabled: boolean) => saveAccountCloseRatings(deviceId, {enabled}),
+    mutationFn: (enabled: boolean) =>
+      saveAccountCloseRatings(deviceId, {enabled}, connectionId),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data);
       toastWithView(copy.saved, {
@@ -58,7 +72,7 @@ export function AccountCloseRatingPanel({deviceId, canWrite}: {deviceId: string;
 
   const promptSave = useMutation({
     mutationFn: (payload: {prompt_message: string; isReset?: boolean}) =>
-      saveAccountCloseRatings(deviceId, {prompt_message: payload.prompt_message}),
+      saveAccountCloseRatings(deviceId, {prompt_message: payload.prompt_message}, connectionId),
     onSuccess: (data, variables) => {
       queryClient.setQueryData(queryKey, data);
       setPromptDraft(data.prompt_message);

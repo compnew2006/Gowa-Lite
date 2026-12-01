@@ -2,16 +2,29 @@ import {db} from './connection.ts';
 
 type RatingTarget = {connection_id: string; device_id: string; chat_jid: string};
 
-// Stage 6 (F1): account-level rating report aggregates ALL scopes for
-// the device — ratings are queued/recorded under the connection that
-// closed the chat, and pre-migration rows live under ''. Filtering on one
-// scope would hide the others (same as the per-user summaries below,
-// which carry no connection filter).
-export function getAccountRatingRows(deviceId: string) {
+// Review re-check 1 — the account-level rating report is scoped to
+// the (connection, device) pair: ratings are queued/recorded under the
+// connection that closed the chat, and a report for one gateway must
+// never count the other gateway's ratings (spec acceptance criterion
+// 4). The '' scope is the pre-migration / unbound-write scope: it is
+// counted only when exactly one connection is enabled, where it can
+// only belong to that gateway (the spec S2 single-connection
+// exception). With two or more enabled connections an '' row is
+// ambiguous and is excluded from every pair's report.
+function includeLegacyScope(): boolean {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS n FROM gowa_connections WHERE enabled = 1`,
+  ).get() as {n: number} | undefined;
+  return Number(row?.n ?? 0) === 1;
+}
+
+export function getAccountRatingRows(deviceId: string, connectionId = '') {
+  const legacy = includeLegacyScope() ? 1 : 0;
   const summary = db.prepare(
     `SELECT COUNT(score) AS count, AVG(score) AS average
-     FROM chat_close_ratings WHERE device_id = ? AND status = 'rated'`,
-  ).get(deviceId) as {count: number; average: number | null};
+     FROM chat_close_ratings
+     WHERE (connection_id = ? OR (? = 1 AND connection_id = '')) AND device_id = ? AND status = 'rated'`,
+  ).get(connectionId, legacy, deviceId) as {count: number; average: number | null};
 
   const recent = db.prepare(
     `SELECT r.closed_event_id AS id,
@@ -22,9 +35,9 @@ export function getAccountRatingRows(deviceId: string) {
             COALESCE(u.display_name, NULLIF(r.rated_user_name, ''), '') AS user_name
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.device_id = ? AND r.status = 'rated'
+     WHERE (r.connection_id = ? OR (? = 1 AND r.connection_id = '')) AND r.device_id = ? AND r.status = 'rated'
      ORDER BY r.rated_at DESC, r.closed_event_id DESC LIMIT 10`,
-  ).all(deviceId) as {
+  ).all(connectionId, legacy, deviceId) as {
     id: number;
     score: number;
     rated_at: string;
@@ -40,10 +53,10 @@ export function getAccountRatingRows(deviceId: string) {
             AVG(r.score) AS average
      FROM chat_close_ratings r
      LEFT JOIN users u ON u.id = r.rated_user_id
-     WHERE r.device_id = ? AND r.status = 'rated'
+     WHERE (r.connection_id = ? OR (? = 1 AND r.connection_id = '')) AND r.device_id = ? AND r.status = 'rated'
      GROUP BY r.rated_user_id, user_name
      ORDER BY count DESC, average DESC`,
-  ).all(deviceId) as {
+  ).all(connectionId, legacy, deviceId) as {
     user_id: number | null;
     user_name: string;
     count: number;
@@ -51,6 +64,14 @@ export function getAccountRatingRows(deviceId: string) {
   }[];
 
   return {summary, recent, byUser};
+}
+
+/** Review re-check 1 — distinct real connections owning rated rows for a device (migration owners). */
+export function listRatingConnectionIds(deviceId: string): string[] {
+  return db.prepare(
+    `SELECT DISTINCT connection_id FROM chat_close_ratings
+     WHERE device_id = ? AND connection_id <> '' ORDER BY connection_id`,
+  ).all(deviceId).map((row) => String((row as {connection_id: string}).connection_id));
 }
 
 export function listUsersCloseRatingSummaries(): Array<{

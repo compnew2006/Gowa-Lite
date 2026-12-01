@@ -234,6 +234,10 @@ describe('misc accounts render as a list, not a widget (MISC-ACCOUNTS-LIST)', ()
     // Switching accounts still resets the status selection and the status
     // list still follows the active device only.
     assert.ok(misc.includes('setSelectedStatusGroupKey(null)'));
-    assert.ok(misc.includes("queryKey: ['misc-statuses', deviceId]"));
+    // Task 2.7 (U13): the statuses key is tagged with the scoped pair,
+    // not the bare device id — the same device id on two gateways must
+    // not share one cached list.
+    assert.ok(misc.includes("queryKey: ['misc-statuses', statusesKey]"));
+    assert.ok(misc.includes('const statusesKey = scopedDeviceKey(connectionId, deviceId)'));
   });
 });

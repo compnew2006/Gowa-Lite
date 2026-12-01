@@ -118,6 +118,7 @@ const en: AppTranslations = {
     filterByAccountAria: 'Filter by accounts',
     filterByConnectionAria: 'Filter by connection',
     connectionFilterAll: 'All connections',
+    connectionFilterMixed: 'Multiple connections',
     allAccounts: (count: number) => `All Accounts (${count})`,
     selectedAccountsCount: (count: number) => `${count} accounts selected`,
     clearSelectionShowAll: 'Show All Accounts',
@@ -225,6 +226,10 @@ const en: AppTranslations = {
     pinNote: 'Pin note',
     unpinNote: 'Unpin note',
     editedMarker: 'edited',
+    noteRelativeNow: 'Just now',
+    noteRelativeMinutes: (count: number) => `${count}m ago`,
+    noteRelativeHours: (count: number) => `${count}h ago`,
+    noteRelativeDays: (count: number) => `${count}d ago`,
     noteHistoryTitle: 'Edit history',
     noteHistoryShow: 'Show edit history',
     noteHistoryHide: 'Hide edit history',
@@ -506,6 +511,8 @@ const en: AppTranslations = {
     createConnectionLabel: 'Connection',
     chooseConnection: 'Choose a connection…',
     noEnabledConnection: 'No enabled connection — enable one in Settings first.',
+    // Task 2.8 (U9): a failed fetch is not "no enabled connection".
+    connectionsLoadError: 'Could not load connections.',
     createdToast: 'Account created successfully',
     editAliasTitle: 'Edit Account Display Name',
     editAliasDesc: 'Shown in the unified chat list to distinguish this account.',
@@ -789,6 +796,8 @@ const en: AppTranslations = {
       enabledToast: 'Connection enabled',
       disabledToast: 'Connection disabled',
       emptyList: 'No connections yet — add your first Gowa server connection.',
+      // Task 2.8 (U9): a failed fetch is not "no connections yet".
+      loadError: 'Could not load connections.',
     },
     inboxPolicyTitle: 'Inbox Lifecycle & Assignment Policy',
     inboxPolicySubtitle: 'Control how agents reply to Pending (unclaimed) or Closed conversations.',
@@ -805,6 +814,9 @@ const en: AppTranslations = {
     closedReopenTitle: 'Auto-reopen and claim on reply',
     closedReopenDesc: 'Sending a reply reopens the closed chat and assigns it to the sender.',
     savePolicyBtn: 'Save Inbox Policy',
+    // Task 2.8 (U9): saving before the real policy loads would
+    // overwrite it with defaults — the error state keeps save disabled.
+    policyLoadError: 'Could not load the inbox policy.',
     policySavedToast: 'Inbox lifecycle policy saved',
     cannedResponsesTitle: 'Canned responses',
     cannedResponsesSubtitle: 'Shared replies for the whole team, shown in the composer; admins manage them.',
@@ -821,6 +833,8 @@ const en: AppTranslations = {
     cannedResponseDeleteDesc: (title: string) =>
       `“${title}” will be permanently deleted and will no longer appear in the composer.`,
     cannedResponsesEmpty: 'No canned responses yet.',
+    // Task 2.8 (U9): a failed fetch is not "no responses yet".
+    cannedResponsesLoadError: 'Could not load canned responses.',
     cannedResponseSavedToast: 'Canned response saved',
     cannedResponseDeletedToast: 'Canned response deleted',
   },
@@ -1007,6 +1021,7 @@ const en: AppTranslations = {
     endAtLabel: 'End Date (optional)',
     recurrenceEndRequired:
       'Recurring sends need an end date or an occurrence limit — enter one of them',
+    recurrenceEndAfterStart: 'End date must be after scheduled send time',
     recurrenceEndHint:
       'Enter an end date or an occurrence limit — one of them is required for recurring sends',
     createSubmit: 'Create Schedule',

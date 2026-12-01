@@ -1,15 +1,21 @@
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {asRecord, firstNonEmptyString} from '../../shared/gowa-payload.ts';
 import {
   beginCallRejection,
   completeCallRejection,
   deleteSetting,
+  getFirstEnabledConnectionId,
+  listCallRejectConnectionIds,
+  listGowaConnections,
   listRecentCallRejections,
   type CallAutoRejectLogEntry,
   type CallRejectStatus,
   type CallReplyStatus,
   getSetting,
   isChatBlocked,
+  migrateLegacySettingToPairs,
+  queryAll,
   setSetting,
   upsertCachedMessages,
 } from '../db.ts';
@@ -31,23 +37,97 @@ export interface CallAutoRejectSettings {
   recent: CallAutoRejectLogEntry[];
 }
 
-function enabledSettingKey(deviceId: string): string {
-  return `call_auto_reject_enabled:${deviceId}`;
+// Review re-check 1 — auto-reject settings live under the
+// (connection, device) pair, like business hours: the key is
+// `call_auto_reject_enabled:<connection>::<device>`. A bare legacy key
+// (`call_auto_reject_enabled:<device>`, no connection) is the
+// pre-migration shape only — reads/writes below never create one.
+function enabledSettingKey(deviceId: string, connectionId = ''): string {
+  return connectionId
+    ? `call_auto_reject_enabled:${scopedDeviceKey(connectionId, deviceId)}`
+    : `call_auto_reject_enabled:${deviceId}`;
 }
 
-function messageSettingKey(deviceId: string): string {
-  return `call_auto_reject_message:${deviceId}`;
+function messageSettingKey(deviceId: string, connectionId = ''): string {
+  return connectionId
+    ? `call_auto_reject_message:${scopedDeviceKey(connectionId, deviceId)}`
+    : `call_auto_reject_message:${deviceId}`;
 }
 
-export function isCallAutoRejectEnabled(deviceId: string): boolean {
-  return getSetting(enabledSettingKey(deviceId)) === 'true';
+/**
+ * Review re-check 1 — owners of a device's legacy settings: the
+ * connections owning this device's reject-log rows, plus the pair being
+ * accessed, else the first enabled connection. The legacy value was
+ * device-wide, so every owner pair inherits it on migration — then the
+ * pairs diverge independently.
+ */
+function rejectSettingOwners(deviceId: string, connectionId = ''): string[] {
+  const owners = new Set<string>(listCallRejectConnectionIds(deviceId));
+  if (connectionId) owners.add(connectionId);
+  if (owners.size === 0) {
+    const first = getFirstEnabledConnectionId();
+    if (first) owners.add(first);
+  }
+  return [...owners];
 }
 
-export function getCallAutoRejectMessage(deviceId: string): {
+/** Copy a legacy device-scoped value to its owner pairs (no-op when absent). */
+function migrateLegacyRejectSettings(deviceId: string, connectionId = ''): void {
+  const owners = rejectSettingOwners(deviceId, connectionId);
+  migrateLegacySettingToPairs(
+    enabledSettingKey(deviceId),
+    (owner) => enabledSettingKey(deviceId, owner),
+    owners,
+  );
+  migrateLegacySettingToPairs(
+    messageSettingKey(deviceId),
+    (owner) => messageSettingKey(deviceId, owner),
+    owners,
+  );
+}
+
+/**
+ * Review re-check 1 — eager migration for every legacy device-scoped
+ * auto-reject key in the settings table (run at server boot, after the
+ * connection backfill). A device's value lands on its owner pairs;
+ * devices with no rows land on the first enabled connection.
+ */
+export function migrateLegacyCallAutoRejectSettings(): void {
+  const rows = queryAll<{key: string}>(
+    `SELECT key FROM settings WHERE key LIKE 'call_auto_reject_enabled:%' OR key LIKE 'call_auto_reject_message:%'`,
+  );
+  const devices = new Set<string>();
+  for (const {key} of rows) {
+    const deviceId = key.replace(/^call_auto_reject_(enabled|message):/, '');
+    if (deviceId && !deviceId.includes('::')) devices.add(deviceId);
+  }
+  for (const deviceId of devices) migrateLegacyRejectSettings(deviceId);
+}
+
+export function isCallAutoRejectEnabled(deviceId: string, connectionId = ''): boolean {
+  migrateLegacyRejectSettings(deviceId, connectionId);
+  // Transitional '' scope (unbound call event): the pair the settings
+  // route would have resolved to — the single enabled connection, if
+  // exactly one exists (the spec S2 exception). With two or more
+  // enabled connections '' reads the legacy key, which the migration
+  // above already consumed, so it fails closed to disabled.
+  const effective = connectionId || singleEnabledConnectionId();
+  return getSetting(enabledSettingKey(deviceId, effective)) === 'true';
+}
+
+/** The single enabled connection, or '' when there is not exactly one. */
+function singleEnabledConnectionId(): string {
+  const enabled = listGowaConnections().filter((c) => c.enabled);
+  return enabled.length === 1 ? enabled[0].id : '';
+}
+
+export function getCallAutoRejectMessage(deviceId: string, connectionId = ''): {
   replyMessage: string;
   isCustom: boolean;
 } {
-  const stored = getSetting(messageSettingKey(deviceId));
+  migrateLegacyRejectSettings(deviceId, connectionId);
+  const effective = connectionId || singleEnabledConnectionId();
+  const stored = getSetting(messageSettingKey(deviceId, effective));
   if (stored === null) {
     return {replyMessage: DEFAULT_CALL_AUTO_REJECT_MESSAGE, isCustom: false};
   }
@@ -62,10 +142,11 @@ export function getCallAutoRejectMessage(deviceId: string): {
 // but the recent log is scoped — read it under the caller's connection so
 // a log written by the webhook on the real connection is visible here.
 export function getCallAutoRejectSettings(deviceId: string, connectionId = ''): CallAutoRejectSettings {
-  const {replyMessage, isCustom} = getCallAutoRejectMessage(deviceId);
+  migrateLegacyRejectSettings(deviceId, connectionId);
+  const {replyMessage, isCustom} = getCallAutoRejectMessage(deviceId, connectionId);
   return {
     device_id: deviceId,
-    enabled: isCallAutoRejectEnabled(deviceId),
+    enabled: isCallAutoRejectEnabled(deviceId, connectionId),
     webhook_configured: Boolean(process.env.GOWA_WEBHOOK_SECRET?.trim()),
     reply_message: replyMessage,
     default_message: DEFAULT_CALL_AUTO_REJECT_MESSAGE,
@@ -79,17 +160,18 @@ export function updateCallAutoRejectSettings(
   patch: {enabled?: boolean; reply_message?: string; reset_message?: boolean},
   connectionId = '',
 ): CallAutoRejectSettings {
+  migrateLegacyRejectSettings(deviceId, connectionId);
   if (patch.enabled !== undefined) {
-    setSetting(enabledSettingKey(deviceId), String(patch.enabled));
+    setSetting(enabledSettingKey(deviceId, connectionId), String(patch.enabled));
   }
   if (patch.reset_message === true) {
-    deleteSetting(messageSettingKey(deviceId));
+    deleteSetting(messageSettingKey(deviceId, connectionId));
   } else if (patch.reply_message !== undefined) {
     const clean = patch.reply_message.trim();
     if (clean === DEFAULT_CALL_AUTO_REJECT_MESSAGE) {
-      deleteSetting(messageSettingKey(deviceId));
+      deleteSetting(messageSettingKey(deviceId, connectionId));
     } else {
-      setSetting(messageSettingKey(deviceId), clean);
+      setSetting(messageSettingKey(deviceId, connectionId), clean);
     }
   }
   return getCallAutoRejectSettings(deviceId, connectionId);
@@ -178,7 +260,7 @@ export async function handleIncomingCallOffer(
   }) => void,
   connectionId = '',
 ): Promise<CallAutoRejectLogEntry | null> {
-  if (!deviceId || !isCallAutoRejectEnabled(deviceId)) {
+  if (!deviceId || !isCallAutoRejectEnabled(deviceId, connectionId)) {
     return null;
   }
 
@@ -218,7 +300,7 @@ export async function handleIncomingCallOffer(
     }
   }
 
-  const {replyMessage} = getCallAutoRejectMessage(deviceId);
+  const {replyMessage} = getCallAutoRejectMessage(deviceId, connectionId);
   // Stage 6 convergence: the block check must read the same scope the
   // reject action runs on (resolved below for the gateway calls) — a
   // '' event connection must not silently skip a real-scope block.

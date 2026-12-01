@@ -31,8 +31,14 @@ export function getUnifiedGroupsUnread(): Promise<{total_unread: number}> {
 export function markUnifiedGroupRead(
   deviceId: string,
   groupJid: string,
+  connectionId?: string,
 ): Promise<{chat_jid: string; last_read_seq: number}> {
-  return results(http.post(`/unified/groups/${enc(deviceId)}/${enc(groupJid)}/read`));
+  return results(
+    http.post(
+      `/unified/groups/${enc(deviceId)}/${enc(groupJid)}/read`,
+      connectionId ? {connection_id: connectionId} : {},
+    ),
+  );
 }
 
 export async function listGroups(deviceId: string): Promise<MyGroup[]> {
@@ -43,23 +49,52 @@ export async function listGroups(deviceId: string): Promise<MyGroup[]> {
 export function createGroup(
   deviceId: string,
   payload: {title: string; participants: string[]},
+  connectionId?: string,
 ): Promise<{group_id?: string}> {
-  return results(http.post(`/devices/${enc(deviceId)}/groups`, payload));
-}
-
-export function joinGroupWithLink(deviceId: string, link: string): Promise<{group_id?: string}> {
-  return results(http.post(`/devices/${enc(deviceId)}/groups/join-with-link`, {link}));
-}
-
-export function getGroupInfoFromLink(deviceId: string, link: string): Promise<GroupInfoFromLink> {
   return results(
-    http.get(`/devices/${enc(deviceId)}/groups/info-from-link`, {params: {link}}),
+    http.post(`/devices/${enc(deviceId)}/groups`, {
+      ...payload,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
   );
 }
 
-export function getGroupInfo(deviceId: string, groupId: string): Promise<MyGroup> {
+export function joinGroupWithLink(
+  deviceId: string,
+  link: string,
+  connectionId?: string,
+): Promise<{group_id?: string}> {
   return results(
-    http.get(`/devices/${enc(deviceId)}/groups/info`, {params: {group_id: groupId}}),
+    http.post(`/devices/${enc(deviceId)}/groups/join-with-link`, {
+      link,
+      ...(connectionId ? {connection_id: connectionId} : {}),
+    }),
+  );
+}
+
+export function getGroupInfoFromLink(
+  deviceId: string,
+  link: string,
+  connectionId?: string,
+): Promise<GroupInfoFromLink> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/groups/info-from-link`, {
+      params: {link, ...(connectionId ? {connection_id: connectionId} : {})},
+    }),
+  );
+}
+
+export function getGroupInfo(
+  deviceId: string,
+  groupId: string,
+  // Task 2.7 (U13): the same device id on two connections reads the
+  // wrong gateway's group when the connection is not named.
+  connectionId?: string,
+): Promise<MyGroup> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/groups/info`, {
+      params: {group_id: groupId, connection_id: connectionId || undefined},
+    }),
   );
 }
 
@@ -70,9 +105,13 @@ export async function leaveGroup(deviceId: string, groupId: string): Promise<voi
 export async function listGroupParticipants(
   deviceId: string,
   groupId: string,
+  // Task 2.7 (U13): same pair threading as getGroupInfo above.
+  connectionId?: string,
 ): Promise<GroupParticipantsResult> {
   const res = await results<GroupParticipantsResult | null>(
-    http.get(`/devices/${enc(deviceId)}/groups/participants`, {params: {group_id: groupId}}),
+    http.get(`/devices/${enc(deviceId)}/groups/participants`, {
+      params: {group_id: groupId, connection_id: connectionId || undefined},
+    }),
   );
   return {
     group_id: res?.group_id ?? groupId,
@@ -106,10 +145,12 @@ export async function actOnGroupParticipants(
 export async function listGroupParticipantRequests(
   deviceId: string,
   groupId: string,
+  // Task 2.7 (U13): same pair threading as getGroupInfo above.
+  connectionId?: string,
 ): Promise<ParticipantRequestEntry[]> {
   const res = await results<ParticipantRequestEntry[] | null>(
     http.get(`/devices/${enc(deviceId)}/groups/participant-requests`, {
-      params: {group_id: groupId},
+      params: {group_id: groupId, connection_id: connectionId || undefined},
     }),
   );
   return res ?? [];
@@ -155,10 +196,16 @@ export function getGroupInviteLink(
   deviceId: string,
   groupId: string,
   reset = false,
+  // Task 2.7 (U13): same pair threading as getGroupInfo above.
+  connectionId?: string,
 ): Promise<GroupInviteLink> {
   return results(
     http.get(`/devices/${enc(deviceId)}/groups/invite-link`, {
-      params: {group_id: groupId, reset: reset ? 'true' : undefined},
+      params: {
+        group_id: groupId,
+        reset: reset ? 'true' : undefined,
+        connection_id: connectionId || undefined,
+      },
     }),
   );
 }

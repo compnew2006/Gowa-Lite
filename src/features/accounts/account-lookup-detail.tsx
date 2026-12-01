@@ -27,6 +27,9 @@ import {cn} from '@/lib/utils';
 // permission, route or class change; the page passes the lookup hook state.
 export function AccountLookupDetail({
   deviceId,
+  // Review fix (2.7 residue): the looked-up avatar is per (connection,
+  // device, jid) — the account page passes its connection_id.
+  connectionId,
   lookupTarget,
   selectedContactName,
   onLookupTargetChange,
@@ -36,6 +39,7 @@ export function AccountLookupDetail({
   lookup,
 }: {
   deviceId: string;
+  connectionId?: string;
   lookupTarget: string;
   selectedContactName: string;
   onLookupTargetChange: (value: string) => void;
@@ -79,6 +83,7 @@ export function AccountLookupDetail({
           {lookupTarget.includes('@') ? (
             <ContactAvatar
               deviceId={deviceId}
+              connectionId={connectionId}
               jid={lookupTarget}
               name={selectedContactName || lookupTarget}
               sizeClass="size-10"

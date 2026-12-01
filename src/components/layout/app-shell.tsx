@@ -28,6 +28,7 @@ import {
 } from '@/api/client';
 import {LanguageToggle} from '@/components/language-toggle';
 import {AvatarMenu} from '@/components/layout/avatar-menu';
+import {WsStatusIndicator} from '@/components/ws-status-indicator';
 import {Button} from '@/components/ui/button';
 import {NotificationControls} from '@/features/notifications/notification-controls';
 import {formatNavUnreadCount, shouldShowNavUnreadBadge} from '@/features/chat/chat-ui-helpers';
@@ -386,6 +387,8 @@ export function AppShell() {
             </nav>
             {user && (
               <div className="border-t border-border p-3 text-xs">
+                {/* Task 2.4 (U5): the WS state, next to the user block. */}
+                <WsStatusIndicator className="mb-2" />
                 <p className="truncate font-semibold text-foreground">{user.display_name}</p>
                 <p className="mt-0.5 text-muted-foreground">{roleDisplayName}</p>
               </div>
@@ -411,6 +414,8 @@ export function AppShell() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Task 2.4 (U5): the WS state, in the compact header. */}
+            <WsStatusIndicator className="max-w-24" />
             <NotificationControls compactMobile />
             <LanguageToggle compact />
             <Button

@@ -1,12 +1,23 @@
 import type {Zip} from 'fflate';
 import {queryOptions} from '@tanstack/react-query';
+import {scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import {downloadUnifiedMedia} from '@/api/client';
 import type {MessageInfo} from '@/api/types';
 
-export function messageMediaQuery(deviceId: string, chatJid: string, messageId: string, requestSignal?: AbortSignal) {
+export function messageMediaQuery(
+  deviceId: string,
+  chatJid: string,
+  messageId: string,
+  // Task 2.7 (U13): the same device id on two connections must not
+  // share one cached media entry — the key is tagged with the pair,
+  // and the fetch names the connection.
+  connectionId?: string,
+  requestSignal?: AbortSignal,
+) {
   return queryOptions({
-    queryKey: ['unified-media', deviceId, chatJid, messageId] as const,
-    queryFn: ({signal}) => downloadUnifiedMedia(deviceId, messageId, chatJid, requestSignal ?? signal),
+    queryKey: ['unified-media', scopedDeviceKey(connectionId ?? '', deviceId), chatJid, messageId] as const,
+    queryFn: ({signal}) =>
+      downloadUnifiedMedia(deviceId, messageId, chatJid, requestSignal ?? signal, connectionId),
     staleTime: 5 * 60_000,
     retry: false,
   });

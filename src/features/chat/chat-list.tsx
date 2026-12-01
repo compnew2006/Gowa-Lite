@@ -231,8 +231,19 @@ export function ChatList({
 
   // P2-8: bulk assign to the agent picked in the dialog. The dialog closes
   // and the selection clears after the run, like the other bulk actions.
-  const bulkAssignDeviceIds = useMemo(
-    () => [...new Set(selectedBulkChats.map((c) => c.device_id))],
+  // Review fix (2.7 residue): the pairs are tagged (connection, device)
+  // — the same device id on two gateways offers two different agent
+  // lists, and a bare device id would collide them in the cache.
+  const bulkAssignDevicePairs = useMemo(
+    () =>
+      [
+        ...new Map(
+          selectedBulkChats.map((c) => [
+            `${c.connection_id ?? ''}::${c.device_id}`,
+            {connectionId: c.connection_id ?? '', deviceId: c.device_id},
+          ]),
+        ).values(),
+      ],
     [selectedBulkChats],
   );
 
@@ -304,7 +315,7 @@ export function ChatList({
         onCancelBulk={handleCancelBulk}
         bulkAssignOpen={bulkAssignOpen}
         setBulkAssignOpen={setBulkAssignOpen}
-        bulkAssignDeviceIds={bulkAssignDeviceIds}
+        bulkAssignDevicePairs={bulkAssignDevicePairs}
         onBulkAssignConfirm={(targetUserId, note) => void handleBulkAssignConfirm(targetUserId, note)}
       />
 
