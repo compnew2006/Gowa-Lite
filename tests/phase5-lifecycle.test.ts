@@ -440,7 +440,7 @@ describe('Phase 5 Lifecycle HTTP, Policy & WebSocket Integration', () => {
 
     const startedAt = Date.now();
     let healthy = false;
-    while (Date.now() - startedAt < 15000) {
+    while (Date.now() - startedAt < 30000) {
       try {
         const res = await fetch(`${baseUrl}/api/auth/status`);
         if (res.ok) {

@@ -63,8 +63,46 @@ interface CachedGroupMeta {
 }
 
 const GROUP_META_TTL_MS = 60_000;
+// Task 4.8 (R10): the cache was unbounded — one entry per enriched
+// group, forever. Same cap as the media-resolve cache (500): a busy
+// deployment holds a few hundred groups across devices, so 500 leaves
+// headroom while bounding the map. Oldest entries are evicted first.
+export const GROUP_META_MAX_ENTRIES = 500;
 const groupMetaCache = new Map<string, CachedGroupMeta>();
 const backgroundEnrichInflight = new Set<string>();
+
+/** Task 4.8 (R10): remove every entry whose TTL already passed. Returns the count removed. */
+export function purgeExpiredGroupMeta(nowMs: number = Date.now()): number {
+  let purged = 0;
+  for (const [key, entry] of groupMetaCache) {
+    if (entry.expiresAt <= nowMs) {
+      groupMetaCache.delete(key);
+      purged += 1;
+    }
+  }
+  return purged;
+}
+
+/**
+ * Task 4.8 (R10): the single write path for the cache — purges expired
+ * entries opportunistically, then evicts the oldest entries while the
+ * map is at the cap. Test seam: tests drive the cap/expiry through it.
+ */
+export function writeGroupMetaCache(key: string, entry: CachedGroupMeta): void {
+  purgeExpiredGroupMeta();
+  if (groupMetaCache.has(key)) groupMetaCache.delete(key);
+  while (groupMetaCache.size >= GROUP_META_MAX_ENTRIES) {
+    const oldestKey = groupMetaCache.keys().next().value;
+    if (!oldestKey) break;
+    groupMetaCache.delete(oldestKey);
+  }
+  groupMetaCache.set(key, entry);
+}
+
+/** Task 4.8 (R10): test seam — current number of cached group entries. */
+export function getGroupMetaCacheSize(): number {
+  return groupMetaCache.size;
+}
 
 export function invalidateGroupMetaCache(deviceId: string, groupId?: string, connectionId: string = TRANSITIONAL_CONNECTION_ID): void {
   if (groupId) {
@@ -113,6 +151,9 @@ export function hydrateGroupsFromCache(
         ParticipantCount: cached.count,
       };
     }
+    // Task 4.8 (R10): an expired entry is dead weight — drop it on
+    // read so the map does not keep entries nobody will ever use.
+    if (cached) groupMetaCache.delete(scopedChatKey(connectionId, deviceId, g.JID));
     missing.push(g);
     return {...g, ParticipantCount: 0};
   });
@@ -148,7 +189,7 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
         }).catch(() => null);
         count = extractGowaArray(partRes, 'participants').length;
       }
-      groupMetaCache.set(cacheKey, {
+      writeGroupMetaCache(cacheKey, {
         count,
         patch: info
           ? {
@@ -161,7 +202,7 @@ export function scheduleBackgroundGroupEnrichment(deviceId: string, missing: Raw
         expiresAt: Date.now() + GROUP_META_TTL_MS,
       });
     } catch {
-      groupMetaCache.set(cacheKey, {
+      writeGroupMetaCache(cacheKey, {
         count: 0,
         expiresAt: Date.now() + 20_000,
       });

@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import {getGowaConfig, getGowaConnectionWithCredentials, type GowaConfig} from './db.ts';
-import {GowaError} from './errors.ts';
+import {GowaError, logGowaErrorOnce} from './errors.ts';
 
 export {GowaError};
 
@@ -503,12 +503,25 @@ export async function gowaFetch<T>(
   try {
     resolved = resolveFetchConfig(options);
   } catch (err) {
-    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    // Task 4.3 (R7): routing/config failures never reach the fetch below —
+    // log them here, once, with the same context.
+    const stamped = stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    logGowaErrorOnce(stamped, {route: routePath, deviceId: options?.deviceId, connectionId: options?.connectionId?.trim() || undefined});
+    throw stamped;
   }
   try {
     return await gowaFetchWithConfig<T>(routePath, resolved.config, options);
   } catch (err) {
-    throw stampConnectionId(err, resolved.connectionId);
+    // Task 4.3 (R7): log the failure once, here, where the route, the
+    // device and the connection are all known — handleRouteError skips
+    // it later (logGowaErrorOnce marks the error object).
+    const stamped = stampConnectionId(err, resolved.connectionId);
+    logGowaErrorOnce(stamped, {
+      route: routePath,
+      deviceId: options?.deviceId,
+      connectionId: resolved.connectionId,
+    });
+    throw stamped;
   }
 }
 
@@ -573,12 +586,21 @@ export async function gowaFetchRaw(
   try {
     resolved = resolveFetchConfig(options);
   } catch (err) {
-    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    const stamped = stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    logGowaErrorOnce(stamped, {route: routePath, deviceId: options?.deviceId, connectionId: options?.connectionId?.trim() || undefined});
+    throw stamped;
   }
   try {
     return await gowaFetchRawWithConfig(routePath, resolved.config, options);
   } catch (err) {
-    throw stampConnectionId(err, resolved.connectionId);
+    // Task 4.3 (R7): same once-only boundary log as gowaFetch.
+    const stamped = stampConnectionId(err, resolved.connectionId);
+    logGowaErrorOnce(stamped, {
+      route: routePath,
+      deviceId: options?.deviceId,
+      connectionId: resolved.connectionId,
+    });
+    throw stamped;
   }
 }
 
@@ -648,12 +670,21 @@ export async function gowaFetchBinary(
   try {
     resolved = resolveFetchConfig(options);
   } catch (err) {
-    throw stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    const stamped = stampConnectionId(err, options?.connectionId?.trim() || undefined);
+    logGowaErrorOnce(stamped, {route: relativeOrAppPath, deviceId: options?.deviceId, connectionId: options?.connectionId?.trim() || undefined});
+    throw stamped;
   }
   try {
     return await gowaFetchBinaryWithConfig(relativeOrAppPath, resolved.config, options);
   } catch (err) {
-    throw stampConnectionId(err, resolved.connectionId);
+    // Task 4.3 (R7): same once-only boundary log as gowaFetch.
+    const stamped = stampConnectionId(err, resolved.connectionId);
+    logGowaErrorOnce(stamped, {
+      route: relativeOrAppPath,
+      deviceId: options?.deviceId,
+      connectionId: resolved.connectionId,
+    });
+    throw stamped;
   }
 }
 

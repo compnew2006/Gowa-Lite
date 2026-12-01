@@ -27,6 +27,21 @@ export type RemoteUnifiedChat = GowaChatInfo & {
   is_blocked?: boolean;
 };
 
+/**
+ * Task 4.1 (R2) — total deadline for one unified-chats fetch, across all
+ * devices and all scan pages. The frontend gives up after 30 s
+ * (`src/lib/http.ts`), so a search that scans 1000 chats at 15 s a page
+ * (~150 s) would keep pounding the gateway long after the user gave up.
+ * The default 20 s stays under the UI timeout; tests override it with
+ * `UNIFIED_CHATS_TOTAL_TIMEOUT_MS` (or the `totalTimeoutMs` option).
+ */
+export const UNIFIED_CHATS_TOTAL_TIMEOUT_MS = 20_000;
+
+export function resolveUnifiedChatsTotalTimeoutMs(): number {
+  const raw = Number(process.env.UNIFIED_CHATS_TOTAL_TIMEOUT_MS ?? '');
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : UNIFIED_CHATS_TOTAL_TIMEOUT_MS;
+}
+
 /** A device bound to the connection it was listed from — the inbox's fetch unit. */
 export interface ScopedDevice {
   device: GowaDevice;
@@ -88,8 +103,16 @@ async function fetchSingleDeviceChats(params: {
   deviceStatesMap: Map<string, ChatDeviceState>;
   connectionId: string;
   connectionName: string;
-}): Promise<{chats: RemoteUnifiedChat[]; totalRemote: number; hasMore: boolean}> {
-  const {dev, displayName, query, remoteFetchOffset, deviceStatesMap, connectionId, connectionName} = params;
+  /** Task 4.1 (R2): shared wall-clock deadline for this whole list call. */
+  deadlineMs: number;
+}): Promise<{chats: RemoteUnifiedChat[]; totalRemote: number; hasMore: boolean; partial: boolean}> {
+  const {dev, displayName, query, remoteFetchOffset, deviceStatesMap, connectionId, connectionName, deadlineMs} = params;
+  // Task 4.1 (R2): every gateway call below is capped by the time left
+  // on the shared deadline, so no single page can outlive the list call.
+  const remainingMs = (): number => deadlineMs - Date.now();
+  // Chats fetched so far are returned even when the scan stops early —
+  // the caller flags them `partial` instead of failing the whole list.
+  let partial = false;
   // Phase 5: the connection is fixed by the caller (the inbox lists each
   // device per connection) — never re-resolved here, or a device known on
   // two connections would throw DEVICE_CONNECTION_AMBIGUOUS.
@@ -100,6 +123,7 @@ async function fetchSingleDeviceChats(params: {
       deviceId: dev.id,
       connectionId,
       query: {limit: query.limit, offset: remoteFetchOffset, has_media: query.hasMedia ? true : undefined},
+      timeoutMs: Math.max(1, remainingMs()),
     });
     const items = response?.data ?? [];
     let excludedSkipped = 0;
@@ -127,7 +151,7 @@ async function fetchSingleDeviceChats(params: {
     const totalRemote = rawTotal > 0 ? Math.max(chats.length, rawTotal - excludedSkipped) : chats.length;
     const hasMore =
       rawTotal > 0 ? remoteFetchOffset + items.length < rawTotal : items.length >= query.limit;
-    return {chats, totalRemote, hasMore};
+    return {chats, totalRemote, hasMore, partial};
   }
 
   const isPhoneSearch = /^\d{3,}$/.test(query.search);
@@ -135,7 +159,7 @@ async function fetchSingleDeviceChats(params: {
     const contacts = await gowaFetch<{data?: Array<{jid?: string; name?: string}>}>('/user/my/contacts', {
       deviceId: dev.id,
       connectionId,
-      timeoutMs: 4_000,
+      timeoutMs: Math.min(4_000, Math.max(1, remainingMs())),
     }).catch(() => null);
     const names = new Map<string, string>();
     for (const {jid, name} of contacts?.data ?? []) {
@@ -149,6 +173,7 @@ async function fetchSingleDeviceChats(params: {
         deviceId: dev.id,
         connectionId,
         query: {limit: 100, offset: 0, search: query.search, has_media: query.hasMedia ? true : undefined},
+        timeoutMs: Math.max(1, remainingMs()),
       }).catch(() => null)
     : null;
 
@@ -175,7 +200,7 @@ async function fetchSingleDeviceChats(params: {
           chat.name = chat.name?.trim() || names.get(chat.jid) || chat.name;
         }
       }
-      return {chats: visibleHits, totalRemote: visibleHits.length, hasMore: false};
+      return {chats: visibleHits, totalRemote: visibleHits.length, hasMore: false, partial};
     }
   }
 
@@ -185,11 +210,31 @@ async function fetchSingleDeviceChats(params: {
   const PAGE_LIMIT = 100;
   const MAX_SCAN_CHATS = 1000;
   for (let scanOffset = 0; scanOffset < MAX_SCAN_CHATS; scanOffset += PAGE_LIMIT) {
-    const page = await gowaFetch<{data: GowaChatInfo[]; pagination: GowaPagination}>('/chats', {
-      deviceId: dev.id,
-      connectionId,
-      query: {limit: PAGE_LIMIT, offset: scanOffset, has_media: query.hasMedia ? true : undefined},
-    });
+    // Task 4.1 (R2): stop the scan when the shared deadline is spent —
+    // return what was collected so far, flagged partial, and never start
+    // another page after the caller has given up.
+    if (remainingMs() <= 0) {
+      partial = true;
+      break;
+    }
+    let page: {data: GowaChatInfo[]; pagination: GowaPagination} | null = null;
+    try {
+      page = await gowaFetch<{data: GowaChatInfo[]; pagination: GowaPagination}>('/chats', {
+        deviceId: dev.id,
+        connectionId,
+        query: {limit: PAGE_LIMIT, offset: scanOffset, has_media: query.hasMedia ? true : undefined},
+        timeoutMs: Math.max(1, remainingMs()),
+      });
+    } catch (err) {
+      // A page that timed out against the shared deadline ends the scan
+      // with partial results; any other page failure keeps the old
+      // behaviour (the whole device fetch fails into device_errors).
+      if (err instanceof GowaError && err.timedOut) {
+        partial = true;
+        break;
+      }
+      throw err;
+    }
     const items = page?.data ?? [];
     for (const chat of items) {
       if (!byJid.has(chat.jid)) byJid.set(chat.jid, chat);
@@ -208,7 +253,7 @@ async function fetchSingleDeviceChats(params: {
       if (mapped) chats.push(mapped);
     }
   }
-  return {chats, totalRemote: chats.length, hasMore: false};
+  return {chats, totalRemote: chats.length, hasMore: false, partial};
 }
 
 export async function fetchRemoteChatsForDevices(params: {
@@ -216,10 +261,14 @@ export async function fetchRemoteChatsForDevices(params: {
   aliases: Record<string, string>;
   query: ParsedUnifiedChatsQuery;
   deviceStatesMap?: Map<string, ChatDeviceState>;
+  /** Task 4.1 (R2): test override for the total deadline (ms). Defaults to resolveUnifiedChatsTotalTimeoutMs(). */
+  totalTimeoutMs?: number;
 }): Promise<{
   allChats: RemoteUnifiedChat[];
   totalRemoteChats: number;
   anyDeviceHasMore: boolean;
+  /** Task 4.1 (R2): true when the scan stopped early on the deadline — the chats are only a prefix. */
+  partial: boolean;
   deviceErrors: Array<{
     device_id: string;
     display_name: string;
@@ -245,6 +294,11 @@ export async function fetchRemoteChatsForDevices(params: {
   }> = [];
   let totalRemoteChats = 0;
   let anyDeviceHasMore = false;
+  let partial = false;
+  // Task 4.1 (R2): ONE wall-clock deadline for the whole list call,
+  // shared by every device fetch — the slowest device no longer decides
+  // how long the request lives.
+  const deadlineMs = Date.now() + (params.totalTimeoutMs ?? resolveUnifiedChatsTotalTimeoutMs());
   const remoteFetchOffset =
     query.requestedTab === 'closed' ||
     query.requestedTab === 'open' ||
@@ -265,10 +319,12 @@ export async function fetchRemoteChatsForDevices(params: {
           deviceStatesMap,
           connectionId,
           connectionName,
+          deadlineMs,
         });
         allChats.push(...res.chats);
         totalRemoteChats += res.totalRemote;
         if (res.hasMore) anyDeviceHasMore = true;
+        if (res.partial) partial = true;
       } catch (err) {
         if (query.requestedTab !== 'closed') {
           const msg = err instanceof GowaError ? err.message : 'تعذر جلب المحادثات';
@@ -284,7 +340,7 @@ export async function fetchRemoteChatsForDevices(params: {
     }),
   );
 
-  return {allChats, totalRemoteChats, anyDeviceHasMore, deviceErrors};
+  return {allChats, totalRemoteChats, anyDeviceHasMore, partial, deviceErrors};
 }
 
 export function sortChatsDesc(list: RemoteUnifiedChat[]): void {

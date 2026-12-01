@@ -97,6 +97,8 @@ export interface UnifiedChatsResponse {
     message: string;
   }>;
   no_enabled_connections?: boolean;
+  /** Task 4.1 (R2): the search scan stopped early on the total deadline — `data` is only a prefix. */
+  partial_results?: boolean;
 }
 
 export interface ReactionInfo {

@@ -176,6 +176,22 @@ export {
   recordPendingRating,
 } from './db/close-rating-repo.ts';
 
+// Task 4.10 (R13): the retry backoff schedule is part of the repo's
+// public surface (tests + any future admin view of retry state).
+export {
+  RATING_RETRY_DELAYS_MS,
+  RATING_RETRY_WINDOW_MS,
+  ratingRetryDelayMs,
+  ratingRetryExhausted,
+} from './db/close-rating-repo.ts';
+
+export {
+  GATEWAY_EVENT_RETENTION_MS,
+  claimGatewayEvent,
+  countProcessedGatewayEvents,
+  purgeExpiredGatewayEvents,
+} from './db/gateway-events-repo.ts';
+
 export {
   beginCallRejection,
   completeCallRejection,

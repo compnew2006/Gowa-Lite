@@ -264,5 +264,34 @@ export class AuthRateLimiter {
       this.buckets.delete(`user:${ip}:${cleanUser}`);
     }
   }
+
+  /**
+   * Task 4.4 (R8) — generic hit counting on one bucket key, reusing the
+   * same bounded-bucket + sweep machinery as the auth limiter. Powers
+   * the general API rate limiter (server/middleware/rate-limit.ts):
+   * `checkKey` peeks without recording; `recordKey` records one hit.
+   * The caller supplies the per-tier limit — the instance's own
+   * maxPerUserKey/maxPerIp only apply to check()/recordFailure().
+   */
+  checkKey(key: string, limit: number, nowMs = Date.now()): {
+    allowed: boolean;
+    retryAfterSec: number;
+  } {
+    const recent = this.prune(key, nowMs);
+    if (recent.length >= limit) {
+      const oldest = recent[0] ?? nowMs;
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000)),
+      };
+    }
+    return {allowed: true, retryAfterSec: 0};
+  }
+
+  recordKey(key: string, nowMs = Date.now()): void {
+    const list = this.prune(key, nowMs);
+    list.push(nowMs);
+    this.setBucketBounded(key, list, nowMs);
+  }
 }
 

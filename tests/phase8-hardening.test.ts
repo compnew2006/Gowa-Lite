@@ -510,16 +510,25 @@ describe('Phase 8 End-to-End Server Hardening (Media RBAC/CSP, QR CSP, Compressi
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    const deadline = Date.now() + 12_000;
+    // Task 4.5 review fix (P2): 30 s, not 12 s — under the full suite's
+    // parallel load a tsx boot takes ~13.5 s (measured: 4 concurrent
+    // boots 13.2–13.5 s vs 2.4–4.8 s isolated), so 12 s cancelled the
+    // file outright; 30 s keeps ~2× headroom over the loaded case.
+    const deadline = Date.now() + 30_000;
+    let ready = false;
     while (Date.now() < deadline) {
       try {
         const res = await fetch(`http://127.0.0.1:${appPort}/api/auth/status`);
-        if (res.ok) break;
+        if (res.ok) {
+          ready = true;
+          break;
+        }
       } catch {
         // wait
       }
       await new Promise((r) => setTimeout(r, 150));
     }
+    assert.ok(ready, 'server did not become ready within 30 s');
   });
 
   after(async () => {

@@ -115,7 +115,7 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
     tab: activeTab,
     assignedTo: effectiveAssignedTo,
   });
-  const {query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections} = paginated;
+  const {query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults} = paginated;
   const apiErr = query.isError ? toApiError(query.error) : null;
 
   const handleBulkLifecycle = useCallback(
@@ -250,7 +250,7 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   return {
     search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey, chatOpenNonce,
-    paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, apiErr, selectedChat,
+    paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr, selectedChat,
     handleBulkLifecycle, selectChat, openChat, clearSelection, forgetChat,
   };
 }

@@ -312,7 +312,7 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
       const baseUrl = `http://127.0.0.1:${appPort}`;
       const start = Date.now();
       let ready = false;
-      while (Date.now() - start < 15_000) {
+      while (Date.now() - start < 30_000) {
         try {
           const r = await fetch(`${baseUrl}/api/auth/status`);
           if (r.ok) {

@@ -276,7 +276,10 @@ describe('Phase 4 RBAC HTTP & Fail-Closed Integration (RBAC-01, RBAC-02, RBAC-03
       serverLogs += chunk.toString();
     });
 
-    for (let i = 0; i < 40; i++) {
+    // 200 × 150 ms = 30 s boot budget (review fix, P2): under the full
+    // suite's parallel load a boot takes ~13.5 s, so 40 tries (6 s)
+    // failed this file.
+    for (let i = 0; i < 200; i++) {
       try {
         const res = await fetch(`${baseUrl}/api/auth/status`);
         if (res.ok) return;

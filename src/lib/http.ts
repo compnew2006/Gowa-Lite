@@ -2,6 +2,30 @@ import axios, {AxiosError, type AxiosResponse} from 'axios';
 import type {ApiError, ResponseData} from '@/api/types';
 import {useAuthStore} from '@/stores/auth';
 
+// Task 4.4/4.11 review fix (P3): the i18n keys `rateLimited` /
+// `uploadConcurrencyLimited` were added with the 429s but nothing used
+// them — the raw server message leaked through instead (Arabic for
+// every operator, even in the English UI). The 429 handler below maps
+// the server code to the localized string in the operator's current
+// language. The catalogue is loaded with a dynamic import so this
+// stays out of the entry chunk (English stays lazy, as everywhere
+// else); Arabic is the bundled catalogue. Unknown 429 codes keep the
+// server message.
+const RATE_LIMIT_MESSAGE_KEYS: Record<string, 'rateLimited' | 'uploadConcurrencyLimited'> = {
+  RATE_LIMITED: 'rateLimited',
+  UPLOAD_CONCURRENCY_LIMIT: 'uploadConcurrencyLimited',
+};
+
+async function localized429Message(code: string): Promise<string | null> {
+  const key = RATE_LIMIT_MESSAGE_KEYS[code];
+  if (!key) return null;
+  const i18n = await import('./i18n');
+  if (useAuthStore.getState().language === 'en') {
+    return (await i18n.loadEnglishTranslations())[key];
+  }
+  return i18n.arabicTranslations[key];
+}
+
 export const http = axios.create({
   baseURL: '/api',
   timeout: 30_000,
@@ -77,6 +101,13 @@ http.interceptors.response.use(
           : status
             ? `خطأ في الخادم (${status})`
             : 'تعذر الاتصال بالخادم';
+
+      if (status === 429) {
+        return localized429Message(code).then((localized) => {
+          const rateLimitErr: ApiError = {status, code, message: localized ?? message};
+          return Promise.reject(rateLimitErr);
+        });
+      }
 
       if (status === 401 && useAuthStore.getState().status === 'authenticated') {
         useAuthStore.getState().clearSession(false);

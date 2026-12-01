@@ -88,6 +88,8 @@ export interface UnifiedChatListResults {
   connection_errors: ConnectionErrorEntry[];
   /** True when no connection is enabled at all — the UI shows the instructional empty state. */
   no_enabled_connections: boolean;
+  /** Task 4.1 (R2): true when the search scan stopped early on the total deadline — `data` is only a prefix. */
+  partial_results: boolean;
 }
 
 export async function listUnifiedChats(params: {
@@ -116,6 +118,7 @@ export async function listUnifiedChats(params: {
       device_errors: [],
       connection_errors: [],
       no_enabled_connections: true,
+      partial_results: false,
     };
   }
   const {perConnection, connectionErrors} = await listDevicesForAllConnections({
@@ -217,6 +220,7 @@ export async function listUnifiedChats(params: {
   let allChats: RemoteUnifiedChat[] = [];
   let totalRemoteChats = 0;
   let anyDeviceHasMore = false;
+  let partialResults = false;
   let deviceErrors: UnifiedChatListResults['device_errors'] = [];
 
   if (!skipRemoteScan) {
@@ -224,6 +228,7 @@ export async function listUnifiedChats(params: {
     allChats = remote.allChats;
     totalRemoteChats = remote.totalRemoteChats;
     anyDeviceHasMore = remote.anyDeviceHasMore;
+    partialResults = remote.partial;
     deviceErrors = remote.deviceErrors;
     assignmentsMap = refreshAssignmentsAfterRemoteFetch(
       allChats,
@@ -308,5 +313,6 @@ export async function listUnifiedChats(params: {
     device_errors: deviceErrors,
     connection_errors: connectionErrors,
     no_enabled_connections: false,
+    partial_results: partialResults,
   };
 }

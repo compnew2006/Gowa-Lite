@@ -22,6 +22,7 @@ import {
   MAX_MEDIA_UPLOAD_BYTES,
   normalizeSearchQuery,
 } from '../services/chat-sync.ts';
+import {uploadConcurrencyGuard} from '../services/upload-concurrency.ts';
 import type {AuthedRequest} from '../types.ts';
 import {parseSchema, reactionBodySchema, sendTextMessageSchema} from '../validation/schemas.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
@@ -178,6 +179,10 @@ export function registerInboxMessageRoutes(router: Router, wsBridge: GowaWsBridg
     requireAuth,
     requirePermission('chats', 'write'),
     requireDeviceParamAccess,
+    // Task 4.11 (R14): acquire an upload slot BEFORE multer parses
+    // the body — acquiring after parsing would bound nothing, the
+    // 20 MB would already be in RAM.
+    uploadConcurrencyGuard,
     parseMediaUpload,
     async (req: AuthedRequest, res) => {
       const deviceId = decodeRouteParam(req.params.deviceId);

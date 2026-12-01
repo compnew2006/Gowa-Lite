@@ -52,6 +52,7 @@ export function ChatList({
   jidAccountsMap,
   connectionErrors = [],
   noEnabledConnections = false,
+  partialResults = false,
   selectedKey,
   selectedDeviceIds,
   search,
@@ -93,6 +94,9 @@ export function ChatList({
   // still shows the surviving connections' chats).
   connectionErrors?: Array<{connection_id: string; connection_name: string; message: string}>;
   noEnabledConnections?: boolean;
+  // Task 4.1 (R2): the search scan stopped early on the total deadline —
+  // the list shows only a prefix of the matches.
+  partialResults?: boolean;
   selectedKey: string | null;
   selectedDeviceIds: string[];
   search: string;
@@ -341,6 +345,26 @@ export function ChatList({
             </button>
           </div>
         ))}
+
+        {/* Task 4.1 (R2): the search scan stopped early on the total
+            deadline — the list is only a prefix of the matches. Same
+            amber-bar pattern as the connection-error bars above. */}
+        {partialResults && (
+          <div className="mb-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              {t.chats.partialResults} — {t.chats.partialResultsHint}
+            </span>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <RefreshCw className="size-3" />
+              <span>{t.retry}</span>
+            </button>
+          </div>
+        )}
 
         {filter.archivedOnly && (
           <button

@@ -161,27 +161,74 @@ export function insertQueuedRating(
 export function claimQueuedRating(closedEventId: number, nowMs: number): RatingTarget | undefined {
   return db.prepare(
     `UPDATE chat_close_ratings SET status = 'sending'
-     WHERE closed_event_id = ? AND status = 'queued' AND expires_at > ?
+     WHERE closed_event_id = ? AND status = 'queued' AND expires_at > ? AND next_retry_at <= ?
        AND EXISTS (
          SELECT 1 FROM chat_assignments a WHERE a.connection_id = chat_close_ratings.connection_id
            AND a.device_id = chat_close_ratings.device_id
            AND a.chat_jid = chat_close_ratings.chat_jid AND a.status = 'closed'
        )
      RETURNING connection_id, device_id, chat_jid`,
-  ).get(closedEventId, nowMs) as RatingTarget | undefined;
+  ).get(closedEventId, nowMs, nowMs) as RatingTarget | undefined;
 }
 
-export function failRatingPrompt(closedEventId: number): void {
+// Task 4.10 (R13, decision ل) — retry backoff for a failed prompt:
+// 1m, 5m, 15m, 1h, then hourly until 24h total, then terminal.
+// Delays are indexed by the failure number (0-based): the delay AFTER
+// failure N+1 is RATING_RETRY_DELAYS_MS[min(N, 3)] — the 4th delay
+// (1h) repeats hourly. ratingRetryExhausted(retryCount) is true once
+// the delays already spent reach the 24h window: 1m+5m+15m+1h, then
+// hourly — 26 retries stay under 24h, the 27th crosses it.
+export const RATING_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+export const RATING_RETRY_WINDOW_MS = 24 * 60 * 60_000;
+
+export function ratingRetryDelayMs(retryIndex: number): number {
+  return RATING_RETRY_DELAYS_MS[Math.min(Math.max(retryIndex, 0), RATING_RETRY_DELAYS_MS.length - 1)] as number;
+}
+
+export function ratingRetryExhausted(retryCount: number): boolean {
+  let spentMs = 0;
+  for (let i = 0; i < retryCount; i++) spentMs += ratingRetryDelayMs(i);
+  return spentMs >= RATING_RETRY_WINDOW_MS;
+}
+
+/**
+ * Task 4.10 (R13): a failed prompt is REQUEUED, not terminal — the
+ * row goes back to 'queued' with retry_count + 1 and next_retry_at =
+ * now + backoff, so the periodic resume tick retries it when due.
+ * Only after 24h of retries does the row become terminal 'failed',
+ * and the log says it needs intervention — never a silent delete,
+ * never a silent drop. Returns what happened to the row, or undefined
+ * when the row was not in 'sending' (someone else already handled it).
+ */
+export function failRatingPrompt(closedEventId: number, nowMs: number = Date.now()): 'retried' | 'failed' | undefined {
+  const row = db.prepare(
+    'SELECT retry_count FROM chat_close_ratings WHERE closed_event_id = ? AND status = \'sending\'',
+  ).get(closedEventId) as {retry_count: number} | undefined;
+  if (!row) return undefined;
+  const retryCount = row.retry_count + 1;
+  if (ratingRetryExhausted(retryCount)) {
+    db.prepare(
+      `UPDATE chat_close_ratings SET status = 'failed', retry_count = ?, next_retry_at = 0
+       WHERE closed_event_id = ? AND status = 'sending'`,
+    ).run(retryCount, closedEventId);
+    console.error(
+      `[close-rating] rating prompt for closed event ${closedEventId} needs intervention — gateway send failed ${retryCount} times over 24h of retries; the row stays 'failed' for manual follow-up`,
+    );
+    return 'failed';
+  }
+  const nextRetryAt = nowMs + ratingRetryDelayMs(retryCount - 1);
   db.prepare(
-    `UPDATE chat_close_ratings SET status = 'failed'
+    `UPDATE chat_close_ratings SET status = 'queued', retry_count = ?, next_retry_at = ?
      WHERE closed_event_id = ? AND status = 'sending'`,
-  ).run(closedEventId);
+  ).run(retryCount, nextRetryAt, closedEventId);
+  return 'retried';
 }
 
 export function markRatingPromptSent(closedEventId: number, messageId: string, sentAt: number, expiresAt: number): void {
   db.prepare(
     `UPDATE chat_close_ratings
-     SET status = 'pending', prompt_message_id = ?, sent_at = ?, expires_at = ?
+     SET status = 'pending', prompt_message_id = ?, sent_at = ?, expires_at = ?,
+         retry_count = 0, next_retry_at = 0
      WHERE closed_event_id = ? AND status = 'sending'`,
   ).run(messageId, sentAt, expiresAt, closedEventId);
 }
@@ -189,8 +236,8 @@ export function markRatingPromptSent(closedEventId: number, messageId: string, s
 export function listQueuedRatingEvents(nowMs: number): {closed_event_id: number}[] {
   return db.prepare(
     `SELECT closed_event_id FROM chat_close_ratings
-     WHERE status = 'queued' AND expires_at > ? ORDER BY closed_event_id`,
-  ).all(nowMs) as {closed_event_id: number}[];
+     WHERE status = 'queued' AND expires_at > ? AND next_retry_at <= ? ORDER BY closed_event_id`,
+  ).all(nowMs, nowMs) as {closed_event_id: number}[];
 }
 
 export function hasPendingChatCloseRating(chatJid: string, deviceId?: string, connectionId?: string): boolean {

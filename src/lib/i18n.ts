@@ -17,6 +17,8 @@ const ar = {
   deleteAction: 'حذف',
   editAction: 'تعديل',
   retry: 'إعادة المحاولة',
+  rateLimited: 'تجاوزت حد الطلبات المسموح به، حاول مجددًا بعد قليل',
+  uploadConcurrencyLimited: 'الخادم مشغول برفع ملفات أخرى، حاول مجددًا بعد قليل',
   refresh: 'تحديث',
   loading: 'جاري التحميل...',
   optional: 'اختياري',
@@ -133,6 +135,8 @@ const ar = {
     deviceFetchErrorPrefix: (count: number) => `تعذر جلب محادثات ${count} حساب:`,
     connectionErrorTitle: (name: string) =>
       `تعذر الوصول إلى الاتصال «${name}» — تُعرض محادثات الاتصالات الأخرى فقط.`,
+    partialResults: 'نتائج جزئية — انتهت مهلة البحث قبل اكتمال المسح',
+    partialResultsHint: 'ضيّق البحث أو أعد المحاولة لعرض باقي النتائج.',
     noEnabledConnectionsTitle: 'لا توجد اتصالات مفعّلة',
     noEnabledConnectionsDesc: 'فعّل اتصالًا واحدًا على الأقل من الإعدادات لبدء استقبال المحادثات.',
     loadingChats: 'جاري تحميل المحادثات...',

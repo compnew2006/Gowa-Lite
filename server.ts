@@ -10,6 +10,7 @@ import {bootstrapSchema, cleanupExpiredRecords, closeDatabaseSafely, dbPath, ver
 import {deleteExpiredIdempotencyKeys} from './server/db/idempotency-repo.ts';
 import {runScheduledBackup} from './scripts/backup-db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
+import {apiRateLimit} from './server/middleware/rate-limit.ts';
 import {registerAccountRoutes} from './server/routes/account.ts';
 import {registerAnalyticsRoutes} from './server/routes/analytics.ts';
 import {registerAuthRoutes} from './server/routes/auth.ts';
@@ -19,6 +20,7 @@ import {registerChatLifecycleRoutes} from './server/routes/chat-lifecycle.ts';
 import {registerDeviceRoutes} from './server/routes/devices.ts';
 import {registerGatewayConnectionRoutes} from './server/routes/gateway-connections.ts';
 import {registerGowaWebhookRoutes} from './server/routes/gowa-webhook.ts';
+import {registerHealthRoutes} from './server/routes/health.ts';
 import {registerGroupRoutes} from './server/routes/groups.ts';
 import {registerMiscRoutes} from './server/routes/misc.ts';
 import {registerRoleRoutes} from './server/routes/roles.ts';
@@ -27,6 +29,8 @@ import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
 import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
 import {applyConnectionForeignKeys} from './server/db/foreign-keys-migration.ts';
 import {resumeQueuedChatCloseRatings, migrateLegacyCloseRatingSettings} from './server/services/chat-close-rating.ts';
+import {purgeExpiredGroupMeta} from './server/services/group-directory.ts';
+import {purgeExpiredGatewayEvents} from './server/db/gateway-events-repo.ts';
 import {migrateLegacyCallAutoRejectSettings} from './server/services/call-auto-reject.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
@@ -50,6 +54,12 @@ function runDatabaseMaintenance(): void {
   try {
     cleanupExpiredRecords();
     deleteExpiredIdempotencyKeys();
+    // Task 4.8 (R10): periodic purge of expired group-meta entries —
+    // the 6 h maintenance tick is the durable timer (no new interval).
+    purgeExpiredGroupMeta();
+    // Task 4.12 (D14): purge gateway-event fingerprints older than
+    // the 24h retention (a row may live up to 24h + this 6h cadence).
+    purgeExpiredGatewayEvents();
   } catch (err) {
     console.error('[db maintenance] periodic cleanup failed', err);
   }
@@ -183,6 +193,9 @@ async function startServer(): Promise<void> {
 
   app.disable('x-powered-by');
   app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
+  // Task 4.2 (R6): health/readiness before every other route — no auth,
+  // no secrets, and never throttled (see the API rate limiter, task 4.4).
+  registerHealthRoutes(app);
   if (process.env.ENABLE_COMPRESSION !== 'false') {
     app.use(
       compression({
@@ -203,6 +216,10 @@ async function startServer(): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  // Task 4.4 (R8): general API rate limiting on /api — after health
+  // (never throttled), before the routers. Webhooks and auth are
+  // exempt inside the limiter (own protections).
+  app.use('/api', apiRateLimit);
   app.use(registerGowaWebhookRoutes(wsBridge));
   app.use(express.json({limit: '8mb'}));
 
@@ -328,6 +345,17 @@ async function startServer(): Promise<void> {
   }, DB_MAINTENANCE_INTERVAL_MS);
   maintenanceTimer.unref?.();
 
+  // Task 4.10 (R13): retry failed rating prompts every 60 s — the
+  // resume tick only picks rows whose next_retry_at is due, so a
+  // gateway outage heals without a restart. (The boot call in the
+  // listen callback below stays: it drains rows queued before boot.)
+  const ratingRetryTimer = setInterval(() => {
+    void resumeQueuedChatCloseRatings().catch((error) =>
+      console.error('[close-rating] periodic retry failed', error),
+    );
+  }, 60_000);
+  ratingRetryTimer.unref?.();
+
   const stopDailyResetProcessor = startDailyChatResetProcessor(wsBridge);
   // Track E1: re-arm delayed away replies that survived a restart
   // (overdue ones fire immediately).
@@ -340,6 +368,7 @@ async function startServer(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(maintenanceTimer);
+    clearInterval(ratingRetryTimer);
     stopDailyResetProcessor();
     stopBusinessHoursProcessor();
     wsBridge.shutdown();

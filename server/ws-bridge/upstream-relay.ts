@@ -4,7 +4,7 @@
 // turns the single relay into a registry:
 //   Map<connectionId, PerConnectionRelay>
 // Each sub-relay owns its upstreamSockets, upstreamDevices,
-// reconnectTimers and recentMessages, reconciles its own connection
+// reconnectTimers and reconnect state, reconciles its own connection
 // independently every 15s (via the client hub tick), and tracks its
 // own status in memory. The relay reaches connected browsers only
 // through the injected broadcast callback; it never touches client
@@ -31,6 +31,7 @@ import {
 } from '../db/gateway-registry-repo.ts';
 import {GowaError, gowaFetch, resolveConnectionConfig, type GowaDevice} from '../gowa-client.ts';
 import type {GowaConfig} from '../db.ts';
+import {claimGatewayEvent} from '../db/gateway-events-repo.ts';
 import {resolveDefaultConnectionId, resolveDeviceConnection} from '../services/gateway-binding.ts';
 import {hasDeviceAccess} from '../rbac.ts';
 import {buildUpstreamWsTarget, findEventDevice, type GowaUpstreamEvent} from './event-routing.ts';
@@ -65,6 +66,8 @@ export interface UpstreamConnectionStatus {
   status: GowaConnectionStatus;
   /** Device ids with a live upstream socket right now. */
   upstream_devices: string[];
+  /** Task 4.5 (R4): devices whose reconnect circuit is open — no more attempts until the half-open retry or a manual reset. */
+  reconnect_stopped: string[];
 }
 
 /**
@@ -105,16 +108,63 @@ interface PerConnectionRelay {
   upstreamSockets: Map<string, WebSocket>;
   upstreamDevices: GowaDevice[];
   reconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
-  recentMessages: Map<string, number>;
   /** Live status in memory — the truth BRIDGE_STATUS reports. */
   status: GowaConnectionStatus;
   lastError: string;
   /** Last status known written in the registry row (null = no row). */
   persistedStatus: GowaConnectionStatus | null;
+  /** Task 4.5 (R4): reconnect attempts since the last live socket, per device. */
+  reconnectAttempts: Map<string, number>;
+  /** Task 4.5 (R4): devices whose reconnect circuit is open. */
+  reconnectStopped: Set<string>;
 }
 
-const MESSAGE_REPLAY_WINDOW_MS = 30_000;
-const MAX_RECENT_MESSAGES = 2_048;
+/**
+ * Task 4.5 (R4/R5) — upstream reconnect policy. A dead gateway used to
+ * be retried every 10 s forever, per device; now attempts back off
+ * exponentially (base × 2^n, capped) and stop after `maxAttempts`
+ * retries, opening a circuit breaker that announces the device as
+ * stopped (BRIDGE_STATUS `reconnect_stopped` + a log line). Recovery:
+ * one half-open retry after `halfOpenMs`, or an operator reset
+ * (`resetConnection`, e.g. toggling the connection in Settings).
+ * All four knobs are env-overridable for tests and ops.
+ */
+export const RECONNECT_BASE_DELAY_MS = 1_000;
+export const RECONNECT_MAX_DELAY_MS = 60_000;
+export const RECONNECT_MAX_ATTEMPTS = 10;
+export const RECONNECT_HALF_OPEN_MS = 5 * 60_000;
+/** Task 4.5 (R5): a CONNECTING socket that never completes its handshake is killed after this long. */
+export const WS_HANDSHAKE_TIMEOUT_MS = 10_000;
+
+export interface ReconnectBackoffConfig {
+  baseMs: number;
+  maxMs: number;
+  maxAttempts: number;
+  halfOpenMs: number;
+}
+
+export function resolveReconnectBackoff(env: NodeJS.ProcessEnv = process.env): ReconnectBackoffConfig {
+  const num = (key: string, fallback: number): number => {
+    const value = Number(env[key] ?? '');
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  };
+  return {
+    baseMs: num('GOWA_WS_RECONNECT_BASE_MS', RECONNECT_BASE_DELAY_MS),
+    maxMs: num('GOWA_WS_RECONNECT_MAX_MS', RECONNECT_MAX_DELAY_MS),
+    maxAttempts: num('GOWA_WS_RECONNECT_MAX_ATTEMPTS', RECONNECT_MAX_ATTEMPTS),
+    halfOpenMs: num('GOWA_WS_RECONNECT_HALF_OPEN_MS', RECONNECT_HALF_OPEN_MS),
+  };
+}
+
+/** Backoff delay for the n-th retry (0-based): base × 2^n, capped. */
+export function reconnectDelayMs(attemptIndex: number, baseMs: number, maxMs: number): number {
+  return Math.min(maxMs, baseMs * 2 ** Math.max(0, attemptIndex));
+}
+
+export function resolveWsHandshakeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.GOWA_WS_HANDSHAKE_TIMEOUT_MS ?? '');
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : WS_HANDSHAKE_TIMEOUT_MS;
+}
 
 export class UpstreamRelay {
   private relays = new Map<string, PerConnectionRelay>();
@@ -125,6 +175,9 @@ export class UpstreamRelay {
   private readonly broadcastFn: (payload: unknown) => void;
   private onUpstreamEvent?: (deviceId: string, event: GowaUpstreamEvent) => boolean | void;
   private onStatusTransition?: () => void;
+  /** Task 4.5 (R11): the 15 s tick must never run two reconciles at once. */
+  private reconcileRunning = false;
+  private reconcileSkipped = 0;
 
   constructor(options: UpstreamRelayOptions) {
     this.broadcastFn = options.broadcast;
@@ -144,10 +197,11 @@ export class UpstreamRelay {
         upstreamSockets: new Map(),
         upstreamDevices: [],
         reconnectTimers: new Map(),
-        recentMessages: new Map(),
         status: 'unknown',
         lastError: '',
         persistedStatus: null,
+        reconnectAttempts: new Map(),
+        reconnectStopped: new Set(),
       };
       this.relays.set(connectionId, sub);
     }
@@ -216,7 +270,51 @@ export class UpstreamRelay {
       connection_name: sub.name,
       status: sub.status,
       upstream_devices: [...sub.upstreamSockets.keys()],
+      reconnect_stopped: [...sub.reconnectStopped],
     }));
+  }
+
+  /** Task 4.5 (R4): reconnect state of one device (attempts since the last live socket, circuit open?). */
+  getReconnectState(deviceId: string, connectionId?: string): {attempts: number; stopped: boolean} {
+    const sub =
+      connectionId !== undefined
+        ? this.relays.get(this.normalizeConnectionId(connectionId))
+        : this.defaultRelay();
+    if (!sub) return {attempts: 0, stopped: false};
+    return {
+      attempts: sub.reconnectAttempts.get(deviceId) ?? 0,
+      stopped: sub.reconnectStopped.has(deviceId),
+    };
+  }
+
+  /** Task 4.5 (R4): is this device's reconnect circuit open? */
+  isReconnectStopped(deviceId: string, connectionId?: string): boolean {
+    return this.getReconnectState(deviceId, connectionId).stopped;
+  }
+
+  /** Task 4.5 (R11): how many 15 s ticks were skipped because a reconcile was already running. */
+  getReconcileSkippedCount(): number {
+    return this.reconcileSkipped;
+  }
+
+  /**
+   * Task 4.5 (R4): clear one device's reconnect state (attempts +
+   * circuit) so the next trigger retries immediately. Called by
+   * resetConnection; the half-open retry does the same on its own timer.
+   */
+  resetReconnect(deviceId: string, connectionId?: string): void {
+    const sub =
+      connectionId !== undefined
+        ? this.relays.get(this.normalizeConnectionId(connectionId))
+        : this.defaultRelay();
+    if (!sub) return;
+    sub.reconnectAttempts.delete(deviceId);
+    if (sub.reconnectStopped.delete(deviceId)) this.notifyStatusTransition();
+    const timer = sub.reconnectTimers.get(deviceId);
+    if (timer) {
+      clearTimeout(timer);
+      sub.reconnectTimers.delete(deviceId);
+    }
   }
 
   private notifyStatusTransition(): void {
@@ -251,11 +349,14 @@ export class UpstreamRelay {
 
   private closeRelay(sub: PerConnectionRelay): void {
     sub.upstreamDevices = [];
-    sub.recentMessages.clear();
     for (const timer of sub.reconnectTimers.values()) {
       clearTimeout(timer);
     }
     sub.reconnectTimers.clear();
+    // Task 4.5 (R4): a closed relay restarts fresh — no stale backoff
+    // or open circuit survives a reset/disable/delete.
+    sub.reconnectAttempts.clear();
+    sub.reconnectStopped.clear();
     for (const sock of sub.upstreamSockets.values()) {
       sock.close();
     }
@@ -438,18 +539,16 @@ export class UpstreamRelay {
     const chatJid = id ? readGowaEventChatJid(event.result) : '';
     if (id && !chatJid) return;
     const key = id ? `${connId}::${deviceId}::${chatJid}::${id}` : '';
-    const now = Date.now();
-    if (key && (sub.recentMessages.get(key) ?? 0) > now) return;
+    // Task 4.12 (D14): durable dedup — claim the fingerprint BEFORE
+    // any side effect runs. A redelivery (gateway retry, or a restart
+    // followed by a replay) finds the row and is dropped here, so
+    // persist + broadcast + away reply run exactly once per message.
+    // The in-memory 30 s map this replaces forgot everything on
+    // restart. Events without a message id keep the old behaviour:
+    // no key, no dedup.
+    if (key && !claimGatewayEvent(key)) return;
 
     const consumed = this.onUpstreamEvent?.(deviceId, scoped);
-    if (key) {
-      sub.recentMessages.delete(key);
-      sub.recentMessages.set(key, now + MESSAGE_REPLAY_WINDOW_MS);
-      if (sub.recentMessages.size > MAX_RECENT_MESSAGES) {
-        const oldest = sub.recentMessages.keys().next().value;
-        if (oldest !== undefined) sub.recentMessages.delete(oldest);
-      }
-    }
     if (code === 'MESSAGE' || code === 'MESSAGE_RECEIVED') {
       this.maybeScheduleBusinessHoursReply(deviceId, scoped, consumed, sub);
     }
@@ -518,11 +617,24 @@ export class UpstreamRelay {
     // production: the flag defaults to false and every production bridge
     // reconciles as before.
     if (this.reconcileDisabled) return;
-    const rows = this.syncRelays();
-    const enabledIds = rows.filter((row) => row.enabled).map((row) => row.id);
-    const ids =
-      enabledIds.length > 0 ? enabledIds : [TRANSITIONAL_CONNECTION_ID];
-    await Promise.all(ids.map((id) => this.reconcileConnection(id)));
+    // Task 4.5 (R11): the 15 s client-hub tick fires reconcileUpstreams
+    // without awaiting the previous run — a slow /devices fetch used to
+    // let two reconciles overlap and race the socket set. Now the tick
+    // is skipped (and counted) while one is in flight.
+    if (this.reconcileRunning) {
+      this.reconcileSkipped += 1;
+      return;
+    }
+    this.reconcileRunning = true;
+    try {
+      const rows = this.syncRelays();
+      const enabledIds = rows.filter((row) => row.enabled).map((row) => row.id);
+      const ids =
+        enabledIds.length > 0 ? enabledIds : [TRANSITIONAL_CONNECTION_ID];
+      await Promise.all(ids.map((id) => this.reconcileConnection(id)));
+    } finally {
+      this.reconcileRunning = false;
+    }
   }
 
   /**
@@ -654,10 +766,35 @@ export class UpstreamRelay {
 
     const existing = sub.upstreamSockets.get(deviceId);
     if (existing) return;
+    // Task 4.5 (R4): a device whose circuit is open is never re-dialled
+    // by reconcile — only the half-open timer or a manual reset retries.
+    if (sub.reconnectStopped.has(deviceId)) return;
+    // Task 4.5 review fix (P2): a reconcile tick must not dial straight
+    // through a pending backoff — reconcileConnection runs every 15 s
+    // and used to call this for any device with no live socket, so each
+    // tick dialled again while the backoff timer was waiting. Both
+    // timers delete themselves from reconnectTimers before calling
+    // here (scheduleReconnect), and closeRelay clears them, so this
+    // guard can never swallow a legitimate retry — only a premature
+    // one from reconcile (or a manual reset, which clears timers first).
+    if (sub.reconnectTimers.has(deviceId)) return;
 
     try {
-      const upstream = new WebSocket(target.url, {headers: target.headers});
+      // Task 4.5 (R5): handshakeTimeout kills a CONNECTING socket that
+      // never completes its handshake — without it the socket sat in
+      // the map until the TCP timeout and the `if (existing) return`
+      // guard above blocked every new attempt for minutes.
+      const upstream = new WebSocket(target.url, {
+        headers: target.headers,
+        handshakeTimeout: resolveWsHandshakeTimeoutMs(),
+      });
       sub.upstreamSockets.set(deviceId, upstream);
+
+      upstream.on('open', () => {
+        // A live socket resets the backoff and closes the circuit.
+        sub.reconnectAttempts.delete(deviceId);
+        if (sub.reconnectStopped.delete(deviceId)) this.notifyStatusTransition();
+      });
 
       upstream.on('message', (data) => {
         const raw = data.toString();
@@ -755,17 +892,46 @@ export class UpstreamRelay {
   // Test seam (tests/phase8-hardening.test.ts): the test drives the
   // upstream-error reconnect path through this method directly.
   // Without a connection it targets the default connection's sub-relay.
+  //
+  // Task 4.5 (R4): exponential backoff with a cap and a hard attempt
+  // limit, then a circuit breaker. Delays: base, 2×base, 4×base, …
+  // capped at maxMs. After maxAttempts retries the circuit opens: no
+  // more attempts are scheduled, the device is announced stopped
+  // (BRIDGE_STATUS `reconnect_stopped` + the log line below), and a
+  // single half-open retry follows after halfOpenMs — if the gateway
+  // healed, the socket opens and the backoff resets; if not, the
+  // cycle starts over from attempt 1 and opens again.
   scheduleReconnect(deviceId: string, connectionId?: string): void {
     const sub =
       connectionId !== undefined
         ? this.relays.get(this.normalizeConnectionId(connectionId))
         : this.defaultRelay();
     if (!sub) return;
+    if (sub.reconnectStopped.has(deviceId)) return;
     if (sub.reconnectTimers.has(deviceId)) return;
+    const backoff = resolveReconnectBackoff();
+    const attempts = (sub.reconnectAttempts.get(deviceId) ?? 0) + 1;
+    sub.reconnectAttempts.set(deviceId, attempts);
+    if (attempts > backoff.maxAttempts) {
+      sub.reconnectStopped.add(deviceId);
+      console.error(
+        `[ws-bridge] upstream reconnect stopped for device ${deviceId || 'default'} on connection ${sub.connectionId} after ${backoff.maxAttempts} attempts — circuit open; a single half-open retry follows in ${Math.round(backoff.halfOpenMs / 1000)}s, or reset the connection to retry now`,
+      );
+      this.notifyStatusTransition();
+      const timer = setTimeout(() => {
+        sub.reconnectTimers.delete(deviceId);
+        sub.reconnectStopped.delete(deviceId);
+        sub.reconnectAttempts.delete(deviceId);
+        this.connectUpstream(deviceId, sub);
+      }, backoff.halfOpenMs);
+      sub.reconnectTimers.set(deviceId, timer);
+      return;
+    }
+    const delay = reconnectDelayMs(attempts - 1, backoff.baseMs, backoff.maxMs);
     const timer = setTimeout(() => {
       sub.reconnectTimers.delete(deviceId);
       this.connectUpstream(deviceId, sub);
-    }, 10_000);
+    }, delay);
     sub.reconnectTimers.set(deviceId, timer);
   }
 

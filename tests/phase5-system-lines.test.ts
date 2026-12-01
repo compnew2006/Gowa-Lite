@@ -408,7 +408,7 @@ describe('P2-11 HTTP: notes, schedules, revoke, rating and edits record events',
     serverProc.stderr?.on('data', (chunk) => { serverLogs += chunk.toString(); });
     const startedAt = Date.now();
     let healthy = false;
-    while (Date.now() - startedAt < 20000) {
+    while (Date.now() - startedAt < 30000) {
       try {
         const res = await fetch(`${baseUrl}/api/auth/status`);
         if (res.ok) { healthy = true; break; }

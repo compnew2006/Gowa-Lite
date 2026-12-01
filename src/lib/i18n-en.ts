@@ -14,6 +14,8 @@ const en: AppTranslations = {
   deleteAction: 'Delete',
   editAction: 'Edit',
   retry: 'Retry',
+  rateLimited: 'You have exceeded the request limit, please try again shortly',
+  uploadConcurrencyLimited: 'The server is busy uploading other files, please try again shortly',
   refresh: 'Refresh',
   loading: 'Loading...',
   optional: 'Optional',
@@ -131,6 +133,8 @@ const en: AppTranslations = {
     deviceFetchErrorPrefix: (count: number) => `Failed to fetch chats for ${count} account(s):`,
     connectionErrorTitle: (name: string) =>
       `Could not reach connection "${name}" — showing chats from the other connections only.`,
+    partialResults: 'Partial results — the search timed out before the scan finished',
+    partialResultsHint: 'Narrow the search or retry to see the remaining results.',
     noEnabledConnectionsTitle: 'No enabled connections',
     noEnabledConnectionsDesc: 'Enable at least one connection in Settings to start receiving chats.',
     loadingChats: 'Loading chats...',

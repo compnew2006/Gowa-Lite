@@ -201,7 +201,9 @@ describe('Phase 9 Assignable Accounts Resilience, Live WS Sync & Message Scoping
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    const deadline = Date.now() + 12_000;
+    // Same 30 s budget as phase8 (see its note): under the full suite's
+    // parallel load a boot takes ~13.5 s, so 12 s cancelled the file.
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       try {
         const r = await fetch(`http://127.0.0.1:${appPort}/api/auth/status`);

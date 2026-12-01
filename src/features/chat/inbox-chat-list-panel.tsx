@@ -51,7 +51,7 @@ export function InboxChatListPanel({
   const {
     search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey,
-    paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, apiErr,
+    paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr,
     handleBulkLifecycle,
   } = controller;
 
@@ -67,6 +67,7 @@ export function InboxChatListPanel({
         deviceErrors={deviceErrors}
         connectionErrors={connectionErrors}
         noEnabledConnections={noEnabledConnections}
+        partialResults={partialResults}
         selectedKey={selectedKey}
         selectedDeviceIds={deviceIds}
         search={search}

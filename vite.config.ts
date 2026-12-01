@@ -30,6 +30,13 @@ export default defineConfig(() => {
     build: {
       copyPublicDir: false,
       sourcemap: false,
+      // Task 4.6 (R3): warn at build time when any chunk passes the
+      // 120 kB entry budget — tests/entry-chunk-budget.test.ts enforces
+      // the same budget on the built entry chunk (baseline 2026-12-01:
+      // 65,484 bytes raw / 18,492 bytes gzip — the phase-4 review-fix
+      // round moved it from 18,494 by the dynamic i18n import in
+      // src/lib/http.ts, measured with node:zlib gzipSync as the test does).
+      chunkSizeWarningLimit: 120,
       rollupOptions: {
         output: {
           manualChunks(id) {

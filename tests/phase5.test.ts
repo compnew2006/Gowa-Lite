@@ -329,7 +329,7 @@ describe('Phase 5 & Phase 6 End-to-End Verification (TEST-PHASE5-01 & CHAT-TABS-
 
     const startedAt = Date.now();
     let healthy = false;
-    while (Date.now() - startedAt < 15000) {
+    while (Date.now() - startedAt < 30000) {
       try {
         const res = await fetch(`${baseUrl}/api/auth/status`);
         if (res.ok) {

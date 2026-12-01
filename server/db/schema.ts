@@ -83,9 +83,16 @@ export function seedAndMigrateRbac(): void {
   }
 }
 export function bootstrapSchema(): void {
+  // Task 4.9 (R12, decision ط): FULL, not NORMAL. Measured 2026-12-01
+  // with scripts/measure-write-latency.ts on a production-sized copy
+  // (200,000 messages / 200 chats, 89.6 MB): worst p95 rise
+  // NORMAL→FULL was +9.16 ms in run 1 (a one-off spike on the sync
+  // merge) and +0.07 ms in run 2 — under the 20 ms threshold, so
+  // FULL's durability (fsync on every commit) is worth it.
+  // Single-row writes stay sub-millisecond.
   db.exec(`
     PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
+    PRAGMA synchronous = FULL;
     PRAGMA temp_store = MEMORY;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
@@ -184,6 +191,12 @@ function bootstrapSchemaTables(): void {
     closed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     status TEXT NOT NULL CHECK(status IN ('queued', 'sending', 'pending', 'rated', 'expired', 'failed')),
     expires_at INTEGER NOT NULL,
+    -- Task 4.10 (R13): retry state for a failed prompt — next_retry_at
+    -- is when the periodic resume tick may retry it, retry_count is how
+    -- many sends already failed. A row is terminal 'failed' only after
+    -- 24h of backoff retries (see ratingRetryExhausted).
+    next_retry_at INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0,
     sent_at INTEGER,
     prompt_message_id TEXT,
     reply_message_id TEXT,
@@ -557,6 +570,17 @@ function bootstrapSchemaTables(): void {
     expires_at INTEGER NOT NULL
   );
 
+  -- Task 4.12 (D14): durable gateway-event dedup. One row per
+  -- processed inbound message, claimed by fingerprint before any
+  -- side effect runs; 24h retention (decision ل), purged by the
+  -- periodic maintenance tick.
+  CREATE TABLE IF NOT EXISTS processed_gateway_events (
+    fingerprint TEXT NOT NULL PRIMARY KEY,
+    received_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_processed_gateway_events_received
+    ON processed_gateway_events(received_at);
+
   CREATE INDEX IF NOT EXISTS idx_sent_message_idempotency_expires
     ON sent_message_idempotency(expires_at);
 
@@ -757,6 +781,14 @@ function bootstrapSchemaTables(): void {
     db.exec(
       'ALTER TABLE chat_close_ratings ADD COLUMN closed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL',
     );
+  }
+  // Task 4.10 (R13): retry state for failed prompts — guarded ALTERs
+  // so pre-existing databases gain the columns on the next boot.
+  if (!ratingCols.some((c) => c.name === 'next_retry_at')) {
+    db.exec('ALTER TABLE chat_close_ratings ADD COLUMN next_retry_at INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ratingCols.some((c) => c.name === 'retry_count')) {
+    db.exec('ALTER TABLE chat_close_ratings ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0');
   }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_close_rating_user_report

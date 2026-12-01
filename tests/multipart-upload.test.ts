@@ -159,7 +159,10 @@ describe('P4 Multipart upload for /send-media', () => {
     });
 
     let ready = false;
-    for (let i = 0; i < 80; i += 1) {
+    // 200 × 150 ms = 30 s boot budget (review fix, P2): under the full
+    // suite's parallel load a boot takes ~13.5 s, so 80 tries (12 s)
+    // cancelled this file.
+    for (let i = 0; i < 200; i += 1) {
       try {
         const ping = await fetch(`${baseUrl}/api/auth/status`);
         if (ping.ok) {

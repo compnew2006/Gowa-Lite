@@ -329,6 +329,13 @@ describe('P1-18: WS relay broadcasts the derived is_from_me flag', () => {
       });
       await new Promise<void>((resolve) => controlServer.listen(controlPort, '127.0.0.1', resolve));
       const control = new wsBridgeMod.GowaWsBridge(controlServer);
+      // NOTE (Task 4.5, R11): the bridge constructor fires a fire-and-
+      // forget reconcile, and the in-flight guard skips any reconcile
+      // while one is running — so the constructor's reconcile must
+      // settle first, or this test's own awaited reconcile is skipped
+      // and the seed survives by timing, not by the guard. The 200 ms
+      // wait is ample: the fake /devices answers in ~1 ms.
+      await new Promise((resolve) => setTimeout(resolve, 200));
       try {
         (control as unknown as {upstreamDevices: unknown[]}).upstreamDevices = [...seed];
         await control.reconcileUpstreams();

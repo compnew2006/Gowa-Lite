@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import express, {type NextFunction, type Request, type Response, type Router} from 'express';
 import {getSessionUser, type PublicUser} from '../db.ts';
-import {GowaError} from '../errors.ts';
+import {GowaError, logGowaErrorOnce} from '../errors.ts';
 import {
   hasAnyPermission,
   hasDeviceAccess,
@@ -210,6 +210,10 @@ export function safeComparePasscode(a: string, b: string): boolean {
 
 export function handleRouteError(res: Response, err: unknown): void {
   if (err instanceof GowaError) {
+    // Task 4.3 (R7): one structured line per gateway error — and only
+    // one: errors already logged at the gowaFetch boundary (where the
+    // route/device/connection are known) are skipped here.
+    logGowaErrorOnce(err);
     res.status(err.status).json({
       code: err.code,
       message: err.message,

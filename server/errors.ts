@@ -23,3 +23,38 @@ export class GowaError extends Error {
     this.timedOut = timedOut;
   }
 }
+
+/**
+ * Task 4.3 (R7) — one structured log line per GowaError, exactly once
+ * no matter how many layers re-throw it. The WeakSet marks the error
+ * object itself (no mutation of the error, no flag the client can see).
+ *
+ * The line carries ONLY the code, HTTP status, gateway route, connection
+ * and device — never the message (it can hold user content) and never
+ * any secret. Callers log at the boundary where the context exists:
+ * the gowaFetch family (route + device + connection) and
+ * handleRouteError (errors that never went through a fetch).
+ */
+const loggedGowaErrors = new WeakSet<object>();
+
+export function logGowaErrorOnce(
+  err: unknown,
+  context?: {route?: string; deviceId?: string; connectionId?: string},
+): boolean {
+  if (!(err instanceof GowaError)) return false;
+  if (loggedGowaErrors.has(err)) return false;
+  loggedGowaErrors.add(err);
+  const connectionId = context?.connectionId ?? err.connectionId;
+  console.error(
+    '[gowa-error]',
+    JSON.stringify({
+      code: err.code,
+      status: err.status,
+      ...(context?.route ? {route: context.route} : {}),
+      ...(connectionId ? {connection_id: connectionId} : {}),
+      ...(context?.deviceId ? {device_id: context.deviceId} : {}),
+      ...(err.timedOut ? {timed_out: true} : {}),
+    }),
+  );
+  return true;
+}

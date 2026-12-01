@@ -180,6 +180,7 @@ export function usePaginatedChats({
     deviceErrors: query.data?.device_errors ?? [],
     connectionErrors: query.data?.connection_errors ?? [],
     noEnabledConnections: query.data?.no_enabled_connections ?? false,
+    partialResults: query.data?.partial_results ?? false,
     tabCounts: query.data?.tab_counts,
     totalUnread: query.data?.total_unread,
     chatLists: query.data?.chat_lists ?? [],
