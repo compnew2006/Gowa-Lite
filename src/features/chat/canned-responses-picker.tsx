@@ -106,7 +106,7 @@ export function CannedResponsesPicker({
           {t.chats.cannedResponsesEmpty}
         </p>
       ) : (
-        <ul className="flex flex-col">
+        <ul className="flex flex-col divide-y divide-border/60">
           {filtered.map((response) => (
             <li key={response.id}>
               <button

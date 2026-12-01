@@ -93,7 +93,7 @@ export function StatusGroupList({
           {totalGroupsCount === 0 ? t.misc.noStatuses : t.misc.noMatchingStatuses}
         </div>
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="divide-y divide-border/60 space-y-0.5">
           {groups.map((group) => {
             const latest = group.items[0];
             const isSelected = selectedGroupKey === group.key;

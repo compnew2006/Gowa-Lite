@@ -146,7 +146,6 @@ export default function UsersPage() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
-        <SettingsTabs />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold text-foreground" style={{textWrap: 'balance'}}>
@@ -162,6 +161,7 @@ export default function UsersPage() {
             </Button>
           )}
         </div>
+        <SettingsTabs />
       </div>
 
       {/* Filter Bar */}

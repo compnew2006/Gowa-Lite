@@ -191,7 +191,7 @@ export default function AccountPage() {
                 {t.account.contactsEmpty}
               </div>
             ) : (
-              <ul className="space-y-0.5">
+              <ul className="divide-y divide-border/60 space-y-0.5">
                 {filteredContacts.map((contact) => {
                   const phoneLabel = formatJidPhone(contact.jid);
                   const display = contact.name || phoneLabel || contact.jid;

@@ -128,8 +128,9 @@ export default function AccountsPage() {
               </div>
             </div>
 
-            {/* Search & Status Filters */}
-            <div className="flex flex-col gap-2.5 px-3 pb-2.5">
+            {/* Search & Status Filters — the bottom hairline matches the
+                account / misc sidebars (VIS-SEP-01). */}
+            <div className="flex flex-col gap-2.5 border-b border-border/60 px-3 pb-2.5" data-testid="accounts-filter-strip">
               <div className="relative">
                 <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <input
@@ -190,7 +191,7 @@ export default function AccountsPage() {
                   {t.accounts.noMatches}
                 </div>
               ) : (
-                <ul className="space-y-0.5">
+                <ul className="divide-y divide-border/60 space-y-0.5">
                   {visibleDevices.map((dev) => {
                     const isSelected = selectedDeviceId === dev.id;
                     const title = dev.resolved_name || dev.alias || dev.display_name || dev.id;

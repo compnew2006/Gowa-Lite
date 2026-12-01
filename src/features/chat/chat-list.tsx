@@ -436,7 +436,8 @@ export function ChatList({
         ) : (
           <ul
             style={{height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative'}}
-            className="w-full"
+            className="w-full divide-y divide-border/60"
+            data-testid="chat-list"
           >
             {virtualRows.map((virtualRow) => {
               const chat = filter.visibleChats[virtualRow.index];

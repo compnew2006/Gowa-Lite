@@ -80,7 +80,7 @@ export function AccountListSelect({
       {visibleDevices.length === 0 ? (
         <p className="p-3 text-center text-xs text-muted-foreground">{t.accounts.noMatches}</p>
       ) : (
-        <ul className="max-h-60 space-y-0.5 overflow-y-auto pe-0.5">
+        <ul className="max-h-60 divide-y divide-border/60 space-y-0.5 overflow-y-auto pe-0.5">
           {visibleDevices.map((dev) => (
             <li key={scopedDeviceKey(dev.connection_id ?? '', dev.id)}>
               <AccountRowButton

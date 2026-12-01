@@ -155,8 +155,9 @@ export function GroupsSidebar({
         </div>
       </div>
 
-      {/* Search & Filter Strip matching ChatList */}
-      <div className="flex flex-col gap-2.5 px-3 pb-2.5">
+      {/* Search & Filter Strip matching ChatList — the bottom hairline
+          matches the account / misc sidebars (VIS-SEP-01). */}
+      <div className="flex flex-col gap-2.5 border-b border-border/60 px-3 pb-2.5" data-testid="groups-filter-strip">
         <div className="relative">
           <Search className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -258,7 +259,7 @@ export function GroupsSidebar({
                 </button>
               </div>
             )}
-            <ul className="space-y-0.5">
+            <ul className="divide-y divide-border/60 space-y-0.5">
             {visibleItems.map((item) => {
               const key = directoryItemKey(item);
               const isSelected = selectedKey === key;

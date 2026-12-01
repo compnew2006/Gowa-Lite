@@ -109,7 +109,7 @@ export function MiscSidebarList({
             {t.misc.followingEmpty}
           </div>
         ) : (
-          <ul className="space-y-0.5">
+          <ul className="divide-y divide-border/60 space-y-0.5">
             {visibleFollowed.map((channel) => (
               <MiscChannelRow
                 key={channel.id}
@@ -128,7 +128,7 @@ export function MiscSidebarList({
           </div>
         ) : (
           <div className="space-y-2">
-            <ul className="space-y-0.5">
+            <ul className="divide-y divide-border/60 space-y-0.5">
               {dirResults.map((channel) => (
                 <MiscChannelRow
                   key={channel.id}
@@ -155,7 +155,7 @@ export function MiscSidebarList({
         )
       ) : mode === 'lookup' ? (
         lookupResult ? (
-          <ul className="space-y-0.5">
+          <ul className="divide-y divide-border/60 space-y-0.5">
             <MiscChannelRow
               channel={lookupResult}
               isSelected={selectedChannel?.id === lookupResult.id}
@@ -169,7 +169,7 @@ export function MiscSidebarList({
           </div>
         )
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="divide-y divide-border/60 space-y-0.5">
           <li>
             <button
               type="button"

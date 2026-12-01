@@ -85,7 +85,9 @@ export function Dialog({
         )}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="mb-4 flex items-start justify-between gap-4">
+        {/* VIS-SEP-01: the header is separated from the body by a hairline
+            on every dialog, like the card headers elsewhere. */}
+        <div className="mb-4 flex items-start justify-between gap-4 border-b border-border pb-4">
           <div className="min-w-0">
             <h2 className="text-base font-semibold leading-snug text-foreground">{title}</h2>
             {description && (

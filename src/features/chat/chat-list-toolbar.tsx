@@ -249,8 +249,13 @@ export function ChatListToolbar({
         </div>
       )}
 
-      {/* Tabs, Search & Filter Strip */}
-      <div className={cn('flex flex-col gap-2 px-3 pb-2', !headerTitle && 'pt-3')}>
+      {/* Tabs, Search & Filter Strip — the bottom hairline matches the
+          filter strips on the accounts / groups / account / misc sidebars
+          (VIS-SEP-01): the strip ends, the list begins. */}
+      <div
+        className={cn('flex flex-col gap-2 border-b border-border/60 px-3 pb-2', !headerTitle && 'pt-3')}
+        data-testid="chat-list-filter-strip"
+      >
 
         {activeTab && onTabChange && (
           <div

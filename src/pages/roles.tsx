@@ -217,7 +217,6 @@ export default function RolesPage() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
-        <SettingsTabs />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold text-foreground" style={{textWrap: 'balance'}}>
@@ -242,6 +241,7 @@ export default function RolesPage() {
             </Button>
           )}
         </div>
+        <SettingsTabs />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">

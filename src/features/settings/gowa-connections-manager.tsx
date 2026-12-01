@@ -118,7 +118,9 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
 
   return (
     <section className="flex max-w-2xl flex-col gap-4" aria-label={t.settings.gateways.title}>
-      <div className="flex flex-wrap items-end justify-between gap-2">
+      {/* VIS-SEP-01: the uncarded section gets a header hairline, like the
+          card headers of the policy / canned sections below. */}
+      <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-4">
         <div>
           <h2 className="text-base font-bold text-foreground">{t.settings.gateways.title}</h2>
           <p className="text-xs text-muted-foreground">{t.settings.gateways.subtitle}</p>
@@ -216,7 +218,9 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* VIS-SEP-01: the actions row is a card footer, separated
+                  like the form footers (border-t) in this same page. */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                 <span className="text-xs text-muted-foreground">
                   {t.settings.gateways.devicesCount(deviceCounts.get(connection.id) ?? 0)}
                 </span>
