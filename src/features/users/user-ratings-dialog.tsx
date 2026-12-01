@@ -1,7 +1,8 @@
 import {useQuery} from '@tanstack/react-query';
 import {Star} from 'lucide-react';
-import {getUserRatings} from '@/api/requests/users';
+import {getUserRatings} from '@/api/client';
 import type {User} from '@/api/types';
+
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Skeleton} from '@/components/ui/skeleton';

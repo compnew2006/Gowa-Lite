@@ -1,8 +1,13 @@
 import type {Router} from 'express';
 import express from 'express';
 import multer, {type MulterError} from 'multer';
-import {getAccountAliases, getDeletedChat, parseTimestampMs} from '../db.ts';
-import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
+import {
+  getAccountAliases,
+  getDeletedChat,
+  parseTimestampMs,
+  recordChatActionEvent,
+} from '../db.ts';
+
 import {GowaError, gowaFetch, type GowaDevice, type GowaPagination} from '../gowa-client.ts';
 import {
   handleRouteError,
@@ -236,6 +241,12 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
             (id, index, list) => id && list.indexOf(id) === index,
           );
           const scannedIds = orderedIds.slice(0, MAX_ALL_DEVICES_SCHEDULE_SCAN);
+          // Phase 5, task 5.10 (A11) — NOT the per-connection broadcast:
+          // this fans out per DEVICE to fetch its schedules (no
+          // connection broadcast, no connection_errors). It stays local
+          // on purpose; the per-connection `/devices` broadcast lives
+          // only in `listDevicesForAllConnections`
+          // (server/services/connection-device-list.ts).
           const perDevice = await Promise.allSettled(
             scannedIds.map(async (id) => {
               const device = byId.get(id);

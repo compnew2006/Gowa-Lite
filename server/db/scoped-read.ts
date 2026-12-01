@@ -181,8 +181,3 @@ export function scopedDevicePairParams(
   if (groups.length === 0) return null;
   return {placeholders: groups.join(', '), params};
 }
-
-/** Bare device ids of a pair list (for the legacy `IN (...)` fallback clauses). */
-export function deviceIdsOfPairs(pairs: ScopedDeviceRef[]): string[] {
-  return Array.from(new Set(pairs.map((p) => p.deviceId)));
-}

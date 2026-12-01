@@ -8,8 +8,9 @@ import {
   disableGowaConnection,
   enableGowaConnection,
   listGowaConnections,
-} from '@/api/requests/settings';
-import type {GowaConnection, GowaConnectionStatus} from '@/api/contracts/accounts';
+} from '@/api/client';
+import type {GowaConnection, GowaConnectionStatus} from '@/api/types';
+
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {useDevicesQuery} from '@/components/device-selector-bar';

@@ -1,4 +1,4 @@
-import type {ChatLifecycleEvent} from '@/api/contracts/workflow';
+import type {ChatLifecycleEvent} from '@/api/types';
 import {formatDate} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
 

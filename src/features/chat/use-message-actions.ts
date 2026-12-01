@@ -3,8 +3,14 @@ import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useMutation, useQueryClient, type InfiniteData} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {revokeUnifiedMessage, sendUnifiedMediaMessage, sendUnifiedMessageReaction, sendUnifiedTextMessage} from '@/api/requests/chats';
+import {
+  revokeUnifiedMessage,
+  sendUnifiedMediaMessage,
+  sendUnifiedMessageReaction,
+  sendUnifiedTextMessage,
+} from '@/api/client';
 import type {MessageInfo, UnifiedChat} from '@/api/types';
+
 import type {MessagesPage} from '@/features/chat/message-history-query';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
 import {

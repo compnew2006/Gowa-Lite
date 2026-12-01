@@ -41,23 +41,6 @@ export function assertInboxDeviceAccess(
   assertDeviceAccess(user, deviceId, connectionId);
 }
 
-export function requireInboxDeviceAccess(
-  req: AuthedRequest,
-  res: Response,
-  next: NextFunction,
-): void {
-  try {
-    assertDeviceAccess(
-      req.user,
-      decodeRouteParam(req.params.deviceId),
-      readRequestConnectionId(req),
-    );
-    next();
-  } catch (err) {
-    handleRouteError(res, err);
-  }
-}
-
 export function assertInboxChatReadAccess(
   user: PublicUser | undefined,
   deviceId: string,

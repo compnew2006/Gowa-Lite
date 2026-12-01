@@ -11,9 +11,11 @@ import {
   syncChatWatermarks,
   upsertCachedMessages,
   type PublicUser,
+  listClosedChatsWithNewerCachedCustomerMessage,
 } from '../db.ts';
+import type {ScopedDeviceRef} from '../db.ts';
 import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
-import {listClosedChatsWithNewerCachedCustomerMessage} from '../db/lifecycle-repo.ts';
+
 import {gowaFetch, type GowaMessageInfo, type GowaPagination} from '../gowa-client.ts';
 import {resolveRoutingConnectionId} from './gateway-binding.ts';
 import {hasDeviceAccess} from '../rbac.ts';
@@ -32,7 +34,6 @@ import {
 } from './chat-lifecycle.ts';
 import type {RemoteUnifiedChat, ScopedDevice} from './unified-chats-fetch.ts';
 import type {GowaWsBridge} from '../ws-bridge.ts';
-import type {ScopedDeviceRef} from '../db/scoped-read.ts';
 
 export async function runInitialUnreadCatchup(params: {
   pagedChats: RemoteUnifiedChat[];

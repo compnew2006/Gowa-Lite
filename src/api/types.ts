@@ -1,4 +1,5 @@
 export type * from '@/api/contracts/http';
+export type * from '@/api/contracts/analytics';
 export type * from '@/api/contracts/auth';
 export type * from '@/api/contracts/accounts';
 export type * from '@/api/contracts/chats';

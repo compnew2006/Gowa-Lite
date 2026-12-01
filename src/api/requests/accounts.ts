@@ -1,6 +1,5 @@
 import {http, results} from '@/lib/http';
 import type {
-  AccountSummary,
   AssignableAccountsCatalog,
   DeviceStatus,
   LoginQr,
@@ -114,10 +113,6 @@ export function saveBusinessHours(
       ...(connectionId ? {connection_id: connectionId} : {}),
     }),
   );
-}
-
-export function listUnifiedAccounts(): Promise<AccountSummary[]> {
-  return results(http.get('/unified/accounts'));
 }
 
 export function listAssignableAccounts(): Promise<AssignableAccountsCatalog> {

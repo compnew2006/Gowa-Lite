@@ -67,17 +67,6 @@ export function hasUserAnyPermission(user: User | null | undefined, keys: string
   return keys.some((key) => hasUserPermission(user, key));
 }
 
-export function hasUserDeviceAccess(
-  user: User | null | undefined,
-  deviceId: string | null | undefined,
-): boolean {
-  if (!user || !deviceId) return false;
-  if (!Array.isArray(user.allowed_device_ids) || user.allowed_device_ids.length === 0) {
-    return true;
-  }
-  return user.allowed_device_ids.includes(deviceId);
-}
-
 export function firstAllowedRoute(user: User | null | undefined): string {
   if (!user) return '/login';
   if (hasUserPermission(user, 'analytics:read')) return '/dashboard';

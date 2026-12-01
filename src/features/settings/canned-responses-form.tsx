@@ -2,12 +2,9 @@ import {useState, type FormEvent} from 'react';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {Loader2, Pencil, Plus, Save, Trash2, X} from 'lucide-react';
 import {toast} from 'sonner';
-import {
-  createCannedResponse,
-  deleteCannedResponse,
-  updateCannedResponse,
-} from '@/api/requests/canned-responses';
+import {createCannedResponse, deleteCannedResponse, updateCannedResponse} from '@/api/client';
 import type {CannedResponse} from '@/api/types';
+
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {

@@ -1,6 +1,6 @@
 import {useQuery} from '@tanstack/react-query';
 import {AlertTriangle, RefreshCw} from 'lucide-react';
-import {getAnalyticsAgents, getAnalyticsOverview} from '@/api/requests/analytics';
+import {getAnalyticsAgents, getAnalyticsOverview} from '@/api/client';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {formatDay, formatNumber} from '@/lib/format';

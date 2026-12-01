@@ -10,6 +10,12 @@ Gowa Lite is a bilingual, multi-account WhatsApp inbox for operators and supervi
 - Keep regression tests in `tests/*.test.ts`, static assets in `public/assets/`, and implementation status in `checklist.md`.
 - Use strict TypeScript, two-space indentation, single quotes, and semicolons. Use kebab-case filenames, PascalCase components, and `use`-prefixed hooks. Use `@/` in frontend imports and explicit `.ts` extensions for relative server imports.
 
+## Import Rules (Phase 5, Task 5.9 / A3)
+
+- Server DB modules (`server/db/`) access SQLite only through `connection.ts`: it is the only file that value-imports `node:sqlite`. Other modules may import `type` from it (`SQLInputValue`, `DatabaseSync`).
+- Repositories depend on `connection.ts` for data access; cross-module value imports inside `server/db/` form a DAG — never a cycle. No value-import cycle is allowed anywhere in `server/` + `shared/` (Tarjan SCC, enforced by `tests/import-cycles.test.ts`). An `import type` edge (including `import {type X}`) does not close a cycle and is allowed; two are pinned explicitly — `messages-unread.ts` imports `PublicUser` from `auth-repo.ts` as a type, and `chat-sync.ts` imports `GowaUpstreamEvent` from `ws-bridge.ts` as a type. If a value edge would close a cycle, break it by moving the shared type to `shared/` or `server/types.ts`.
+- Facade files (`*-repo.ts`, `server/db.ts`, `server/gowa-client.ts`, `server/services/unified-chats-service.ts`) contain only re-exports (plus the schema side-effect import in `server/db.ts`). A re-export edge may close a cycle only through such a facade; the two known re-export-closed cycles are pinned in the test — any new one needs a review.
+
 ## Engineering Workflow
 
 Follow [Superpowers](https://github.com/obra/superpowers) for systematic debugging, test-driven development, and verification. Trace defects through the UI, REST API, upstream gateway, database, WebSocket, and React Query as applicable. Reproduce the failure in a focused test, implement the smallest fix, then run the full checks. Use `node:test`, temporary SQLite databases, and mock HTTP/WS GOWA servers for integration tests.

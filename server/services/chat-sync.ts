@@ -7,13 +7,14 @@ import {
   syncChatWatermarks,
   upsertCachedMessages,
   type CachedMessagePayload,
+  recordChatActionEvent,
+  withImmediateTransaction,
 } from '../db.ts';
 import {GowaError, type GowaChatInfo, type GowaDevice} from '../gowa-client.ts';
 import type {GowaUpstreamEvent} from '../ws-bridge.ts';
 import {handleIncomingCallOffer, isCallOfferEventCode} from './call-auto-reject.ts';
 import {buildCloseRatingUpdatedEvent, captureChatCloseRating} from './chat-close-rating.ts';
-import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
-import {withImmediateTransaction} from '../db/connection.ts';
+
 import {
   handleIncomingCustomerMessageLifecycle,
   type ChatLifecycleWsPayload,

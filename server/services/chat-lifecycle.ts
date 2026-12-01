@@ -15,30 +15,29 @@
  *   normalization, WS payload builder)
  */
 import {scopedChatKey} from '../../shared/gateway-identity.ts';
-import {parseTimestampMs} from '../db.ts';
 import {
+  parseTimestampMs,
   batchUpdateAssignmentMetadata,
   getChatLifecycleMap,
   listChatLifecycleEventRows,
   type ChatAssignmentInfo,
   type ChatLifecycleEvent,
-} from '../db/lifecycle-repo.ts';
-import {normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
-
+} from '../db.ts';
 export type {
   ChatAssignmentInfo,
   ChatLifecycleEvent,
   ChatLifecycleEventType,
   ChatLifecycleStatus,
   DbLifecycleChatEntry,
-} from '../db/lifecycle-repo.ts';
-
+} from '../db.ts';
 export {
   getAssignmentStatsForDevices,
   getChatLifecycleMap,
   listAssignmentsForDevices,
   listDbChatsByLifecycleStatus,
-} from '../db/lifecycle-repo.ts';
+} from '../db.ts';
+
+import {normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
 
 export type {ChatLifecycleWsPayload} from './chat-lifecycle-shared.ts';
 export {buildLifecycleWsPayload, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';

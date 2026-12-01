@@ -1,6 +1,6 @@
-import {getChatDeviceStatesMap, parseTimestampMs} from '../db.ts';
-import {listDbChatsByLifecycleStatus} from '../db/lifecycle-repo.ts';
-import type {ScopedDeviceRef} from '../db/scoped-read.ts';
+import {getChatDeviceStatesMap, parseTimestampMs, listDbChatsByLifecycleStatus} from '../db.ts';
+import type {ScopedDeviceRef} from '../db.ts';
+
 import {scopedChatKey, scopedDeviceKey} from '../../shared/gateway-identity.ts';
 import type {GowaDevice} from '../gowa-client.ts';
 import {isExcludedFromUnifiedChats, matchesUnifiedChatSearch} from './chat-sync.ts';

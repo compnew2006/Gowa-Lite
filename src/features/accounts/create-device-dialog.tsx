@@ -3,8 +3,8 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, Plus} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {createDevice} from '@/api/client';
-import {listGowaConnections} from '@/api/requests/settings';
+import {createDevice, listGowaConnections} from '@/api/client';
+
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';

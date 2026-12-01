@@ -25,10 +25,10 @@ import {
   queryAll,
   setSetting,
   upsertCachedMessages,
+  recordChatActionEvent,
 } from '../db.ts';
 import {GowaError, gowaFetch} from '../gowa-client.ts';
 import {resolveRoutingConnectionId} from './gateway-binding.ts';
-import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 
 const RATING_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const DEFAULT_RATING_PROMPT =
@@ -168,10 +168,6 @@ export function updateAccountCloseRatingSettings(
     }
   }
   return getAccountCloseRatings(deviceId, connectionId);
-}
-
-export function setAccountCloseRatingEnabled(deviceId: string, enabled: boolean, connectionId = '') {
-  return updateAccountCloseRatingSettings(deviceId, {enabled}, connectionId);
 }
 
 export {listUsersCloseRatingSummaries};

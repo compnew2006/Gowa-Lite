@@ -6,8 +6,14 @@ import dotenv from 'dotenv';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {isPrivateAssetPath} from './shared/static-assets.ts';
 import {assertPasscodeBootstrapSafe, assertSettingsSecretConfigured} from './server/boot-guards.ts';
-import {bootstrapSchema, cleanupExpiredRecords, closeDatabaseSafely, dbPath, verifyDatabaseIntegrity} from './server/db.ts';
-import {deleteExpiredIdempotencyKeys} from './server/db/idempotency-repo.ts';
+import {
+  bootstrapSchema,
+  cleanupExpiredRecords,
+  closeDatabaseSafely,
+  dbPath,
+  deleteExpiredIdempotencyKeys,
+  verifyDatabaseIntegrity,
+} from './server/db.ts';
 import {runScheduledBackup} from './scripts/backup-db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
 import {apiRateLimit} from './server/middleware/rate-limit.ts';
@@ -26,11 +32,15 @@ import {registerMiscRoutes} from './server/routes/misc.ts';
 import {registerRoleRoutes} from './server/routes/roles.ts';
 import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
-import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
-import {applyConnectionForeignKeys} from './server/db/foreign-keys-migration.ts';
+// `migrate-multi-gateway.ts` stays a direct import on purpose: the db
+// facade (task 5.1) does not re-export it — it imports `../gowa-client.ts`,
+// which imports the facade, so re-exporting it would create a value
+// import cycle. See `server/db.ts`.
+import {backfillLegacyConnectionIds, hasSingleGatewayState, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
+import {applyConnectionForeignKeys} from './server/db.ts';
 import {resumeQueuedChatCloseRatings, migrateLegacyCloseRatingSettings} from './server/services/chat-close-rating.ts';
 import {purgeExpiredGroupMeta} from './server/services/group-directory.ts';
-import {purgeExpiredGatewayEvents} from './server/db/gateway-events-repo.ts';
+import {purgeExpiredGatewayEvents} from './server/db.ts';
 import {migrateLegacyCallAutoRejectSettings} from './server/services/call-auto-reject.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
@@ -112,9 +122,19 @@ async function startServer(): Promise<void> {
   // Phase 2 (multi-gateway): migrate the single-gateway DB to the first
   // connection BEFORE the WS bridge is created. A failed migration is
   // loud: the server does not start until it is resolved.
+  // Phase 5, task 5.6 (A8): the migration runs ONLY when single-gateway
+  // state exists (legacy settings keys, the GOWA_URL env bootstrap, or
+  // '' rows in the device tables — see hasSingleGatewayState); otherwise
+  // it is skipped with a log line instead of running the backup + retag
+  // + probe on a database with nothing to migrate. The function itself
+  // keeps its own already-migrated / no-config skips as defence in depth.
   try {
-    const migration = await migrateSingleGatewayToFirstConnection();
-    console.log(`[migration] multi-gateway: ${migration.status}`);
+    if (!hasSingleGatewayState()) {
+      console.log('[migration] skipped — no single-gateway state (no legacy settings, no GOWA_URL, no \'\' rows)');
+    } else {
+      const migration = await migrateSingleGatewayToFirstConnection();
+      console.log(`[migration] multi-gateway: ${migration.status}`);
+    }
   } catch (err) {
     console.error('[migration] multi-gateway migration FAILED — server will not start', err);
     throw err;

@@ -307,7 +307,10 @@ describe('P2-10 toastWithView kind (DOM)', () => {
 const fullyGeneralised: string[] = [
   'src/features/chat/use-chat-row-actions.ts',
   'src/features/chat/use-chat-lifecycle-actions.ts',
-  'src/features/chat/drawer-notes-panel.tsx',
+  // Phase 5, task 5.8 (A10): the notes panel split — the toast calls live
+  // in drawer-notes-panel-body.tsx now; drawer-notes-panel.tsx is a thin
+  // facade, and the guard follows the moved code.
+  'src/features/chat/drawer-notes-panel-body.tsx',
   'src/features/chat/forward-message-dialog.tsx',
   'src/features/chat/assign-chat-dialog.tsx',
   'src/features/chat/chat-list-assign-dialog.tsx',
@@ -405,7 +408,9 @@ describe('P2-10 toast generalisation (source wiring)', () => {
     for (const rel of [
       'src/features/chat/use-chat-lifecycle-actions.ts',
       'src/features/chat/use-chat-row-actions.ts',
-      'src/features/chat/drawer-notes-panel.tsx',
+      // Phase 5, task 5.8 (A10): panel split — the deep-link calls live
+      // in the body module; the facade only re-exports NotesPanelBody.
+      'src/features/chat/drawer-notes-panel-body.tsx',
       'src/features/chat/forward-message-dialog.tsx',
       'src/features/chat/assign-chat-dialog.tsx',
       'src/features/chat/chat-list-assign-dialog.tsx',

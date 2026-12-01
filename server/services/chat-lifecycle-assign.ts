@@ -1,5 +1,8 @@
-import {getUserById, listUsers, withImmediateTransaction, type PublicUser} from '../db.ts';
 import {
+  getUserById,
+  listUsers,
+  withImmediateTransaction,
+  type PublicUser,
   defaultChatAssignment,
   getOpenChatCountsByUser,
   insertChatLifecycleEventRow,
@@ -9,7 +12,8 @@ import {
   type ChatAssignmentInfo,
   type ChatLifecycleEvent,
   type ChatLifecycleEventType,
-} from '../db/lifecycle-repo.ts';
+} from '../db.ts';
+
 import {GowaError} from '../errors.ts';
 import {hasAnyPermission, hasDeviceAccess, hasPermission} from '../rbac.ts';
 import {hasSupervisorView, assertChatNotDeleted, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';

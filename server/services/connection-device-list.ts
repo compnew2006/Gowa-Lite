@@ -1,7 +1,9 @@
-import {listKnownDeviceIds} from '../db.ts';
-import {listGowaConnections} from '../db/gateway-registry-repo.ts';
+import {listKnownDeviceIds, listGowaConnections, getAccountAlias} from '../db.ts';
+
 import {GowaError, gowaFetch, type GowaDevice} from '../gowa-client.ts';
-import {getAccountAlias} from '../db/config-repo.ts';
+
+import {filterAllowedDevices, type RbacSubject} from '../rbac.ts';
+
 import {listEnabledConnectionTargets} from './gateway-binding.ts';
 /**
  * Per-connection device listing (multi-gateway, phase 5).
@@ -59,6 +61,31 @@ function fetchErrorMessage(err: unknown): string {
   if (err instanceof GowaError) return err.message;
   if (err instanceof Error) return err.message;
   return 'تعذر الاتصال بالبوابة';
+}
+
+/**
+ * Phase 5, task 5.10 (A11) — the one per-connection device-list
+ * formation: flatten every connection's devices, keep only the ones the
+ * user may use (`filterAllowedDevices` enforces exact (connection,
+ * device) pairs), and map each device with its connection entry. The
+ * two `device-accounts-handlers.ts` formations (`listUnifiedAccounts`
+ * summary shape, `listDevices` enriched shape) differed only in the
+ * per-device mapping — that stays a caller lambda; the skeleton lives
+ * here, once. Pure over its inputs: same inputs → same outputs,
+ * connection order and device order preserved, the same bare device id
+ * on two connections stays two entries.
+ */
+export function flattenAllowedConnectionDevices<T>(
+  user: Pick<RbacSubject, 'allowed_device_ids' | 'allowed_device_pairs'>,
+  perConnection: ConnectionDevicesResult[],
+  mapDevice: (
+    device: GowaDevice & {connection_id: string},
+    entry: ConnectionDevicesResult,
+  ) => T,
+): T[] {
+  return perConnection.flatMap((entry) =>
+    filterAllowedDevices(user, entry.devices).map((device) => mapDevice(device, entry)),
+  );
 }
 
 /**

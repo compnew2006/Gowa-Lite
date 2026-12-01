@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import type {CannedResponse} from '@/api/types';
-import {listCannedResponses} from '@/api/requests/canned-responses';
+import {listCannedResponses} from '@/api/client';
+
 import {useI18n} from '@/lib/i18n';
 
 /**

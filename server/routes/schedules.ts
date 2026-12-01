@@ -1,7 +1,7 @@
 import type {Router} from 'express';
-import {getDeletedChat} from '../db.ts';
+import {getDeletedChat, recordChatActionEvent} from '../db.ts';
 import {GowaError, gowaFetch} from '../gowa-client.ts';
-import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
+
 import {
   assertDeviceAccess,
   createApiRouter,

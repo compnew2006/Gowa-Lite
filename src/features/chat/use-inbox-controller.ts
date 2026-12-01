@@ -3,8 +3,9 @@ import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import {useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {bulkUnifiedChatsLifecycle} from '@/api/requests/workflow';
+import {bulkUnifiedChatsLifecycle} from '@/api/client';
 import type {UnifiedChat, UnifiedChatTab} from '@/api/types';
+
 import {chatLifecycleQueryKeys} from '@/features/chat/message-query-keys';
 import {chatDisplayName} from '@/features/chat/display-name';
 import {markPrivateChatReadInInboxCache} from '@/features/chat/inbox-queries';

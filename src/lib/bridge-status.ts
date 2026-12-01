@@ -11,7 +11,7 @@
  * when no frame has arrived.
  */
 import {create} from 'zustand';
-import type {GowaConnectionStatus} from '@/api/contracts/accounts';
+import type {GowaConnectionStatus} from '@/api/types';
 import type {WsEvent} from '@/lib/events';
 
 export interface BridgeConnectionStatus {

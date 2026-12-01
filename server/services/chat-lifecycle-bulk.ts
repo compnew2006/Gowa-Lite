@@ -1,6 +1,6 @@
-import type {PublicUser} from '../db.ts';
-import {withImmediateTransaction} from '../db/connection.ts';
-import type {ChatAssignmentInfo, ChatLifecycleEvent} from '../db/lifecycle-repo.ts';
+import type {PublicUser, ChatAssignmentInfo, ChatLifecycleEvent} from '../db.ts';
+import {withImmediateTransaction} from '../db.ts';
+
 import {GowaError} from '../errors.ts';
 import {hasPermission} from '../rbac.ts';
 import {assignChat, releaseChat} from './chat-lifecycle-assign.ts';

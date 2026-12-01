@@ -19,10 +19,24 @@ export {hashPassword, hashPasswordAsync, hashSessionToken, verifyPassword, verif
 
 export {bootstrapSchema, seedAndMigrateRbac} from './db/schema.ts';
 
+// Phase 5, task 5.1 (A1) — `migrate-multi-gateway.ts` is deliberately NOT
+// re-exported here: it imports `../gowa-client.ts`, which imports this
+// facade (`./db.ts`), so re-exporting it would create a value import
+// cycle (db.ts -> migrate-multi-gateway.ts -> gowa-client.ts -> db.ts)
+// that `tests/import-cycles.test.ts` (task 5.9) forbids. It stays imported
+// directly (see `server.ts`).
+//
+// Task 5.4 (A4) decision — position DOCUMENTED, not moved: moving it to
+// a migrations folder would churn its ~9 test importers
+// (`tests/gateway-migration.test.ts`, `tests/helpers/run-migration.ts`,
+// ...) for no size benefit (the file keeps its 972 lines either way),
+// and the move alone would not break its `gowa-client.ts` dependency.
+// It stays in `server/db/` as the one migration module, imported
+// directly by `server.ts` only.
+
 export {applyConnectionForeignKeys, type ForeignKeyMigrationResult} from './db/foreign-keys-migration.ts';
 
 export {
-  authenticateUser,
   authenticateUserAsync,
   bumpUserCacheVersion,
   countActiveAdmins,
@@ -266,3 +280,51 @@ export {
   type ScheduleOwner,
   type ScheduleOwnershipRow,
 } from './db/schedule-ownership-repo.ts';
+
+export {
+  batchUpdateAssignmentMetadata,
+  defaultChatAssignment,
+  getAssignmentStatsForDevices,
+  getChatLifecycleMap,
+  getOpenChatCountsByUser,
+  insertChatLifecycleEventRow,
+  listAssignmentsForDevices,
+  listChatLifecycleEventRows,
+  listClosedChatsWithNewerCachedCustomerMessage,
+  listDbChatsByLifecycleStatus,
+  readChatAssignmentRow,
+  readChatAssignmentRowWithFallback,
+  readChatAssignmentRowsWithFallback,
+  recordChatActionEvent,
+  resolveKnownChatActivityMs,
+  updateChatAssignmentActivityAndTitle,
+  upsertChatAssignmentRow,
+  type ChatAssignmentInfo,
+  type ChatLifecycleEvent,
+  type ChatLifecycleEventType,
+  type ChatLifecycleStatus,
+  type ClosedChatReopenCandidate,
+  type DbLifecycleChatEntry,
+} from './db/lifecycle-repo.ts';
+
+export {
+  isScopedChatRefList,
+  legacyOwnerConnectionId,
+  normalizeScopedDeviceRefs,
+  scopedChatTripleParams,
+  scopedDevicePairParams,
+  type ScopedChatRef,
+  type ScopedDeviceRef,
+} from './db/scoped-read.ts';
+
+export {
+  claimIdempotencyKey,
+  completeIdempotencyKey,
+  deleteExpiredIdempotencyKeys,
+  IDEMPOTENCY_PENDING_STALE_MS,
+  IDEMPOTENCY_RESULT_TTL_MS,
+  type ClaimOutcome,
+  type IdempotencyMeta,
+  type IdempotencyResult,
+  type IdempotencyStatus,
+} from './db/idempotency-repo.ts';

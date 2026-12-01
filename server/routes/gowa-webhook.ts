@@ -1,10 +1,7 @@
 import {createHmac, timingSafeEqual} from 'node:crypto';
 import express, {type Request, type Response, type Router} from 'express';
 import {createApiRouter, handleRouteError} from '../middleware/auth.ts';
-import {
-  getFirstEnabledConnectionId,
-  getGowaConnectionWithCredentials,
-} from '../db/gateway-registry-repo.ts';
+import {getFirstEnabledConnectionId, getGowaConnectionWithCredentials} from '../db.ts';
 import {resolveDefaultConnectionId} from '../services/gateway-binding.ts';
 import {
   handleIncomingCallOffer,

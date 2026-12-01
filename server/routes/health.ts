@@ -1,6 +1,6 @@
 import type {Express, Request, Response} from 'express';
-import {db} from '../db/connection.ts';
-import {listGowaConnections} from '../db/gateway-registry-repo.ts';
+import {db, listGowaConnections} from '../db.ts';
+
 import {gowaFetch} from '../gowa-client.ts';
 
 /**

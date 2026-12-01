@@ -14,10 +14,6 @@ export function getUserRatings(userId: number): Promise<UserCloseRatings> {
   return results(http.get(`/users/${userId}/ratings`));
 }
 
-export function getMyRatings(): Promise<UserCloseRatings> {
-  return results(http.get('/me/ratings'));
-}
-
 export function createUser(payload: UserCreatePayload): Promise<User> {
   return results(http.post('/users', payload));
 }

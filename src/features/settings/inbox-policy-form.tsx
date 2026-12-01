@@ -3,8 +3,9 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, Save} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {getInboxPolicy, saveInboxPolicy} from '@/api/requests/settings';
+import {getInboxPolicy, saveInboxPolicy} from '@/api/client';
 import type {ClosedReplyPolicy, UnassignedReplyPolicy} from '@/api/types';
+
 import {Button} from '@/components/ui/button';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';

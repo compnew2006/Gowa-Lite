@@ -1,13 +1,16 @@
-import {parseTimestampMs, withImmediateTransaction} from '../db.ts';
-import {listCachedCustomerMessagesSince, listCachedCustomerMessagesSinceMany} from '../db/messages-repo.ts';
 import {
+  parseTimestampMs,
+  withImmediateTransaction,
+  listCachedCustomerMessagesSince,
+  listCachedCustomerMessagesSinceMany,
   insertChatLifecycleEventRow,
   readChatAssignmentRowWithFallback,
   readChatAssignmentRowsWithFallback,
   updateChatAssignmentActivityAndTitle,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
-} from '../db/lifecycle-repo.ts';
+} from '../db.ts';
+
 import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {
   isGroupJid,

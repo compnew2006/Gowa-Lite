@@ -1,5 +1,6 @@
-import {withImmediateTransaction, type PublicUser} from '../db.ts';
 import {
+  withImmediateTransaction,
+  type PublicUser,
   defaultChatAssignment,
   insertChatLifecycleEventRow,
   readChatAssignmentRowWithFallback,
@@ -7,7 +8,8 @@ import {
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
   type ChatLifecycleEvent,
-} from '../db/lifecycle-repo.ts';
+} from '../db.ts';
+
 import {GowaError} from '../errors.ts';
 import {hasDeviceAccess, hasPermission} from '../rbac.ts';
 import {expireChatCloseRatings, queueChatCloseRating} from './chat-close-rating.ts';

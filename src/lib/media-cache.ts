@@ -87,12 +87,6 @@ function safeRevokeObjectUrl(url: string): void {
   }
 }
 
-export function getCachedMediaDimensions(key: string): MediaDimensions | null {
-  const cachedEntry = mediaCache.get(key);
-  if (cachedEntry?.dimensions) return cachedEntry.dimensions;
-  return mediaDimensionsCache.get(key) ?? null;
-}
-
 export function updateCachedMediaDimensions(key: string, dimensions: MediaDimensions): void {
   if (!isValidDimensions(dimensions)) return;
   const normalized: MediaDimensions = {

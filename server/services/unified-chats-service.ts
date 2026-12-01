@@ -9,6 +9,8 @@
  * - tabs: `unified-chats-tabs.ts` (tab counts + pagination)
  * - enrich: `unified-chats-enrich.ts` (unread catchup, presence,
  *   unread/lifecycle enrichment, assignment refresh)
+ * - list: `unified-chats-list.ts` (the actual list entry point the route
+ *   calls — `listUnifiedChats` — plus its result shape)
  */
 export {parseUnifiedChatsQuery, type ParsedUnifiedChatsQuery} from './unified-chats-query.ts';
 
@@ -28,3 +30,5 @@ export {
   resolveMissingChatMessagePresence,
   runInitialUnreadCatchup,
 } from './unified-chats-enrich.ts';
+
+export {listUnifiedChats, type UnifiedChatListResults} from './unified-chats-list.ts';

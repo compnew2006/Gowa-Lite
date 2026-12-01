@@ -28,16 +28,18 @@ import {
   setGowaConnectionStatus,
   type GowaConnection,
   type GowaConnectionStatus,
-} from '../db/gateway-registry-repo.ts';
-import {GowaError, gowaFetch, resolveConnectionConfig, type GowaDevice} from '../gowa-client.ts';
+  claimGatewayEvent,
+  parseTimestampMs,
+} from '../db.ts';
 import type {GowaConfig} from '../db.ts';
-import {claimGatewayEvent} from '../db/gateway-events-repo.ts';
+import {GowaError, gowaFetch, resolveConnectionConfig, type GowaDevice} from '../gowa-client.ts';
+
 import {resolveDefaultConnectionId, resolveDeviceConnection} from '../services/gateway-binding.ts';
 import {hasDeviceAccess} from '../rbac.ts';
 import {buildUpstreamWsTarget, findEventDevice, type GowaUpstreamEvent} from './event-routing.ts';
 import {maybeScheduleAwayReply} from '../services/business-hours-service.ts';
 import {readGowaEventChatJid, readGowaIncomingMessageId} from '../services/chat-sync.ts';
-import {parseTimestampMs} from '../db/connection.ts';
+
 import {
   asReactionRecord,
   isGowaReactionEvent,

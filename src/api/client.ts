@@ -1,4 +1,5 @@
 export * from '@/api/requests/image-upload';
+export * from '@/api/requests/analytics';
 export * from '@/api/requests/auth';
 export * from '@/api/requests/users';
 export * from '@/api/requests/roles';

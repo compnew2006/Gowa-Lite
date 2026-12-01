@@ -7,7 +7,7 @@ import {
   normalizeWhatsAppJid,
 } from '../../shared/whatsapp-identity.ts';
 import {getDeletedChat, type PublicUser} from '../db.ts';
-import type {ChatAssignmentInfo, ChatLifecycleEvent} from '../db/lifecycle-repo.ts';
+import type {ChatAssignmentInfo, ChatLifecycleEvent} from '../db.ts';
 
 /**
  * Shared internals for the chat-lifecycle modules (phase 3.2 split).

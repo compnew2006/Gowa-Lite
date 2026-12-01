@@ -17,6 +17,12 @@ import {backupDatabase, pruneBackups, type BackupOptions} from '../../scripts/ba
 // Phase 2 (multi-gateway) — one-shot migration of a single-gateway DB
 // to the first connection (specs/migration.md).
 //
+// Task 5.4 (A4) — position: this module deliberately stays in
+// `server/db/` (not a migrations folder). It imports `../gowa-client.ts`,
+// which imports the `server/db.ts` facade, so the facade must NOT
+// re-export it (value import cycle — see `server/db.ts`); it is imported
+// directly by `server.ts` only.
+//
 // Precondition: server/db.ts (schema.ts) has been imported first — it
 // creates `gowa_connections` and applies the guarded ADD COLUMNs, so the
 // old tables below already carry every later column (is_edited, ...).
@@ -604,6 +610,36 @@ export function makeBackup(label: string, options: BackupOptions = {}): string |
 /** Test seam for 0.5: inject a failing checkpoint to prove a migration aborts before any write. */
 export interface MigrationBackupOptions {
   checkpoint?: BackupOptions['checkpoint'];
+}
+
+/**
+ * Phase 5, task 5.6 (A8) — read-only gate for the `server.ts` boot
+ * migration: is there any single-gateway state left to migrate?
+ * "State" is legacy settings keys (`gowa_url` / `gowa_username` /
+ * `gowa_password`), the `GOWA_URL` env bootstrap, or any `''`
+ * (`TRANSITIONAL_CONNECTION_ID`) rows in the device tables.
+ *
+ * The env case counts on purpose: a fresh install whose only config is
+ * the env var has no rows, yet the migration must still run — it creates
+ * the first connection from the env values
+ * (`tests/gateway-migration.test.ts`: "migrates from environment values
+ * when the DB holds no config"). "Rows exist" alone would skip that
+ * install and leave it connection-less, so the gate is state, not rows.
+ * Pure reads — no settings upgrade, no backup, no writes.
+ */
+export function hasSingleGatewayState(): boolean {
+  if ((getSetting('gowa_url') ?? '').trim()) return true;
+  if ((getSetting('gowa_username') ?? '').trim()) return true;
+  if ((getSetting('gowa_password') ?? '').trim()) return true;
+  if ((process.env.GOWA_URL ?? '').trim()) return true;
+  for (const {table} of DEVICE_TABLES) {
+    const untagged =
+      queryOne<{count: number}>(
+        `SELECT COUNT(*) AS count FROM ${quoteIdent(table)} WHERE connection_id = ''`,
+      )?.count ?? 0;
+    if (untagged > 0) return true;
+  }
+  return false;
 }
 
 export async function migrateSingleGatewayToFirstConnection(

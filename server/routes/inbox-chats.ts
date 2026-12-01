@@ -21,7 +21,7 @@ import {decodeRouteParam} from '../security.ts';
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
 import {applyChatStateWithRemoteSync} from '../services/chat-state-sync.ts';
 import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
-import {listUnifiedChats} from '../services/unified-chats-list.ts';
+import {listUnifiedChats} from '../services/unified-chats-service.ts';
 import type {AuthedRequest} from '../types.ts';
 import {
   chatArchiveBodySchema,

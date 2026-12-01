@@ -1,6 +1,7 @@
 import {infiniteQueryOptions, type QueryClient} from '@tanstack/react-query';
-import {getUnifiedChatMessages} from '@/api/requests/chats';
+import {getUnifiedChatMessages} from '@/api/client';
 import type {ChatInfo, ChatRedactionReason, MessageInfo, Pagination} from '@/api/types';
+
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
 
 export const PAGE_SIZE = 40;

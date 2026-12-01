@@ -91,8 +91,6 @@ export function registerChatViewing(
 }
 
 /** A heartbeat is an upsert with a fresh timestamp. */
-export const refreshChatViewing = registerChatViewing;
-
 export function removeChatViewing(
   registry: PresenceRegistry,
   target: {

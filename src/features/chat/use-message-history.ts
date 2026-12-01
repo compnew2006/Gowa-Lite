@@ -3,8 +3,9 @@ import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway
 import {useInfiniteQuery, useMutation} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {requestUnifiedChatHistory} from '@/api/requests/chats';
+import {requestUnifiedChatHistory} from '@/api/client';
 import type {ChatRedactionReason, MessageInfo, UnifiedChat} from '@/api/types';
+
 import {isNoHistoryOnPhoneError, shouldTriggerAutoHistoryFetch, type EmptyHistoryStatus} from '@/features/chat/empty-history';
 import {messageHistoryOptions, PAGE_SIZE} from '@/features/chat/message-history-query';
 import {sortMessagesChronologically} from '@/features/chat/message-reactions';

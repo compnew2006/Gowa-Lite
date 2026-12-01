@@ -3,7 +3,8 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {Loader2} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {updateUser} from '@/api/requests/users';
+import {updateUser} from '@/api/client';
+import type {User} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {DeviceAccessSelector} from '@/features/users/device-access-selector';
@@ -13,7 +14,7 @@ import {
   type DeviceAccessMode,
 } from '@/features/users/device-access-helpers';
 import type {AccountFields} from '@/features/users/user-dialog-types';
-import type {User} from '@/api/types';
+
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';

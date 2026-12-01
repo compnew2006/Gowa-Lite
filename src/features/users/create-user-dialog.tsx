@@ -3,7 +3,7 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {Loader2} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
-import {createUser} from '@/api/requests/users';
+import {createUser} from '@/api/client';
 import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';

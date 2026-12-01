@@ -1,11 +1,13 @@
-import {getGowaConfig, listKnownDeviceIds} from '../db/config-repo.ts';
-import type {PublicUser} from '../db/auth-repo.ts';
 import {
+  getGowaConfig,
+  listKnownDeviceIds,
   defaultConnectionNameForUrl,
   getFirstEnabledConnectionId,
   getGowaConnection,
   listGowaConnections,
-} from '../db/gateway-registry-repo.ts';
+} from '../db.ts';
+import type {PublicUser} from '../db.ts';
+
 import {GowaError} from '../errors.ts';
 import {hasDeviceAccess} from '../rbac.ts';
 // The scoped-key shape is defined once in shared/gateway-identity.ts
@@ -140,6 +142,9 @@ export function getConnectionDisplayName(connectionId: string): string {
  * (id ''), so the old single-gateway behaviour is preserved. When the
  * registry exists but every connection is disabled, the list is empty —
  * the caller reports "no enabled connections" instead of fetching.
+ * Phase 5, task 5.6 (A8): this '' target is part of the isolated legacy
+ * path — drop date and rule live on TRANSITIONAL_CONNECTION_ID in
+ * `shared/gateway-identity.ts`; do not add new '' targets.
  */
 export function listEnabledConnectionTargets(): Array<{id: string; name: string}> {
   const all = listGowaConnections();

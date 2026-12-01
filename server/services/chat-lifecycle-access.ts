@@ -6,11 +6,8 @@ import {
   normalizeWhatsAppJid,
 } from '../../shared/whatsapp-identity.ts';
 import type {PublicUser} from '../db.ts';
-import {
-  defaultChatAssignment,
-  readChatAssignmentRow,
-  type ChatAssignmentInfo,
-} from '../db/lifecycle-repo.ts';
+import {defaultChatAssignment, readChatAssignmentRow, type ChatAssignmentInfo} from '../db.ts';
+
 import {hasSupervisorView, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
 import {resolveRoutingConnectionId} from './gateway-binding.ts';
 

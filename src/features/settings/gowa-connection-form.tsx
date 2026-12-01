@@ -8,8 +8,9 @@ import {
   testGowaConnection,
   testSavedGowaConnection,
   updateGowaConnection,
-} from '@/api/requests/settings';
-import type {GowaConnection, GowaConnectionPatch, GowaProbeResult} from '@/api/contracts/accounts';
+} from '@/api/client';
+import type {GowaConnection, GowaConnectionPatch, GowaProbeResult} from '@/api/types';
+
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {useAuthStore} from '@/stores/auth';

@@ -248,10 +248,6 @@ export function deviceAccessPairKeys(user: Pick<RbacSubject, 'allowed_device_ids
   );
 }
 
-export function isValidPermissionKey(key: string): boolean {
-  return PERMISSION_SET.has(key);
-}
-
 export function normalizePermissionsInput(keys: unknown): string[] {
   if (!Array.isArray(keys)) {
     throw new GowaError(400, 'VALIDATION_ERROR', 'قائمة الصلاحيات يجب أن تكون مصفوفة صالحة');

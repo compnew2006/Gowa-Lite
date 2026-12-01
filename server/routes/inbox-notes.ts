@@ -7,6 +7,7 @@ import {
   listConversationNotes,
   listNoteEditHistory,
   updateConversationNote,
+  recordChatActionEvent,
 } from '../db.ts';
 import {
   handleRouteError,
@@ -22,7 +23,7 @@ import {
   requireInboxChatAccess,
 } from '../middleware/inbox-guard.ts';
 import {decodeRouteParam} from '../security.ts';
-import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
+
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
 import {resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
 import type {AuthedRequest} from '../types.ts';

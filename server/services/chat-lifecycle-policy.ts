@@ -1,12 +1,16 @@
-import {getSetting, setSetting, withImmediateTransaction, type PublicUser} from '../db.ts';
 import {
+  getSetting,
+  setSetting,
+  withImmediateTransaction,
+  type PublicUser,
   defaultChatAssignment,
   insertChatLifecycleEventRow,
   readChatAssignmentRowWithFallback,
   resolveKnownChatActivityMs,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
-} from '../db/lifecycle-repo.ts';
+} from '../db.ts';
+
 import {GowaError} from '../errors.ts';
 import {hasPermission} from '../rbac.ts';
 import {isGroupJid, normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';

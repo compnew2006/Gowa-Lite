@@ -7,7 +7,6 @@ import {
   hasAnyPermission,
   hasDeviceAccess,
   hasPermission,
-  isAdminSubject,
   type PermissionResource,
 } from '../rbac.ts';
 import {
@@ -115,18 +114,6 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   }
   req.user = user;
   req.authToken = token;
-  next();
-}
-
-export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
-  if (!req.user) {
-    res.status(401).json({code: 'UNAUTHORIZED', message: 'يرجى تسجيل الدخول للمتابعة'});
-    return;
-  }
-  if (!isAdminSubject(req.user)) {
-    res.status(403).json({code: 'FORBIDDEN', message: 'هذه الصلاحية مخصصة للمسؤولين فقط'});
-    return;
-  }
   next();
 }
 
