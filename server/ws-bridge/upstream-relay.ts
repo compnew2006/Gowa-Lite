@@ -36,6 +36,7 @@ import {hasDeviceAccess} from '../rbac.ts';
 import {buildUpstreamWsTarget, findEventDevice, type GowaUpstreamEvent} from './event-routing.ts';
 import {maybeScheduleAwayReply} from '../services/business-hours-service.ts';
 import {readGowaEventChatJid, readGowaIncomingMessageId} from '../services/chat-sync.ts';
+import {parseTimestampMs} from '../db/connection.ts';
 import {
   asReactionRecord,
   isGowaReactionEvent,
@@ -462,7 +463,10 @@ export class UpstreamRelay {
    * message). Skipped when the frame was consumed upstream (a close-rating
    * reply, not a new customer message). The service owns every remaining
    * check and fails silent; this method only extracts the sender/flag and
-   * the library's own JIDs (internal numbers never get a reply).
+   * the library's own JIDs (internal numbers never get a reply). The
+   * event timestamp is passed through so the service can drop a late
+   * event for a deleted chat before claiming a reply (re-review round
+   * 3, fix 1); an absent timestamp reads as 0 there, i.e. late.
    */
   private maybeScheduleBusinessHoursReply(
     deviceId: string,
@@ -492,6 +496,9 @@ export class UpstreamRelay {
           gatewayIsFromMe: typeof gatewayFlag === 'boolean' ? gatewayFlag : undefined,
           deviceOwnJid: this.getDeviceOwnJid(deviceId, sub.connectionId),
           internalJids,
+          eventTimestampMs: parseTimestampMs(
+            typeof payload.timestamp === 'string' ? payload.timestamp : '',
+          ),
         },
         {broadcast: (evt) => this.broadcastFn(evt)},
       ).catch((err) => console.error('[business-hours] schedule failed', err));

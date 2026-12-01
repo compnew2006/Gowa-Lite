@@ -74,6 +74,7 @@ describe('multi-gateway-stage6', () => {
     pair = await startMockGowaPair();
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const deviceRoutes = await import('../server/routes/devices.ts');
     const inboxRoutes = await import('../server/routes/unified-inbox.ts');
     const gatewayRoutes = await import('../server/routes/gateway-connections.ts');

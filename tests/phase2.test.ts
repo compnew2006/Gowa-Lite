@@ -23,6 +23,7 @@ let participantsMod: ParticipantsModule;
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   gowaMod = await import('../server/gowa-client.ts');
   wsMod = await import('../server/ws-bridge.ts');
   schedSvc = await import('../server/services/schedule-service.ts');

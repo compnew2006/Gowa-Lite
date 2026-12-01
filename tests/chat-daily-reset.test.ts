@@ -24,13 +24,22 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
   let lifecycleMod: typeof import('../server/services/chat-lifecycle.ts');
   let dailyResetMod: typeof import('../server/services/chat-daily-reset.ts');
   let wsMod: typeof import('../server/ws-bridge.ts');
+  let connId: string;
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     dailyResetMod = await import('../server/services/chat-daily-reset.ts');
     wsMod = await import('../server/ws-bridge.ts');
+    // Review fix (phase 3, item 2): the reset flow runs on a real
+    // connection with FK enforcement ON, as in production — the old
+    // whole-describe PRAGMA foreign_keys=OFF hid ''-scoped writes.
+    // The agents' bare device pairs stamp to this single enabled
+    // connection, and the tick already threads the settings row's
+    // connection into the reset.
+    connId = dbMod.createGowaConnection({name: 'Reset GW', url: 'http://127.0.0.1:9/reset'}).id;
   });
 
   after(() => {
@@ -65,48 +74,56 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
     const pendingJid = '201000001004@s.whatsapp.net';
     const otherDeviceJid = '201000001005@s.whatsapp.net';
 
-    lifecycleMod.claimChat(agent, 'line-a', openJid1);
-    lifecycleMod.claimChat(agent, 'line-a', openJid2);
-    lifecycleMod.claimChat(agent, 'line-a', closedJid);
-    lifecycleMod.closeChat(admin, 'line-a', closedJid, {reason: 'done'});
+    lifecycleMod.claimChat(agent, 'line-a', openJid1, {connectionId: connId});
+    lifecycleMod.claimChat(agent, 'line-a', openJid2, {connectionId: connId});
+    lifecycleMod.claimChat(agent, 'line-a', closedJid, {connectionId: connId});
+    lifecycleMod.closeChat(admin, 'line-a', closedJid, {reason: 'done', connectionId: connId});
 
     // Pending row (claimed then released)
-    lifecycleMod.claimChat(agent, 'line-a', pendingJid);
-    lifecycleMod.releaseChat(admin, 'line-a', pendingJid);
+    lifecycleMod.claimChat(agent, 'line-a', pendingJid, {connectionId: connId});
+    lifecycleMod.releaseChat(admin, 'line-a', pendingJid, {connectionId: connId});
 
     // Assigned open chat on another device
-    lifecycleMod.claimChat(agent, 'line-b', otherDeviceJid);
+    lifecycleMod.claimChat(agent, 'line-b', otherDeviceJid, {connectionId: connId});
 
     const result = dailyResetMod.resetAssignedChatsForDevice('line-a', {
       actorUserId: null,
       actorName: 'System',
       trigger: 'manual',
+      connectionId: connId,
     });
     assert.ok(result);
     assert.equal(result.reset_count, 2);
     assert.deepEqual(result.chat_jids.sort(), [openJid1, openJid2].sort());
 
-    const after1 = lifecycleMod.getChatLifecycleState('line-a', openJid1);
+    const after1 = lifecycleMod.getChatLifecycleState('line-a', openJid1, connId);
     assert.equal(after1.status, 'pending');
     assert.equal(after1.assigned_user_id, null);
 
-    const after2 = lifecycleMod.getChatLifecycleState('line-a', openJid2);
+    const after2 = lifecycleMod.getChatLifecycleState('line-a', openJid2, connId);
     assert.equal(after2.status, 'pending');
     assert.equal(after2.assigned_user_id, null);
 
-    const closedAfter = lifecycleMod.getChatLifecycleState('line-a', closedJid);
+    const closedAfter = lifecycleMod.getChatLifecycleState('line-a', closedJid, connId);
     assert.equal(closedAfter.status, 'closed');
 
-    const otherAfter = lifecycleMod.getChatLifecycleState('line-b', otherDeviceJid);
+    const otherAfter = lifecycleMod.getChatLifecycleState('line-b', otherDeviceJid, connId);
     assert.equal(otherAfter.status, 'open');
     assert.equal(otherAfter.assigned_user_id, agent.id);
 
-    const events1 = lifecycleMod.listChatLifecycleEvents('line-a', openJid1);
-    assert.equal(events1[events1.length - 1]?.event_type, 'released');
-    assert.equal(events1[events1.length - 1]?.actor_name, 'System');
+    // Stage 6 (F2): the connection-scoped merge returns newest-first,
+    // so the reset's release is events1[0]. The '' path returns
+    // oldest-first — listChatLifecycleEventRows fetches ORDER BY id
+    // DESC and then reverses (lifecycle-repo.ts), so the release was
+    // the last entry there; the merge in listChatLifecycleEvents
+    // re-sorts newest-first. (Verified empirically: three ''-scope
+    // events come back [claim, close, released].)
+    const events1 = lifecycleMod.listChatLifecycleEvents('line-a', openJid1, undefined, connId);
+    assert.equal(events1[0]?.event_type, 'released');
+    assert.equal(events1[0]?.actor_name, 'System');
 
     // Idempotent second run
-    const second = dailyResetMod.resetAssignedChatsForDevice('line-a', {trigger: 'manual'});
+    const second = dailyResetMod.resetAssignedChatsForDevice('line-a', {trigger: 'manual', connectionId: connId});
     assert.ok(second);
     assert.equal(second.reset_count, 0);
   });
@@ -123,12 +140,12 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
       password: 'Password123',
     });
 
-    const defaults = dailyResetMod.getDailyResetSettings('line-tz');
+    const defaults = dailyResetMod.getDailyResetSettings('line-tz', connId);
     assert.equal(defaults.enabled, false);
     assert.equal(defaults.reset_hour, 2);
 
     assert.throws(
-      () => dailyResetMod.updateDailyResetSettings('line-tz', {enabled: true, reset_hour: 24}),
+      () => dailyResetMod.updateDailyResetSettings('line-tz', {enabled: true, reset_hour: 24}, undefined, connId),
       /23/,
     );
     assert.throws(
@@ -137,7 +154,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
           enabled: true,
           reset_hour: 2,
           timezone: 'Invalid/Zone_Name',
-        }),
+        }, undefined, connId),
     );
 
     // 2026-06-15T22:30:00Z == 2026-06-16 01:30 in Asia/Riyadh (UTC+3).
@@ -147,6 +164,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
       'line-tz',
       {enabled: true, reset_hour: 2, timezone: 'Asia/Riyadh'},
       tBefore,
+      connId,
     );
     assert.equal(saved.enabled, true);
     assert.equal(saved.reset_hour, 2);
@@ -154,7 +172,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
     assert.equal(saved.last_run_date, '');
 
     const chatJid = '201000002001@s.whatsapp.net';
-    lifecycleMod.claimChat(agent, 'line-tz', chatJid);
+    lifecycleMod.claimChat(agent, 'line-tz', chatJid, {connectionId: connId});
 
     const broadcasted: unknown[] = [];
     const fakeWs = {
@@ -166,7 +184,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
     // 01:30 Riyadh -> must NOT run yet
     const earlyRun = dailyResetMod.runDailyChatResetTick(fakeWs, tBefore);
     assert.equal(earlyRun.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid).status, 'open');
+    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid, connId).status, 'open');
 
     // 2026-06-15T23:12:00Z == 2026-06-16 02:12 in Asia/Riyadh -> MUST run (even at :12 past the hour)
     const tDue = new Date('2026-06-15T23:12:00.000Z');
@@ -174,15 +192,15 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
     assert.equal(dueRun.length, 1);
     assert.equal(dueRun[0].reset_count, 1);
     assert.equal(dueRun[0].run_date, '2026-06-16');
-    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid).status, 'pending');
+    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid, connId).status, 'pending');
     assert.equal(broadcasted.length, 1);
 
     // Agent claims chat again later the same local day (10:00 Riyadh) -> tick at 10:05 must NOT re-run
-    lifecycleMod.claimChat(agent, 'line-tz', chatJid);
+    lifecycleMod.claimChat(agent, 'line-tz', chatJid, {connectionId: connId});
     const tSameDay = new Date('2026-06-16T07:05:00.000Z');
     const sameDayRun = dailyResetMod.runDailyChatResetTick(fakeWs, tSameDay);
     assert.equal(sameDayRun.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid).status, 'open');
+    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid, connId).status, 'open');
 
     // Next local day 02:00 Riyadh (2026-06-16T23:00:00Z) -> MUST run again
     const tNextDay = new Date('2026-06-16T23:00:00.000Z');
@@ -190,7 +208,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
     assert.equal(nextDayRun.length, 1);
     assert.equal(nextDayRun[0].reset_count, 1);
     assert.equal(nextDayRun[0].run_date, '2026-06-17');
-    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid).status, 'pending');
+    assert.equal(lifecycleMod.getChatLifecycleState('line-tz', chatJid, connId).status, 'pending');
   });
 
   it('prevents mid-day ambush when enabling a past hour and authorizes WS delivery by device and role', () => {
@@ -200,6 +218,7 @@ describe('Daily Assigned-Chat Reset Service & Scheduler', () => {
       'line-afternoon',
       {enabled: true, reset_hour: 2, timezone: 'UTC'},
       afternoon,
+      connId,
     );
     assert.equal(settings.last_run_date, '2026-06-20');
 
@@ -314,6 +333,16 @@ describe('Daily Assigned-Chat Reset HTTP & WebSocket Integration', () => {
       await api('/auth/login', 'POST', {username: 'admin', password: 'DailyResetPasscode123'}, '')
     ).json();
     adminToken = adminLogin.results.token;
+
+    // Task 3.2 (D5): the agent below carries a bare device id — it can
+    // only be stamped to a real enabled connection. The mock gateway
+    // serves /devices with SUCCESS, so the probe passes.
+    const gatewayRes = await api('/settings/gateways', 'POST', {
+      name: 'Reset GW',
+      url: `http://127.0.0.1:${gatewayPort}`,
+      enabled: true,
+    });
+    assert.equal(gatewayRes.status, 201, await gatewayRes.text());
 
     const rolesRes = await (await api('/roles')).json();
     const agentRole = rolesRes.results.find((r: {slug: string}) => r.slug === 'agent');

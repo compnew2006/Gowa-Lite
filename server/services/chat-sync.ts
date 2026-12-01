@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   getCachedMessage,
+  getDeletedChat,
   markCachedMessageRevoked,
   parseTimestampMs,
   syncChatWatermarks,
@@ -12,6 +13,7 @@ import type {GowaUpstreamEvent} from '../ws-bridge.ts';
 import {handleIncomingCallOffer, isCallOfferEventCode} from './call-auto-reject.ts';
 import {buildCloseRatingUpdatedEvent, captureChatCloseRating} from './chat-close-rating.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
+import {withImmediateTransaction} from '../db/connection.ts';
 import {
   handleIncomingCustomerMessageLifecycle,
   type ChatLifecycleWsPayload,
@@ -355,12 +357,27 @@ export function handleUpstreamGowaEvent(
       resultObj?.from,
     );
     const revokedBy = rawRevokedBy ? normalizeWhatsAppJid(rawRevokedBy) || rawRevokedBy : undefined;
-    const revokedAt =
-      firstNonEmptyString(raw.revoked_at, raw.timestamp, resultObj?.timestamp) ||
-      new Date().toISOString();
+    // Review fix (phase 3, re-review): NO "now" default before the
+    // tombstone guard. The gateway sometimes delivers a revoke with no
+    // timestamp field at all, and stamping "now" here always passes the
+    // guard (now > deleted_at_ms) — the fallback upsert in
+    // markCachedMessageRevoked then recreates the deleted chat as a
+    // revoked stub. An unparseable timestamp is treated as late, like
+    // MESSAGE_EDITED (parseTimestampMs('') is 0); "now" is filled in
+    // only after the guard passes, below.
+    const revokedAt = firstNonEmptyString(raw.revoked_at, raw.timestamp, resultObj?.timestamp) || '';
 
-    if (revokedId && chatJid && !isNewsletterJid(chatJid) && !isStatusBroadcastJid(chatJid)) {
-      markCachedMessageRevoked(deviceId, revokedId, {chatJid, revokedBy, revokedAt, connectionId});
+    // Review fix (phase 3): a late revoke for a deleted chat is dropped
+    // before markCachedMessageRevoked — its UPDATE hits no row, so the
+    // fallback upsert would recreate the message as a revoked stub.
+    // The broadcast is skipped with it: there is no chat to patch.
+    const revokeTombstone = getDeletedChat(connectionId, deviceId, chatJid);
+    const isLateRevoke =
+      revokeTombstone !== undefined &&
+      parseTimestampMs(revokedAt) <= revokeTombstone.deleted_at_ms;
+    if (revokedId && chatJid && !isNewsletterJid(chatJid) && !isStatusBroadcastJid(chatJid) && !isLateRevoke) {
+      const effectiveRevokedAt = revokedAt || new Date().toISOString();
+      markCachedMessageRevoked(deviceId, revokedId, {chatJid, revokedBy, revokedAt: effectiveRevokedAt, connectionId});
       onLifecycleEvent?.({
         code: 'MESSAGE_REVOKED',
         message: 'revoked',
@@ -372,7 +389,7 @@ export function handleUpstreamGowaEvent(
           revoked_message_id: revokedId,
           message_id: revokedId,
           revoked_by: revokedBy ?? null,
-          revoked_at: revokedAt,
+          revoked_at: effectiveRevokedAt,
         },
       });
     }
@@ -396,6 +413,16 @@ export function handleUpstreamGowaEvent(
       typeof raw.timestamp === 'string' && raw.timestamp.trim()
         ? raw.timestamp.trim()
         : new Date().toISOString();
+    // Task 3.3 (D6, decision ز): a late WS event for a deleted chat —
+    // a delayed delivery, a replay, a catch-up whose message predates
+    // the deletion — is dropped before it can cache, rate, watermark
+    // or resurrect anything. A genuinely new message (after the
+    // deletion) passes through and brings the chat back as an empty
+    // shell; the old artifacts were deleted with the chat.
+    const tombstone = getDeletedChat(connectionId, deviceId, chatJid);
+    if (tombstone && parseTimestampMs(timestamp) <= tombstone.deleted_at_ms) {
+      return null;
+    }
     const repliedToId = firstNonEmptyString(raw.replied_to_id, raw.replied_id);
     const contextMetadata =
       typeof raw.context_metadata === 'string'
@@ -430,26 +457,36 @@ export function handleUpstreamGowaEvent(
         timestampMs: parseTimestampMs(timestamp), replyToId: repliedToId || undefined,
       }, msg.sender_display_name, connectionId)
       : undefined;
-    upsertCachedMessages(deviceId, chatJid, [msg], {markUnreadCandidate: !rating, connectionId});
+    // Task 3.7 (D8): the cache, watermark and lifecycle steps run in
+    // ONE immediate transaction — a failure anywhere rolls back the
+    // rest, so no inbound message lands without a watermark (or a
+    // lifecycle change without the message). The rating capture stays
+    // outside: it has its own early return below, and a recorded
+    // rating means the message is NOT a reopen candidate. The WS
+    // callbacks fire only after the transaction commits.
+    const lifecyclePayload = withImmediateTransaction(() => {
+      upsertCachedMessages(deviceId, chatJid, [msg], {markUnreadCandidate: !rating, connectionId});
+      if (rating) return null;
+      syncChatWatermarks([{device_id: deviceId, chat_jid: chatJid, last_message_time: timestamp}], {connectionId});
+      if (!isFromMe && !isStatusBroadcastJid(chatJid) && !isGroupJid(chatJid)) {
+        return handleIncomingCustomerMessageLifecycle(
+          deviceId,
+          chatJid,
+          parseTimestampMs(timestamp),
+          undefined,
+          connectionId,
+        );
+      }
+      return null;
+    });
     if (rating) {
       onRatingConsumed?.();
       if (rating === 'recorded') onLifecycleEvent?.(buildCloseRatingUpdatedEvent(deviceId, connectionId));
       return null;
     }
-    syncChatWatermarks([{device_id: deviceId, chat_jid: chatJid, last_message_time: timestamp}], {connectionId});
-
-    if (!isFromMe && !isStatusBroadcastJid(chatJid) && !isGroupJid(chatJid)) {
-      const lifecyclePayload = handleIncomingCustomerMessageLifecycle(
-        deviceId,
-        chatJid,
-        parseTimestampMs(timestamp),
-        undefined,
-        connectionId,
-      );
-      if (lifecyclePayload) {
-        onLifecycleEvent?.(lifecyclePayload);
-        return lifecyclePayload;
-      }
+    if (lifecyclePayload) {
+      onLifecycleEvent?.(lifecyclePayload);
+      return lifecyclePayload;
     }
     return null;
   }
@@ -459,6 +496,18 @@ export function handleUpstreamGowaEvent(
     const chatJid = readGowaEventChatJid(event.result);
     const media = extractMediaFromWsPayload(raw);
     const editedBody = media.content;
+    const editTimestamp =
+      typeof raw.timestamp === 'string' && raw.timestamp.trim() ? raw.timestamp.trim() : '';
+    // Review fix (phase 3): the same tombstone guard as MESSAGE_RECEIVED
+    // — a late edit for a deleted chat is dropped BEFORE the upsert and
+    // before the lifecycle event, or it would resurrect the chat with
+    // the edited message + a 'message_edited' row. An edit with no
+    // timestamp cannot prove it is newer than the deletion, so it is
+    // dropped too (parseTimestampMs('') is 0).
+    const editTombstone = getDeletedChat(connectionId, deviceId, chatJid);
+    if (editTombstone && parseTimestampMs(editTimestamp) <= editTombstone.deleted_at_ms) {
+      return null;
+    }
     if (id && chatJid && !isNewsletterJid(chatJid) && editedBody.trim()) {
       const repliedToId =
         typeof raw.replied_to_id === 'string' && raw.replied_to_id.trim()
@@ -470,8 +519,7 @@ export function handleUpstreamGowaEvent(
           : repliedToId
             ? JSON.stringify({replied_to_id: repliedToId})
             : undefined;
-      const timestamp =
-        typeof raw.timestamp === 'string' && raw.timestamp.trim() ? raw.timestamp.trim() : '';
+      const timestamp = editTimestamp;
       const editedGatewayFlag = raw.is_from_me ?? raw.from_me;
       const editedIsFromMe = resolveIsFromMe(
         String(raw.sender_jid || raw.from || ''),

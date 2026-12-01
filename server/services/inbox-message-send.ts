@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   getCachedMessage,
+  getDeletedChat,
   markCachedMessageRevoked,
   markChatReadForUser,
   upsertCachedMessages,
@@ -12,6 +13,7 @@ import {
   type IdempotencyMeta,
   type IdempotencyResult,
 } from '../db/idempotency-repo.ts';
+import {withImmediateTransaction} from '../db/connection.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {
   GowaError,
@@ -224,26 +226,33 @@ export async function sendTextMessage(params: {
       }),
   );
 
-  if (sent?.message_id) {
-    upsertCachedMessages(deviceId, chatJid, [
-      {
-        id: sent.message_id,
-        chat_jid: chatJid,
-        sender_jid: 'me',
-        content: message,
-        timestamp: new Date().toISOString(),
-        is_from_me: true,
-        media_type: '',
-        context_metadata: replyMessageId
-          ? JSON.stringify({replied_to_id: replyMessageId})
-          : undefined,
-        filename: '',
-        url: '',
-        file_length: 0,
-      },
-    ], {connectionId});
-  }
-  markChatReadForUser(user.id, deviceId, chatJid, connectionId);
+  // Task 3.7 (D8): the cache steps run in ONE immediate transaction
+  // after the gateway call succeeded — the gateway call itself stays
+  // outside (a network effect cannot roll back). A failure here rolls
+  // back both the cached message and the read mark; a retry with the
+  // same idempotency key replays the gateway result and re-runs them.
+  withImmediateTransaction(() => {
+    if (sent?.message_id) {
+      upsertCachedMessages(deviceId, chatJid, [
+        {
+          id: sent.message_id,
+          chat_jid: chatJid,
+          sender_jid: 'me',
+          content: message,
+          timestamp: new Date().toISOString(),
+          is_from_me: true,
+          media_type: '',
+          context_metadata: replyMessageId
+            ? JSON.stringify({replied_to_id: replyMessageId})
+            : undefined,
+          filename: '',
+          url: '',
+          file_length: 0,
+        },
+      ], {connectionId});
+    }
+    markChatReadForUser(user.id, deviceId, chatJid, connectionId);
+  });
 
   return sent;
 }
@@ -314,23 +323,30 @@ export async function sendMediaMessage(params: {
       }),
   );
 
-  if (sent?.message_id) {
-    upsertCachedMessages(deviceId, chatJid, [
-      {
-        id: sent.message_id,
-        chat_jid: chatJid,
-        sender_jid: 'me',
-        content: target.supportsCaption ? caption : '',
-        timestamp: new Date().toISOString(),
-        is_from_me: true,
-        media_type: target.mediaType,
-        filename: target.filename,
-        url: '',
-        file_length: fileBuffer.byteLength,
-      },
-    ], {connectionId});
-  }
-  markChatReadForUser(user.id, deviceId, chatJid, connectionId);
+  // Task 3.7 (D8): the cache steps run in ONE immediate transaction
+  // after the gateway call succeeded — the gateway call itself stays
+  // outside (a network effect cannot roll back). A failure here rolls
+  // back both the cached message and the read mark; a retry with the
+  // same idempotency key replays the gateway result and re-runs them.
+  withImmediateTransaction(() => {
+    if (sent?.message_id) {
+      upsertCachedMessages(deviceId, chatJid, [
+        {
+          id: sent.message_id,
+          chat_jid: chatJid,
+          sender_jid: 'me',
+          content: target.supportsCaption ? caption : '',
+          timestamp: new Date().toISOString(),
+          is_from_me: true,
+          media_type: target.mediaType,
+          filename: target.filename,
+          url: '',
+          file_length: fileBuffer.byteLength,
+        },
+      ], {connectionId});
+    }
+    markChatReadForUser(user.id, deviceId, chatJid, connectionId);
+  });
 
   return sent;
 }
@@ -410,6 +426,18 @@ export async function revokeMessage(params: {
   });
 
   markCachedMessageRevoked(deviceId, messageId, {chatJid, revokedBy: 'me', connectionId});
+  // Review fix: a self-revoke on a deleted chat must write nothing
+  // locally. The tombstone guard in markCachedMessageRevoked already
+  // drops the cache write, but the 'message_revoked' lifecycle event
+  // below was unguarded — one row in chat_lifecycle_events, breaking
+  // the "tables stay zero" invariant after a delete. The self-revoke
+  // happens "now" by definition, i.e. after the deletion, so the bare
+  // existence of the tombstone is enough to drop it (there is no event
+  // timestamp to compare, same rule as the timestamp-less WS revoke).
+  // The broadcast is skipped with it: there is no chat to patch.
+  // The gateway call above still runs — the message really is revoked
+  // on WhatsApp; only the local recording is dropped.
+  if (getDeletedChat(connectionId, deviceId, chatJid)) return result;
   // P2-11: the revoke shows as a system line in the chat timeline.
   recordChatActionEvent({
     deviceId,
@@ -624,23 +652,31 @@ export async function forwardMessage(params: {
     );
   }
 
-  if (sent?.message_id) {
-    upsertCachedMessages(targetDeviceId, targetJid, [
-      {
-        id: sent.message_id,
-        chat_jid: targetJid,
-        sender_jid: 'me',
-        content: mediaType && resolvedMediaType === 'audio' ? '' : content,
-        timestamp: new Date().toISOString(),
-        is_from_me: true,
-        media_type: resolvedMediaType,
-        filename: resolvedFilename,
-        url: '',
-        file_length: resolvedLength,
-      },
-    ], {connectionId: targetConnectionId});
-  }
-  markChatReadForUser(user.id, targetDeviceId, targetJid, targetConnectionId);
+  // Task 3.7 (D8): the cache steps run in ONE immediate transaction
+  // after the gateway call succeeded — the gateway call itself stays
+  // outside (a network effect cannot roll back). A failure here rolls
+  // back both the cached message and the read mark; a retry with the
+  // same idempotency key replays the gateway result and re-runs them.
+  withImmediateTransaction(() => {
+    if (sent?.message_id) {
+      upsertCachedMessages(targetDeviceId, targetJid, [
+        {
+          id: sent.message_id,
+          chat_jid: targetJid,
+          sender_jid: 'me',
+          content: mediaType && resolvedMediaType === 'audio' ? '' : content,
+          timestamp: new Date().toISOString(),
+          is_from_me: true,
+          media_type: resolvedMediaType,
+          filename: resolvedFilename,
+          url: '',
+          file_length: resolvedLength,
+        },
+      ], {connectionId: targetConnectionId});
+    }
+    markChatReadForUser(user.id, targetDeviceId, targetJid, targetConnectionId);
+  });
+
   wsBridge.broadcast({
     code: 'CHAT_UPDATED',
     message: 'forwarded',

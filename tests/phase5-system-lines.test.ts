@@ -69,13 +69,20 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
   let lifecycleRepoMod: typeof import('../server/db/lifecycle-repo.ts');
   let syncMod: typeof import('../server/services/chat-sync.ts');
   let ownershipMod: typeof import('../server/services/schedule-ownership.ts');
+  let connId: string;
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleRepoMod = await import('../server/db/lifecycle-repo.ts');
     syncMod = await import('../server/services/chat-sync.ts');
     ownershipMod = await import('../server/services/schedule-ownership.ts');
+    // Review fix (phase 3, item 2): lifecycle events, cached messages
+    // and schedule ownership run on a real connection with FK
+    // enforcement ON, as in production — the old whole-describe PRAGMA
+    // foreign_keys=OFF hid ''-scoped writes.
+    connId = dbMod.createGowaConnection({name: 'System Lines GW', url: 'http://127.0.0.1:9/system-lines'}).id;
   });
 
   after(() => {
@@ -98,6 +105,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
     for (const eventType of NEW_EVENT_TYPES) {
       const event = lifecycleRepoMod.recordChatActionEvent({
         deviceId: 'dev-1',
+        connectionId: connId,
         chatJid: jid,
         eventType,
         actorUserId: actor.id,
@@ -112,7 +120,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
       assert.equal(event.device_id, 'dev-1');
       assert.equal(event.chat_jid, jid);
     }
-    const rows = lifecycleRepoMod.listChatLifecycleEventRows('dev-1', jid);
+    const rows = lifecycleRepoMod.listChatLifecycleEventRows('dev-1', jid, undefined, connId);
     assert.equal(rows.length, NEW_EVENT_TYPES.length);
     for (const eventType of NEW_EVENT_TYPES) {
       assert.ok(
@@ -126,6 +134,8 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
     const beforeCount = lifecycleRepoMod.listChatLifecycleEventRows(
       'dev-1',
       '966500000001@s.whatsapp.net',
+      undefined,
+      connId,
     ).length;
     for (const chatJid of [
       '120363012345@g.us',
@@ -134,6 +144,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
     ]) {
       const event = lifecycleRepoMod.recordChatActionEvent({
         deviceId: 'dev-1',
+        connectionId: connId,
         chatJid,
         eventType: 'note_added',
         actorUserId: 7,
@@ -142,7 +153,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
       assert.equal(event, null, `${chatJid} must not produce an event`);
     }
     assert.equal(
-      lifecycleRepoMod.listChatLifecycleEventRows('dev-1', '966500000001@s.whatsapp.net').length,
+      lifecycleRepoMod.listChatLifecycleEventRows('dev-1', '966500000001@s.whatsapp.net', undefined, connId).length,
       beforeCount,
     );
   });
@@ -153,21 +164,22 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
       {phone: '966501111111', message: 'تذكير', scheduled_at: '2026-11-29T10:00:00Z'},
       {schedule_id: 'sch-1'},
       {id: 7, display_name: 'سارة علي'},
-      // Review fix 4: the connection is required now — this fixture DB
-      // has no registry, so the transitional '' scope is explicit here.
-      '',
+      // Review fix (phase 3, item 2): the ownership is recorded on the
+      // real connection, as in production — the old explicit '' scope
+      // only passed with FK enforcement off.
+      connId,
     );
     assert.equal(created, 'sch-1');
     assert.equal(
-      ownershipMod.getScheduleChatJid('dev-1', 'sch-1', ''),
+      ownershipMod.getScheduleChatJid('dev-1', 'sch-1', connId),
       '966501111111@s.whatsapp.net',
     );
-    ownershipMod.transferScheduleOwnership('dev-1', 'sch-1', 'sch-2', '');
+    ownershipMod.transferScheduleOwnership('dev-1', 'sch-1', 'sch-2', connId);
     assert.equal(
-      ownershipMod.getScheduleChatJid('dev-1', 'sch-2', ''),
+      ownershipMod.getScheduleChatJid('dev-1', 'sch-2', connId),
       '966501111111@s.whatsapp.net',
     );
-    assert.equal(ownershipMod.getScheduleChatJid('dev-1', 'sch-1', ''), null);
+    assert.equal(ownershipMod.getScheduleChatJid('dev-1', 'sch-1', connId), null);
   });
 
   it('records message_edited once per real edit and ignores replays', () => {
@@ -186,10 +198,11 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId: connId});
     const editedEvent = (body: string) => ({
       code: 'MESSAGE_EDITED',
       message: '',
+      connection_id: connId,
       result: {
         original_message_id: 'm-1',
         chat_id: jid,
@@ -202,13 +215,13 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
     });
     const countEdits = () =>
       lifecycleRepoMod
-        .listChatLifecycleEventRows('dev-1', jid)
+        .listChatLifecycleEventRows('dev-1', jid, undefined, connId)
         .filter((row) => row.event_type === 'message_edited').length;
 
     syncMod.handleUpstreamGowaEvent('dev-1', editedEvent('النص المعدّل'));
     assert.equal(countEdits(), 1);
     const first = lifecycleRepoMod
-      .listChatLifecycleEventRows('dev-1', jid)
+      .listChatLifecycleEventRows('dev-1', jid, undefined, connId)
       .find((row) => row.event_type === 'message_edited');
     assert.equal(first?.actor_name, 'عميل التحرير');
 
@@ -224,6 +237,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
     syncMod.handleUpstreamGowaEvent('dev-1', {
       code: 'MESSAGE_EDITED',
       message: '',
+      connection_id: connId,
       result: {
         original_message_id: 'm-g-1',
         chat_id: '120363012345@g.us',
@@ -235,7 +249,7 @@ describe('P2-11 unit: action lifecycle events are recorded server-side', () => {
       },
     });
     assert.equal(
-      lifecycleRepoMod.listChatLifecycleEventRows('dev-1', '120363012345@g.us').length,
+      lifecycleRepoMod.listChatLifecycleEventRows('dev-1', '120363012345@g.us', undefined, connId).length,
       0,
     );
   });

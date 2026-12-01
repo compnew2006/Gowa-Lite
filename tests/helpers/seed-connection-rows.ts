@@ -13,11 +13,11 @@ import type {DatabaseSync} from 'node:sqlite';
 // test files set GOWA_LITE_DB_PATH at module top and import server
 // modules dynamically in before(). A static server import here would
 // open the default ./gowa-lite.db before the env assignment runs (that
-// exact bug polluted the repo dev DB once). The 21 names below mirror
+// exact bug polluted the repo dev DB once). The 23 names below mirror
 // DEVICE_TABLES in server/db/gateway-registry-repo.ts (the canonical
 // list); keep them in sync.
 
-// The 21 device tables (specs/binding.md) — mirror of DEVICE_TABLES.
+// The 23 device tables (specs/binding.md) — mirror of DEVICE_TABLES.
 const DEVICE_TABLES: ReadonlyArray<string> = [
   'cached_messages',
   'chat_sync_state',
@@ -40,9 +40,19 @@ const DEVICE_TABLES: ReadonlyArray<string> = [
   'pending_away_replies',
   'chat_close_ratings',
   'schedule_ownership',
+  // Task 3.2 (D5): the idempotency table carries a connection_id and is
+  // in the repo's DEVICE_TABLES.
+  'sent_message_idempotency',
+  // Task 3.3 (D6): the deletion tombstone is a device table too.
+  'deleted_chats',
 ];
 
 let closeEventSeq = 910000;
+let idempotencySeq = 1;
+// Task 3.9 (D12): seq is globally UNIQUE — the seed must use a fresh
+// value per call instead of the old hardcoded 1 (two connections
+// seeded into one DB would collide).
+let messageSeq = 1;
 
 export interface SeedOptions {
   connectionId: string;
@@ -85,8 +95,8 @@ export function seedConnectionDeviceRows(db: DatabaseSync, opts: SeedOptions): S
   db.prepare(
     `INSERT INTO cached_messages
        (connection_id, device_id, chat_jid, id, seq, cached_at, updated_at)
-     VALUES (?, ?, ?, 'm1', 1, ?, ?)`,
-  ).run(connectionId, deviceId, chatJid, now, now);
+     VALUES (?, ?, ?, 'm1', ?, ?, ?)`,
+  ).run(connectionId, deviceId, chatJid, messageSeq++, now, now);
   db.prepare(
     `INSERT INTO chat_sync_state (connection_id, device_id, chat_jid, updated_at)
      VALUES (?, ?, ?, ?)`,
@@ -167,6 +177,19 @@ export function seedConnectionDeviceRows(db: DatabaseSync, opts: SeedOptions): S
        (connection_id, schedule_id, device_id, created_by_user_id, created_at)
      VALUES (?, 'sched-1', ?, ?, ?)`,
   ).run(connectionId, deviceId, userId, iso);
+  const idempotencyKey = `seed-${connectionId}-${deviceId}-${chatJid}-${idempotencySeq}`;
+  idempotencySeq += 1;
+  db.prepare(
+    `INSERT INTO sent_message_idempotency
+       (idempotency_key, user_id, device_id, chat_jid, connection_id, kind, status, created_at, updated_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, 'text', 'sent', ?, ?, ?)`,
+  ).run(idempotencyKey, userId, deviceId, chatJid, connectionId, now, now, now + 86_400_000);
+  // Task 3.3 (D6): one tombstone row for the seeded chat.
+  db.prepare(
+    `INSERT INTO deleted_chats
+       (connection_id, device_id, chat_jid, deleted_at_ms, deleted_by_user_id, deleted_by_name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(connectionId, deviceId, chatJid, now, userId, 'Seeder', iso);
 
   return {noteId, listId, closedEventId};
 }

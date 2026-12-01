@@ -39,10 +39,12 @@ describe('Closed-chat reopen on already-cached customer message', () => {
   let unifiedMod: typeof import('../server/services/unified-chats-service.ts');
 
   let agent: ReturnType<typeof dbMod.createUser>;
+  let connId: string;
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     lifecycleRepoMod = await import('../server/db/lifecycle-repo.ts');
     messagesMod = await import('../server/db/messages-repo.ts');
@@ -50,6 +52,12 @@ describe('Closed-chat reopen on already-cached customer message', () => {
 
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
+    // Review fix (phase 3, item 2): the claim → close → reopen flow
+    // runs on a real connection with FK enforcement ON, as in
+    // production — the old whole-describe PRAGMA foreign_keys=OFF hid
+    // ''-scoped writes. The agent's bare device pair stamps to this
+    // single enabled connection.
+    connId = dbMod.createGowaConnection({name: 'Reopen GW', url: 'http://127.0.0.1:9/reopen'}).id;
     agent = dbMod.createUser({
       username: 'reopen_agent',
       display_name: 'Reopen Agent',
@@ -69,8 +77,8 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     jid: string,
     opts: {customerMsOffset: number; includeFromMeNewer?: boolean},
   ): {closedAtMs: number; customerMs: number} {
-    lifecycleMod.claimChat(agent, 'dev-1', jid);
-    const closed = lifecycleMod.closeChat(agent, 'dev-1', jid, {reason: 'Resolved'});
+    lifecycleMod.claimChat(agent, 'dev-1', jid, {connectionId: connId});
+    const closed = lifecycleMod.closeChat(agent, 'dev-1', jid, {reason: 'Resolved', connectionId: connId});
     const closedAtMs = Date.parse(closed.assignment.closed_at ?? '');
     assert.ok(Number.isFinite(closedAtMs), 'closed_at must parse');
     const customerMs = closedAtMs + opts.customerMsOffset;
@@ -106,7 +114,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
             },
           ]
         : []),
-    ]);
+    ], {connectionId: connId});
     // Watermark already advanced past the cached messages (the 29 Nov live
     // scenario: needs_catchup = 0, so the old catchup path skipped reopen).
     messagesMod.syncChatWatermarks([
@@ -115,7 +123,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
         chat_jid: jid,
         last_message_time: new Date(newestMs).toISOString(),
       },
-    ]);
+    ], {connectionId: connId});
     return {closedAtMs, customerMs};
   }
 
@@ -140,8 +148,8 @@ describe('Closed-chat reopen on already-cached customer message', () => {
             device_id: 'dev-1',
             device_display_name: 'Alpha Desk',
             device_state: 'logged_in',
-            connection_id: '',
-            connection_name: '',
+            connection_id: connId,
+            connection_name: 'Reopen GW',
           },
         ],
         devices: [
@@ -153,8 +161,8 @@ describe('Closed-chat reopen on already-cached customer message', () => {
               state: 'logged_in',
               created_at: '2026-01-01T00:00:00Z',
             },
-            connectionId: '',
-            connectionName: '',
+            connectionId: connId,
+            connectionName: 'Reopen GW',
           },
         ],
         user: agent,
@@ -168,15 +176,15 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     const {customerMs} = seedClosedChat(jid, {customerMsOffset: 60_000});
     assert.ok(customerMs > 0);
 
-    const payload = lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid);
+    const payload = lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid, {connectionId: connId});
     assert.ok(payload, 'expected a reopen payload');
     assert.equal(payload.code, 'CHAT_LIFECYCLE_UPDATED');
     assert.equal(payload.result.assignment.status, 'pending');
     assert.equal(payload.result.event?.event_type, 'reopened_by_customer');
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'pending');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'pending');
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'reopened_by_customer'),
       true,
     );
@@ -195,7 +203,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     assert.equal(payload.code, 'CHAT_LIFECYCLE_UPDATED');
     assert.equal(payload.result.assignment.status, 'pending');
     assert.equal(payload.result.event?.event_type, 'reopened_by_customer');
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'pending');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'pending');
   });
 
   it('(b) catchup leaves a closed chat closed when the newest customer message is older than closed_at', async () => {
@@ -204,10 +212,10 @@ describe('Closed-chat reopen on already-cached customer message', () => {
 
     const broadcasts = await runCatchup(jid, customerMs);
     assert.equal(broadcasts.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'closed');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'closed');
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'reopened_by_customer'),
       false,
     );
@@ -222,13 +230,13 @@ describe('Closed-chat reopen on already-cached customer message', () => {
 
     const broadcasts = await runCatchup(jid, closedAtMs + 120_000);
     assert.equal(broadcasts.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'closed');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'closed');
   });
 
   it('a pending chat is untouched by the catchup reopen', async () => {
     const jid = '966500010005@s.whatsapp.net';
-    lifecycleMod.claimChat(agent, 'dev-1', jid);
-    const released = lifecycleMod.releaseChat(agent, 'dev-1', jid);
+    lifecycleMod.claimChat(agent, 'dev-1', jid, {connectionId: connId});
+    const released = lifecycleMod.releaseChat(agent, 'dev-1', jid, {connectionId: connId});
     assert.equal(released.assignment.status, 'pending');
     const customerMs = Date.now() + 60_000;
     messagesMod.upsertCachedMessages('dev-1', jid, [
@@ -244,21 +252,21 @@ describe('Closed-chat reopen on already-cached customer message', () => {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId: connId});
     messagesMod.syncChatWatermarks([
       {
         device_id: 'dev-1',
         chat_jid: jid,
         last_message_time: new Date(customerMs).toISOString(),
       },
-    ]);
+    ], {connectionId: connId});
 
     const broadcasts = await runCatchup(jid, customerMs);
     assert.equal(broadcasts.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'pending');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'pending');
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'reopened_by_customer'),
       false,
     );
@@ -266,7 +274,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
 
   it('helper returns null for a chat with no assignment row', () => {
     assert.equal(
-      lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', '966500010099@s.whatsapp.net'),
+      lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', '966500010099@s.whatsapp.net', {connectionId: connId}),
       null,
     );
   });
@@ -276,8 +284,8 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     messages: Array<{id: string; content: string; offsetMs: number}>,
   ): {closedAtMs: number} {
     dbMod.setSetting('close_rating_enabled:dev-1', 'true');
-    lifecycleMod.claimChat(agent, 'dev-1', jid);
-    const closed = lifecycleMod.closeChat(agent, 'dev-1', jid, {reason: 'Resolved'});
+    lifecycleMod.claimChat(agent, 'dev-1', jid, {connectionId: connId});
+    const closed = lifecycleMod.closeChat(agent, 'dev-1', jid, {reason: 'Resolved', connectionId: connId});
     const closedAtMs = Date.parse(closed.assignment.closed_at ?? '');
     assert.ok(Number.isFinite(closedAtMs), 'closed_at must parse');
     assert.ok(closed.event, 'close must record an event');
@@ -291,7 +299,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
       closedAtMs,
       closedAtMs + 48 * 60 * 60 * 1000,
     );
-    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1'), true);
+    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1', connId), true);
     messagesMod.upsertCachedMessages(
       'dev-1',
       jid,
@@ -308,6 +316,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
         url: '',
         file_length: 0,
       })),
+      {connectionId: connId},
     );
     messagesMod.syncChatWatermarks([
       {
@@ -317,7 +326,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
           closedAtMs + Math.max(...messages.map((m) => m.offsetMs)),
         ).toISOString(),
       },
-    ]);
+    ], {connectionId: connId});
     return {closedAtMs};
   }
 
@@ -325,20 +334,20 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     const jid = '966500010101@s.whatsapp.net';
     seedClosedChatWithPendingRating(jid, [{id: 'm-rate-1', content: '5', offsetMs: 60_000}]);
 
-    const payload = lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid);
+    const payload = lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid, {connectionId: connId});
     assert.equal(payload, null);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'closed');
-    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1'), true);
-    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1'), false);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'closed');
+    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1', connId), true);
+    assert.equal(dbMod.hasPendingChatCloseRating(jid, 'dev-1', connId), false);
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'reopened_by_customer'),
       false,
     );
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'rating_submitted'),
       true,
     );
@@ -366,11 +375,11 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     assert.ok(reopen, 'expected a lifecycle reopen broadcast');
     assert.equal(reopen.result.assignment.status, 'pending');
     assert.equal(reopen.result.event?.event_type, 'reopened_by_customer');
-    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1'), true);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'pending');
+    assert.equal(dbMod.hasRecordedRatingReply('dev-1', jid, 'm-rate-1', connId), true);
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'pending');
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'rating_submitted'),
       true,
     );
@@ -391,15 +400,15 @@ describe('Closed-chat reopen on already-cached customer message', () => {
           url: '',
           file_length: 0,
         },
-      ]);
-      assert.equal(lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid), null);
+      ], {connectionId: connId});
+      assert.equal(lifecycleMod.evaluateCachedCustomerMessageReopen('dev-1', jid, {connectionId: connId}), null);
     }
   });
 
   it('(gap3) an open chat is untouched by the catchup reopen', async () => {
     const jid = '966500010103@s.whatsapp.net';
-    lifecycleMod.claimChat(agent, 'dev-1', jid);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'open');
+    lifecycleMod.claimChat(agent, 'dev-1', jid, {connectionId: connId});
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'open');
     const customerMs = Date.now() + 60_000;
     messagesMod.upsertCachedMessages('dev-1', jid, [
       {
@@ -414,21 +423,21 @@ describe('Closed-chat reopen on already-cached customer message', () => {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId: connId});
     messagesMod.syncChatWatermarks([
       {
         device_id: 'dev-1',
         chat_jid: jid,
         last_message_time: new Date(customerMs).toISOString(),
       },
-    ]);
+    ], {connectionId: connId});
 
     const broadcasts = await runCatchup(jid, customerMs);
     assert.equal(broadcasts.length, 0);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'open');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'open');
     assert.equal(
       lifecycleMod
-        .listChatLifecycleEvents('dev-1', jid)
+        .listChatLifecycleEvents('dev-1', jid, undefined, connId)
         .some((e) => e.event_type === 'reopened_by_customer'),
       false,
     );
@@ -440,7 +449,7 @@ describe('Closed-chat reopen on already-cached customer message', () => {
     const preClose = '966500010105@s.whatsapp.net';
     seedClosedChat(preClose, {customerMsOffset: -60_000});
     const openChat = '966500010106@s.whatsapp.net';
-    lifecycleMod.claimChat(agent, 'dev-1', openChat);
+    lifecycleMod.claimChat(agent, 'dev-1', openChat, {connectionId: connId});
     messagesMod.upsertCachedMessages('dev-1', openChat, [
       {
         id: 'm-cust-1',
@@ -454,9 +463,9 @@ describe('Closed-chat reopen on already-cached customer message', () => {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId: connId});
 
-    const found = lifecycleRepoMod.listClosedChatsWithNewerCachedCustomerMessage(['dev-1']);
+    const found = lifecycleRepoMod.listClosedChatsWithNewerCachedCustomerMessage([{connectionId: connId, deviceId: 'dev-1'}]);
     const foundJids = found.map((row) => row.chat_jid);
     // The gap2-i chat (closed, newest message is a rating reply) is a
     // legitimate scan candidate — the helper, not the scan, excludes ratings.

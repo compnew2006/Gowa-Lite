@@ -30,6 +30,7 @@ type LifecycleModule = typeof import('../server/services/chat-lifecycle.ts');
 let dbMod: DbModule;
 let wsBridgeMod: WsBridgeModule;
 let lifecycleMod: LifecycleModule;
+let connId: string;
 
 const jid = '201000000001@s.whatsapp.net';
 const otherJid = '201000000002@s.whatsapp.net';
@@ -92,8 +93,13 @@ async function connectClient(port: number, user: {id: number}): Promise<TestClie
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   wsBridgeMod = await import('../server/ws-bridge.ts');
   lifecycleMod = await import('../server/services/chat-lifecycle.ts');
+  // Review fix (phase 3, item 2): agents, claims and the relayed event
+  // run on a real connection with FK enforcement ON, as in production —
+  // the old whole-file PRAGMA foreign_keys=OFF hid ''-scoped writes.
+  connId = dbMod.createGowaConnection({name: 'Presence GW', url: 'http://127.0.0.1:9/presence'}).id;
 });
 
 after(() => {
@@ -448,7 +454,7 @@ describe('presence over the WS bridge (first bidirectional channel)', () => {
           url: '',
           file_length: 0,
         },
-      } as never);
+      } as never, connId);
       await sleep(300);
       const messageFrames = clientB.frames.filter((f) => f.code === 'MESSAGE_RECEIVED');
       assert.equal(messageFrames.length, 1, 'live messages still flow while a viewer is present');
@@ -477,7 +483,7 @@ describe('warning only (decision 7): presence never blocks claim or send', () =>
       userId: viewer.id, displayName: 'أحمد المشاهد', deviceId: 'dev-1', chatJid: jid, connectionId: 'c-k',
     });
     assert.equal(getChatViewers(registry, 'dev-1', jid).length, 1);
-    const {assignment} = lifecycleMod.claimChat(claimer as never, 'dev-1', jid, {cachedTitle: 'عميل الحضور'});
+    const {assignment} = lifecycleMod.claimChat(claimer as never, 'dev-1', jid, {cachedTitle: 'عميل الحضور', connectionId: connId});
     assert.equal(assignment.status, 'open');
     assert.equal(assignment.assigned_user_id, claimer.id);
   });
@@ -490,7 +496,7 @@ describe('warning only (decision 7): presence never blocks claim or send', () =>
       userId: viewer.id, displayName: 'أحمد المشاهد 2', deviceId: 'dev-1', chatJid: otherJid, connectionId: 'c-m',
     });
     assert.equal(getChatViewers(registry, 'dev-1', otherJid).length, 1);
-    const {assignment} = lifecycleMod.enforceInboxPolicyBeforeSend(sender as never, 'dev-1', otherJid);
+    const {assignment} = lifecycleMod.enforceInboxPolicyBeforeSend(sender as never, 'dev-1', otherJid, undefined, connId);
     assert.ok(assignment, 'send policy must not throw while a viewer is present');
   });
 });

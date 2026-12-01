@@ -118,10 +118,16 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
 
   let dbMod: DbModule;
   let chatSyncMod: ChatSyncModule;
+  let connId: string;
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     chatSyncMod = await import('../server/services/chat-sync.ts');
+    // Review fix (phase 3, item 2): the ingested events land on a real
+    // connection with FK enforcement ON, as in production — the old
+    // whole-describe PRAGMA foreign_keys=OFF hid ''-scoped writes.
+    connId = dbMod.createGowaConnection({name: 'Is From Me GW', url: 'http://127.0.0.1:9/is-from-me'}).id;
   });
 
   after(() => {
@@ -144,6 +150,7 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
       {
         code: 'MESSAGE_RECEIVED',
         message: 'ok',
+        connection_id: connId,
         result: {
           id,
           chat_jid: CUSTOMER_JID,
@@ -161,21 +168,21 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
 
   it('stores an own message as outgoing when the gateway omits both flags', () => {
     receive('ws-own-noflag', DEVICE_JID);
-    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-own-noflag');
+    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-own-noflag', connId);
     assert.ok(cached, 'message should be cached');
     assert.equal(cached!.is_from_me, true);
   });
 
   it('stores a foreign message as incoming when the gateway omits both flags', () => {
     receive('ws-in-noflag', CUSTOMER_JID);
-    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-in-noflag');
+    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-in-noflag', connId);
     assert.ok(cached, 'message should be cached');
     assert.equal(cached!.is_from_me, false);
   });
 
   it('keeps an explicit true flag for a locally cached send (sender_jid "me")', () => {
     receive('ws-own-flag', 'me@s.whatsapp.net', {is_from_me: true});
-    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-own-flag');
+    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-own-flag', connId);
     assert.ok(cached, 'message should be cached');
     assert.equal(cached!.is_from_me, true);
   });
@@ -187,6 +194,7 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
       {
         code: 'MESSAGE_EDITED',
         message: 'ok',
+        connection_id: connId,
         result: {
           original_message_id: 'ws-edit-own',
           chat_jid: CUSTOMER_JID,
@@ -199,7 +207,7 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
       undefined,
       DEVICE_JID,
     );
-    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-edit-own');
+    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-edit-own', connId);
     assert.ok(cached, 'message should be cached');
     assert.equal(cached!.is_from_me, true);
     assert.equal(cached!.content, 'edited body');
@@ -212,6 +220,7 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
     chatSyncMod.handleUpstreamGowaEvent(DEVICE_ID, {
       code: 'MESSAGE_RECEIVED',
       message: 'ok',
+      connection_id: connId,
       result: {
         id: 'ws-unknown-device',
         chat_jid: CUSTOMER_JID,
@@ -220,7 +229,7 @@ describe('Phase 3 Path E — WS ingest derives is_from_me from sender_jid', () =
         timestamp: '2026-11-28T12:00:00.000Z',
       },
     });
-    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-unknown-device');
+    const cached = dbMod.getCachedMessage(DEVICE_ID, CUSTOMER_JID, 'ws-unknown-device', connId);
     assert.ok(cached, 'message should be cached');
     assert.equal(cached!.is_from_me, false);
   });

@@ -154,6 +154,7 @@ describe('multi-gateway-ws (phase 4)', () => {
     pair = await startMockGowaPair();
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     wsMod = await import('../server/ws-bridge.ts');
     ({findEventDevice} = await import('../server/ws-bridge/event-routing.ts'));
     ({hasDeviceAccess} = await import('../server/rbac.ts'));

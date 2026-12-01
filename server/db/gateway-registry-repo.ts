@@ -93,6 +93,17 @@ export const DEVICE_TABLES: ReadonlyArray<{table: string; category: 'a' | 'b' | 
   {table: 'pending_away_replies', category: 'b'},
   {table: 'chat_close_ratings', category: 'b'},
   {table: 'schedule_ownership', category: 'c'},
+  // Task 3.3 (D6, decision ز): category 'b' (PK is the chat triple, not
+  // connection-scoped). Tombstones are purged with their connection,
+  // stamped by the backfill and constrained by the FK migration like
+  // the other device tables.
+  {table: 'deleted_chats', category: 'b'},
+  // Task 3.2 (D5): category 'b' (PK is idempotency_key, not
+  // connection-scoped). Added by the phase-0 DDL after the live DB was
+  // created, so it never went through the phase-0 migration — but it
+  // carries a connection_id and must be covered by the purge, the
+  // backfill counts and the FK migration exactly like the other tables.
+  {table: 'sent_message_idempotency', category: 'b'},
 ];
 
 interface GowaConnectionRow {

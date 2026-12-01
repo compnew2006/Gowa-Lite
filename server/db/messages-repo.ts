@@ -1,5 +1,5 @@
-import {getChatDeviceState} from './chat-states-repo.ts';
-import {db, parseTimestampMs, queryAll, queryOne} from './connection.ts';
+import {getChatDeviceState, getDeletedChat} from './chat-states-repo.ts';
+import {db, parseTimestampMs, queryAll, queryOne, withImmediateTransaction} from './connection.ts';
 
 // =========================================================================
 // Cached Messages, Revocation Preservation & Per-User Isolated Unread Counts
@@ -137,6 +137,19 @@ interface CachedMessageRow {
   updated_at: number;
 }
 
+/**
+ * Task 3.9 (D12): the next global message sequence. MUST be called
+ * inside an immediate transaction (see upsertCachedMessages): the
+ * write lock is then already held, so a second writer blocks on
+ * BEGIN IMMEDIATE until this transaction commits and cannot compute
+ * the same MAX. Called before the lock, two writers could both read
+ * the same MAX and insert the same seq.
+ *
+ * Honest scope: that race cannot happen in the current single-process
+ * deployment — every writer is synchronous, so no second writer can
+ * interleave between the MAX and the INSERT. The UNIQUE(seq) index is
+ * defense in depth for a second process or an async rewrite.
+ */
 function nextMessageSeq(): number {
   const row = queryOne<{max_seq: number | null}>('SELECT MAX(seq) AS max_seq FROM cached_messages');
   return (row?.max_seq ?? 0) + 1;
@@ -215,7 +228,6 @@ export function upsertCachedMessages(
   const connectionId = options?.connectionId ?? '';
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  let seqCursor = nextMessageSeq();
 
   const selectStmt = db.prepare(
     `SELECT ${CACHED_MESSAGE_COLUMNS} FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ?`,
@@ -253,8 +265,13 @@ export function upsertCachedMessages(
   `);
 
   let persistedAny = false;
-  db.exec('BEGIN');
-  try {
+  // Task 3.7 (D8): an immediate transaction (re-entrant — nested use
+  // becomes a SAVEPOINT) so this composes inside the send / inbound
+  // atomic blocks instead of owning a deferred BEGIN.
+  withImmediateTransaction(() => {
+    // Task 3.9 (D12): the MAX is computed here, after the write lock
+    // is acquired — see nextMessageSeq().
+    let seqCursor = nextMessageSeq();
     for (const msg of messages) {
       if (!msg.id) continue;
       persistedAny = true;
@@ -370,24 +387,36 @@ export function upsertCachedMessages(
           updated_at = excluded.updated_at
       `).run(connectionId, deviceId, chatJid, nowMs);
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 }
 
 export function markCachedMessageRevoked(
   deviceId: string,
   messageId: string,
-  {chatJid, revokedBy, revokedAt = new Date().toISOString(), connectionId = ''}: {chatJid: string; revokedBy?: string; revokedAt?: string; connectionId?: string},
+  {chatJid, revokedBy, revokedAt, connectionId = ''}: {chatJid: string; revokedBy?: string; revokedAt?: string; connectionId?: string},
 ): void {
   if (!deviceId || !chatJid || !messageId) return;
+  // Review fix (phase 3): a late revoke for a deleted chat is dropped
+  // before the UPDATE — when it hits no row the fallback upsert below
+  // would recreate the message as a revoked stub and resurrect the
+  // chat. Same rule as the inbound guard: timestamp <= deleted_at_ms.
+  //
+  // Review fix (phase 3, re-review): the "now" default used to be
+  // applied HERE, in the parameter list — before this guard. The
+  // self-revoke API path passes no revokedAt at all, so every such
+  // revoke was stamped "now" and always passed the guard, and the
+  // fallback upsert recreated the deleted chat as a revoked stub. An
+  // unparseable timestamp (parseTimestampMs is 0 for it) is treated as
+  // late when a tombstone exists; "now" is filled in only after the
+  // guard passes, below.
+  const tombstone = getDeletedChat(connectionId, deviceId, chatJid);
+  if (tombstone && parseTimestampMs(revokedAt) <= tombstone.deleted_at_ms) return;
+  const effectiveRevokedAt = revokedAt || new Date().toISOString();
   const updated = db.prepare(
     `UPDATE cached_messages SET is_revoked = 1,
        revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?), updated_at = ?
      WHERE connection_id = ? AND device_id = ? AND chat_jid = ? AND id = ?`,
-  ).run(revokedAt, revokedBy || null, Date.now(), connectionId, deviceId, chatJid, messageId);
+  ).run(effectiveRevokedAt, revokedBy || null, Date.now(), connectionId, deviceId, chatJid, messageId);
   if (updated.changes) return;
 
   upsertCachedMessages(deviceId, chatJid, [{
@@ -395,14 +424,14 @@ export function markCachedMessageRevoked(
     chat_jid: chatJid,
     sender_jid: revokedBy || '',
     content: '',
-    timestamp: revokedAt,
+    timestamp: effectiveRevokedAt,
     is_from_me: false,
     media_type: '',
     filename: '',
     url: '',
     file_length: 0,
     is_revoked: true,
-    revoked_at: revokedAt,
+    revoked_at: effectiveRevokedAt,
     revoked_by: revokedBy,
   }], {connectionId});
 }
@@ -604,12 +633,15 @@ export {
   getLastMessagePreviews,
   getUnreadCountsForUser,
   listCachedCustomerMessagesSince,
+  listCachedCustomerMessagesSinceMany,
   listPendingCatchupChats,
   markChatReadForUser,
   markChatUnreadForUser,
   setChatMessagePresence,
   syncChatWatermarks,
   type CachedCustomerMessageRow,
+  type CachedCustomerMessagesSinceRow,
+  type CachedCustomerMessagesSinceTarget,
   type LastMessagePreview,
   type PendingCatchupChat,
 } from './messages-read-repo.ts';

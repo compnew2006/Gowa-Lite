@@ -256,7 +256,11 @@ export async function resolveAndCacheAvatar(
 ): Promise<CachedAvatarRow | null> {
   // Phase 3: same routing as the media functions above.
   const routingConnectionId = connectionId || resolveRoutingConnectionId(deviceId);
-  const cached = getCachedAvatar(deviceId, jid);
+  // Task 3.2 (D5): the avatar cache lives on the same connection scope
+  // as the fetch — upserting with the '' default would fail the
+  // contact_avatars connection FK, turning the expected 204 (SSRF
+  // filtered CDN / no avatar) into a 500.
+  const cached = getCachedAvatar(deviceId, jid, routingConnectionId);
   if (!force && cached) {
     const age = Date.now() - cached.updated_at;
     if (
@@ -293,6 +297,7 @@ export async function resolveAndCacheAvatar(
             imageBlob: null,
             contentType: '',
             status: 'none',
+            connectionId: routingConnectionId,
           });
           return null;
         }
@@ -305,6 +310,7 @@ export async function resolveAndCacheAvatar(
           imageBlob: downloaded.buffer,
           contentType: downloaded.contentType,
           status: 'ok',
+          connectionId: routingConnectionId,
         });
         return {
           device_id: deviceId,
@@ -327,6 +333,7 @@ export async function resolveAndCacheAvatar(
             imageBlob: null,
             contentType: '',
             status: 'none',
+            connectionId: routingConnectionId,
           });
           return null;
         }

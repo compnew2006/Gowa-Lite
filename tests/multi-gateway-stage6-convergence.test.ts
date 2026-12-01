@@ -99,6 +99,7 @@ describe('multi-gateway-stage6-convergence', () => {
     pair = await startMockGowaPair();
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const deviceRoutes = await import('../server/routes/devices.ts');
     const inboxRoutes = await import('../server/routes/unified-inbox.ts');
     const gatewayRoutes = await import('../server/routes/gateway-connections.ts');
@@ -1014,21 +1015,26 @@ describe('multi-gateway-stage6-convergence', () => {
       .get(connAId, 'd1', LIFECYCLE_JID) as {status: string} | undefined;
     assert.equal(rowA, undefined, 'no assignment row may land under A');
 
-    // An unbound device: the strict resolver writes under '' (the
-    // transitional scope), never under a guessed real connection.
+    // Task 3.2 (D5): an unbound device is known nowhere, so there is no
+    // scope to write under — the claim fails closed with 404 instead of
+    // landing under the transitional scope. The old '' landing was only
+    // possible before the connection FK; the FK refuses new '' rows, so
+    // the resolver now throws DEVICE_CONNECTION_UNKNOWN (two enabled
+    // connections here, so the first-use exception does not apply).
     const ghostClaim = await api(
       `/api/unified/chats/ghost-unknown/${encodeURIComponent(LIFECYCLE_JID)}/claim`,
       'POST',
       {},
       adminToken,
     );
-    assert.equal(ghostClaim.status, 200, JSON.stringify(ghostClaim.json));
+    assert.equal(ghostClaim.status, 404, JSON.stringify(ghostClaim.json));
+    assert.equal(ghostClaim.json.code, 'DEVICE_CONNECTION_UNKNOWN');
     const ghostEmpty = dbMod.db
       .prepare(
         'SELECT status FROM chat_assignments WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
       )
       .get('', 'ghost-unknown', LIFECYCLE_JID) as {status: string} | undefined;
-    assert.equal(ghostEmpty?.status, 'open', 'unbound claim must land under the transitional scope');
+    assert.equal(ghostEmpty, undefined, 'no assignment row may land under the transitional scope');
     const ghostA = dbMod.db
       .prepare(
         'SELECT status FROM chat_assignments WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',

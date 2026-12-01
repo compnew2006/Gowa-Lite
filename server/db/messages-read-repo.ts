@@ -1,6 +1,7 @@
 import type {SQLInputValue} from 'node:sqlite';
 import type {PublicUser} from './auth-repo.ts';
-import {db, parseTimestampMs, queryAll, queryOne} from './connection.ts';
+import {getDeletedChat} from './chat-states-repo.ts';
+import {db, parseTimestampMs, queryAll, queryOne, withImmediateTransaction} from './connection.ts';
 import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {
   isScopedChatRefList,
@@ -41,12 +42,48 @@ export function syncChatWatermarks(
   );
   const hasBaselineSync = (baselineRow?.has_rows ?? 0) > 0;
 
-  const selectSync = db.prepare(
-    'SELECT last_message_ms, needs_catchup, catchup_prev_ms, has_messages FROM chat_sync_state WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+  // Task 3.6 (D10): the sync row and the latest cached message are
+  // fetched for the WHOLE chat set in two queries (one IN fetch, one
+  // grouped MAX) instead of two SELECTs per chat. The loop below is
+  // unchanged apart from reading the maps; upserts stay per changed
+  // chat (writes, not the N+1 read problem).
+  const tripleGroups = chats.map(() => '(?, ?, ?)').join(', ');
+  const tripleParams: SQLInputValue[] = [];
+  for (const chat of chats) tripleParams.push(connectionId, chat.device_id, chat.chat_jid);
+  const syncRows = queryAll<{
+    connection_id: string;
+    device_id: string;
+    chat_jid: string;
+    last_message_ms: number;
+    needs_catchup: number;
+    catchup_prev_ms: number;
+    has_messages: number | null;
+  }>(
+    `SELECT connection_id, device_id, chat_jid, last_message_ms, needs_catchup, catchup_prev_ms, has_messages
+     FROM chat_sync_state
+     WHERE (connection_id, device_id, chat_jid) IN (${tripleGroups})`,
+    ...tripleParams,
   );
-  const selectLatestCached = db.prepare(
-    'SELECT COALESCE(MAX(timestamp_ms), 0) AS max_ts FROM cached_messages WHERE connection_id = ? AND device_id = ? AND chat_jid = ?',
+  const syncByKey = new Map<string, (typeof syncRows)[number]>();
+  for (const row of syncRows) {
+    syncByKey.set(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), row);
+  }
+  const maxRows = queryAll<{
+    connection_id: string;
+    device_id: string;
+    chat_jid: string;
+    max_ts: number;
+  }>(
+    `SELECT connection_id, device_id, chat_jid, MAX(timestamp_ms) AS max_ts
+     FROM cached_messages
+     WHERE (connection_id, device_id, chat_jid) IN (${tripleGroups})
+     GROUP BY connection_id, device_id, chat_jid`,
+    ...tripleParams,
   );
+  const maxByKey = new Map<string, number>();
+  for (const row of maxRows) {
+    maxByKey.set(scopedChatKey(row.connection_id, row.device_id, row.chat_jid), row.max_ts);
+  }
   const upsertSync = db.prepare(`
     INSERT INTO chat_sync_state (
       connection_id, device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at
@@ -61,23 +98,21 @@ export function syncChatWatermarks(
       updated_at = excluded.updated_at
   `);
 
-  db.exec('BEGIN');
-  try {
+  // Task 3.7 (D8): an immediate transaction (re-entrant — nested use
+  // becomes a SAVEPOINT) so this composes inside the inbound atomic
+  // block instead of owning a deferred BEGIN.
+  withImmediateTransaction(() => {
     for (const chat of chats) {
       const nextMs = parseTimestampMs(chat.last_message_time);
       if (nextMs <= 0) continue;
-      const existing = selectSync.get(connectionId, chat.device_id, chat.chat_jid) as
-        | {last_message_ms: number; needs_catchup: number; catchup_prev_ms: number; has_messages: number | null}
-        | undefined;
+      const key = scopedChatKey(connectionId, chat.device_id, chat.chat_jid);
+      const existing = syncByKey.get(key);
 
       if (!existing) {
         const isRecentNewChat = hasBaselineSync && nextMs >= nowMs - newChatWindowMs;
-        const latestCached = isRecentNewChat
-          ? (selectLatestCached.get(connectionId, chat.device_id, chat.chat_jid) as {max_ts: number})
-          : null;
-        const shouldCatchupNew =
-          isRecentNewChat && (latestCached?.max_ts ?? 0) < nextMs - 1000;
-        const initialHasMessages = (latestCached?.max_ts ?? 0) > 0 ? 1 : null;
+        const latestTs = isRecentNewChat ? (maxByKey.get(key) ?? 0) : 0;
+        const shouldCatchupNew = isRecentNewChat && latestTs < nextMs - 1000;
+        const initialHasMessages = latestTs > 0 ? 1 : null;
         upsertSync.run(
           connectionId,
           chat.device_id,
@@ -93,10 +128,8 @@ export function syncChatWatermarks(
       }
 
       if (nextMs > existing.last_message_ms + 500) {
-        const latestCached = selectLatestCached.get(connectionId, chat.device_id, chat.chat_jid) as {
-          max_ts: number;
-        };
-        const missingLatest = (latestCached?.max_ts ?? 0) < nextMs - 1000;
+        const latestTs = maxByKey.get(key) ?? 0;
+        const missingLatest = latestTs < nextMs - 1000;
         const nextNeedsCatchup = missingLatest || existing.needs_catchup === 1 ? 1 : 0;
         const nextPrevMs =
           existing.needs_catchup === 1 && existing.catchup_prev_ms > 0
@@ -105,7 +138,7 @@ export function syncChatWatermarks(
               ? existing.last_message_ms
               : 0;
         const nextHasMessages =
-          (latestCached?.max_ts ?? 0) > 0
+          latestTs > 0
             ? 1
             : existing.has_messages === 1
               ? 1
@@ -124,11 +157,7 @@ export function syncChatWatermarks(
         );
       }
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   return listPendingCatchupChats();
 }
@@ -187,6 +216,81 @@ export function listCachedCustomerMessagesSince(
   );
 }
 
+export interface CachedCustomerMessagesSinceTarget {
+  connectionId: string;
+  deviceId: string;
+  chatJid: string;
+  /** Per-chat floor: only messages at/after this timestamp count. */
+  sinceMs: number;
+  /** Order of this scope for the caller (first scope wins on dedup). */
+  scopeOrder: number;
+  /** Order of the chat in the caller's list (result grouping). */
+  chatOrder: number;
+}
+
+export interface CachedCustomerMessagesSinceRow extends CachedCustomerMessageRow {
+  connection_id: string;
+  device_id: string;
+  chat_jid: string;
+  scope_order: number;
+  chat_order: number;
+}
+
+/**
+ * Task 3.6 (D10) — batched `listCachedCustomerMessagesSince`: one query
+ * for many (chat, scope) targets, each with its own floor. The window
+ * function caps each (connection, device, chat, scope) partition at 50
+ * rows oldest-first — exactly what the per-scope call returns — so
+ * callers can dedup by message id (first scope wins) and process each
+ * chat exactly as the single-chat path does.
+ *
+ * Review fix (phase 3, item 5): the partition MUST include the scope
+ * (scope_order) — without it, two targets over the same connection
+ * shared one 50-row window and the chat returned 50 rows in total
+ * instead of 50 per scope.
+ */
+export function listCachedCustomerMessagesSinceMany(
+  targets: CachedCustomerMessagesSinceTarget[],
+  limitPerTarget = 50,
+): CachedCustomerMessagesSinceRow[] {
+  if (targets.length === 0) return [];
+  const safeLimit = Math.max(1, Math.min(limitPerTarget, 100));
+  const values = targets.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+  const params: SQLInputValue[] = [];
+  for (const t of targets) {
+    params.push(t.connectionId, t.deviceId, t.chatJid, t.sinceMs, t.scopeOrder, t.chatOrder);
+  }
+  const rows = queryAll<CachedCustomerMessagesSinceRow & {rn: number}>(
+    `WITH targets(connection_id, device_id, chat_jid, floor_ms, scope_order, chat_order) AS (
+       VALUES ${values}
+     ),
+     ranked AS (
+       SELECT m.connection_id, m.device_id, m.chat_jid, m.id, m.content, m.media_type,
+              m.timestamp_ms, m.context_metadata, m.sender_display_name,
+              t.scope_order, t.chat_order,
+              ROW_NUMBER() OVER (
+                PARTITION BY m.connection_id, m.device_id, m.chat_jid, t.scope_order
+                ORDER BY m.timestamp_ms ASC, m.id ASC
+              ) AS rn
+       FROM cached_messages m
+       JOIN targets t
+         ON m.connection_id = t.connection_id
+        AND m.device_id = t.device_id
+        AND m.chat_jid = t.chat_jid
+        AND m.timestamp_ms >= t.floor_ms
+       WHERE m.is_from_me = 0
+     )
+     SELECT connection_id, device_id, chat_jid, id, content, media_type, timestamp_ms,
+            context_metadata, sender_display_name, scope_order, chat_order
+     FROM ranked
+     WHERE rn <= ?
+     ORDER BY chat_order ASC, scope_order ASC, timestamp_ms ASC, id ASC`,
+    ...params,
+    safeLimit,
+  );
+  return rows;
+}
+
 export function clearChatCatchup(deviceId: string, chatJid: string, connectionId = ''): void {
   db.prepare(
     `UPDATE chat_sync_state
@@ -206,6 +310,19 @@ export function setChatMessagePresence(
   const nowMs = Date.now();
   const nextTime = lastMessageTime?.trim() || '';
   const nextMs = nextTime ? parseTimestampMs(nextTime) : 0;
+  // Review fix (phase 3, re-review): opening a deleted chat must not
+  // recreate its chat_sync_state row. The merge itself is safe — it
+  // filters pre-deletion messages through cleared_before_ms — but this
+  // presence upsert ran unguarded, so a stale tab refetching the chat
+  // (or any direct fetch by JID, which checks permissions only) wrote
+  // a {has_messages: 1, last_message_ms: <pre-deletion>} row for a
+  // chat the list still hides. The guard sits here, not at one call
+  // site, so the catch-up and enrichment callers are covered too. A
+  // genuinely new message (after the deletion) passes: its timestamp
+  // is newer than deleted_at_ms. No timestamp cannot prove newness
+  // (nextMs is 0) and is dropped as well.
+  const tombstone = getDeletedChat(connectionId, deviceId, chatJid);
+  if (tombstone && nextMs <= tombstone.deleted_at_ms) return;
   db.prepare(`
     INSERT INTO chat_sync_state (
       connection_id, device_id, chat_jid, last_message_time, last_message_ms, needs_catchup, catchup_prev_ms, has_messages, updated_at

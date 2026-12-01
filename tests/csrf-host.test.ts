@@ -45,6 +45,7 @@ describe('csrf-host (S9)', () => {
   before(async () => {
     secMod = await import('../server/security.ts');
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const authMiddleware = await import('../server/middleware/auth.ts');
 
     const admin = dbMod.createUser({

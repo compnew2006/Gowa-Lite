@@ -114,13 +114,31 @@ async function setupBridge() {
     {id: 'dev-1', jid: OWN_JID, state: 'logged_in', created_at: '2026-11-28T00:00:00Z'},
   ];
   userCounter += 1;
+  // Task 3.2 (D5): the agent is created with bare device ids
+  // ('dev-unknown' is deliberately unknown). Review fix (phase 3,
+  // item 3): createUser with bare devices and NO enabled connection
+  // now fails with a clear 400 — so the user is created without
+  // devices and the legacy ('', device) pairs are seeded directly.
+  // The relay assertions do not depend on the stored pairs, and this
+  // keeps the file hermetic: NO connection row may exist here, or
+  // the reconcile control below would route through the registry
+  // instead of the legacy GOWA_URL path it pins.
   const agent = dbMod.createUser({
     username: `relay_agent_${userCounter}`,
     display_name: 'Relay Agent',
     role: 'admin',
-    password: 'RelayTestPass123!',
-    allowed_device_ids: ['dev-1', 'dev-unknown'],
+      password: 'RelayTestPass123!',
   });
+  dbMod.db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    const insertAccess = dbMod.db.prepare(
+      'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+    );
+    insertAccess.run(agent.id, '', 'dev-1');
+    insertAccess.run(agent.id, '', 'dev-unknown');
+  } finally {
+    dbMod.db.exec('PRAGMA foreign_keys = ON');
+  }
   const ticket = wsBridgeMod.issueWsTicket(agent, dbMod.createSession(agent.id));
   const clientWs = new WebSocket(`ws://127.0.0.1:${port}/ws?ticket=${ticket}`);
   const frames: Array<{code: string; result?: {events?: Array<{result?: Record<string, unknown>}>}}> = [];
@@ -167,6 +185,7 @@ async function relayAndReadResult(
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   wsBridgeMod = await import('../server/ws-bridge.ts');
 });
 

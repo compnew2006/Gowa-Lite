@@ -208,6 +208,52 @@ export function readChatAssignmentRowWithFallback(
   return readChatAssignmentRow(deviceId, chatJid, '');
 }
 
+/**
+ * Task 3.6 (D10) — batched `readChatAssignmentRowWithFallback`: one
+ * query for many chats, with the SAME unconditional exact-then-''
+ * fallback the single-chat version applies. (Unlike
+ * `getChatLifecycleMap`, the '' fallback here is not restricted to the
+ * first enabled connection — a '' row is legacy state that can shadow
+ * any connection.) Keys are the REQUESTED scoped triples.
+ */
+export function readChatAssignmentRowsWithFallback(
+  chats: Array<{connection_id?: string; device_id: string; chat_jid: string}>,
+): Map<string, ChatAssignmentInfo> {
+  const out = new Map<string, ChatAssignmentInfo>();
+  if (chats.length === 0) return out;
+  const seen = new Set<string>();
+  const groups: string[] = [];
+  const params: Array<string> = [];
+  for (const chat of chats) {
+    const conn = chat.connection_id ?? '';
+    for (const tripleConn of [conn, '']) {
+      const key = scopedChatKey(tripleConn, chat.device_id, chat.chat_jid);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      groups.push('(?, ?, ?)');
+      params.push(tripleConn, chat.device_id, chat.chat_jid);
+    }
+  }
+  const rows = queryAll<AssignmentJoinRow>(
+    `${ASSIGNMENT_SELECT_SQL} WHERE (ca.connection_id, ca.device_id, ca.chat_jid) IN (${groups.join(', ')})`,
+    ...params,
+  );
+  for (const row of rows) {
+    if (!row.connection_id) continue;
+    const key = scopedChatKey(row.connection_id, row.device_id, row.chat_jid);
+    if (!out.has(key)) out.set(key, hydrateAssignmentRow(row));
+  }
+  for (const row of rows) {
+    if (row.connection_id) continue;
+    for (const chat of chats) {
+      if (chat.device_id !== row.device_id || chat.chat_jid !== row.chat_jid) continue;
+      const key = scopedChatKey(chat.connection_id ?? '', chat.device_id, chat.chat_jid);
+      if (!out.has(key)) out.set(key, hydrateAssignmentRow(row));
+    }
+  }
+  return out;
+}
+
 export interface ClosedChatReopenCandidate {
   connection_id: string;
   device_id: string;

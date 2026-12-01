@@ -26,6 +26,7 @@ describe('gateway-registry', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
   });
 
   after(() => {
@@ -236,7 +237,7 @@ describe('gateway-registry', () => {
     assert.equal(dbMod.getAccountAlias('d1', connB.id), 'Line B');
   });
 
-  it('deletes a connection and purges all its orphan rows in the 21 tables', () => {
+  it('deletes a connection and purges all its orphan rows in the 23 tables', () => {
     const admin = dbMod.listUsers().find((u) => u.username === 'regadmin')!;
     const doomed = dbMod.createGowaConnection({name: 'Doomed', url: 'http://127.0.0.1:19011'});
     const kept = dbMod.createGowaConnection({name: 'Kept', url: 'http://127.0.0.1:19012'});
@@ -252,7 +253,7 @@ describe('gateway-registry', () => {
     const after = countConnectionRows(dbMod.db, doomed.id);
     assert.ok(
       Object.values(after).every((n) => n === 0),
-      `orphan rows must be zero in all 21 tables, got ${JSON.stringify(after)}`,
+      `orphan rows must be zero in all 23 tables, got ${JSON.stringify(after)}`,
     );
     assert.equal(dbMod.getAccountAlias('d1', doomed.id), '');
     const keptCounts = countConnectionRows(dbMod.db, kept.id);

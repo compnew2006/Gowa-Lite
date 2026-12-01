@@ -154,6 +154,10 @@ it('counts seeded chats, closes and messages for the current Riyadh day', async 
   const yesterday = startMs - 60 * 60 * 1000;
   const seed = new DatabaseSync(join(folder, 'fixture.db'));
   try {
+    // Task 3.2 (D5): this fixture seeds legacy ''-scoped rows directly
+    // (the analytics reads resolve them), which the connection FK now
+    // refuses — seed with enforcement off, exactly as a pre-FK DB looks.
+    seed.exec('PRAGMA foreign_keys = OFF');
     seed
       .prepare(
         `INSERT INTO chat_assignments
@@ -184,6 +188,7 @@ it('counts seeded chats, closes and messages for the current Riyadh day', async 
     insertMessage.run('m2', 2, today, 0);
     insertMessage.run('m3', 3, today, 1);
     insertMessage.run('m4', 4, yesterday, 0);
+    seed.exec('PRAGMA foreign_keys = ON');
   } finally {
     seed.close();
   }

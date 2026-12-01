@@ -409,21 +409,35 @@ export function resolveSendConnectionId(
  * under a guessed scope. Explicit connectionId is strict (404 when the
  * device is unknown on it).
  *
- * Review fix 9 — DOCUMENTED EXCEPTION (no throw) for a device with no
- * local rows at all: it writes under '' (the transitional scope). The
- * justification, pinned by the suite: first-use devices are gateway-
- * real but locally unrecorded — a fresh device has no alias, assignment
- * or sync row until it is used, so business-hours defaults for a new
- * device, notes on a fresh chat, a lifecycle claim, and the assign-chat
- * setup all legitimately arrive with zero local rows (see
- * resolveRoutingConnectionId's deviation note, and the stage-6 F3 test
- * "unbound writes land under the transitional scope"). The gateway is
- * the authority for whether such a device exists; '' is not a guess at
- * a gateway, it is the pre-migration single-gateway scope, and the
- * backfill stamps those rows to the migrated connection. Callers that
- * MUST fail closed on an unknown device — sends — do not use this
- * resolver: they use resolveSendConnectionId, which consults the live
- * per-connection device index and 404s when the device is nowhere.
+ * Contract (review fix, phase 3, item 7 — the old header still claimed
+ * a device with no local rows "writes under ''", which is no longer
+ * true since Task 3.2 (D5) added the connection FK):
+ *
+ * - Explicit connectionId given → `resolveDeviceConnection` (404
+ *   DEVICE_CONNECTION_UNKNOWN when the device is unknown on it).
+ * - No connection given, device known on exactly one REAL connection
+ *   → that connection.
+ * - No connection given, device known on 2+ real connections → 400
+ *   DEVICE_CONNECTION_AMBIGUOUS.
+ * - No connection given, device known nowhere:
+ *   - a legacy '' row exists for it → '' (the backfill stamps those
+ *     rows to the migrated connection; a WRITE under '' fails loudly
+ *     via the FK — that is the backfill's job, not this resolver's);
+ *   - otherwise, exactly one ENABLED connection → it (first-use
+ *     exception: a fresh device is gateway-real but locally
+ *     unrecorded — business-hours defaults for a new device, notes on
+ *     a fresh chat, a lifecycle claim, and the assign-chat setup all
+ *     legitimately arrive with zero local rows);
+ *   - otherwise, 2+ enabled connections → 404
+ *     DEVICE_CONNECTION_UNKNOWN (the caller must name one);
+ *   - otherwise, ZERO connections at all → '' so reads (notes,
+ *     lifecycle) keep working on a gateway-less install; a write
+ *     under it fails loudly via the FK.
+ *
+ * Callers that MUST fail closed on an unknown device — sends — do not
+ * use this resolver: they use resolveSendConnectionId, which consults
+ * the live per-connection device index and 404s when the device is
+ * nowhere.
  */
 export function resolveWriteConnectionIdStrict(
   deviceId: string,
@@ -444,7 +458,30 @@ export function resolveWriteConnectionIdStrict(
       {connections: real},
     );
   }
-  return known[0] ?? '';
+  // A legacy '' entry means the device's existing state lives under the
+  // transitional scope — keep returning '' for reads (the backfill
+  // stamps it at boot when the owner is unambiguous). A write there
+  // fails loudly via the FK (task 3.2, D5); that is the backfill's job,
+  // not this resolver's.
+  if (known.includes('')) return '';
+  // Task 3.2 (D5): the device is known nowhere — there is no scope to
+  // write under. Returning '' here used to land the write under the
+  // transitional scope, but the FK now refuses new '' rows, so the old
+  // fallback only produced a 500 whenever a gateway existed. Fail
+  // closed instead when there IS a gateway to name: with a single
+  // enabled connection it resolves there (the first-use exception,
+  // mirroring resolveRoutingConnectionId); with two or more the caller
+  // must name one (404). With NO connection at all there is nothing to
+  // name — '' stays the scope so reads (notes, lifecycle) keep working
+  // on a gateway-less install; a write under it fails loudly via the FK.
+  const enabled = listGowaConnections().filter((c) => c.enabled);
+  if (enabled.length === 1) return enabled[0].id;
+  if (enabled.length === 0) return '';
+  throw new GowaError(
+    404,
+    'DEVICE_CONNECTION_UNKNOWN',
+    `لا يوجد اتصال معروف للجهاز ${cleanDevice || '؟'}`,
+  );
 }
 /**
  * Phase 5 (multi-gateway) — the lenient write resolver, kept for

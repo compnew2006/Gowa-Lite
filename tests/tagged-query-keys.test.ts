@@ -84,6 +84,7 @@ describe('tagged-query-keys (U13)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const groupRoutes = await import('../server/routes/groups.ts');
     const miscRoutes = await import('../server/routes/misc.ts');
     const lifecycleRoutes = await import('../server/routes/chat-lifecycle.ts');

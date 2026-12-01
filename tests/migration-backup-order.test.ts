@@ -47,6 +47,7 @@ describe('migration-backup-order', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrate = await import('../server/db/migrate-multi-gateway.ts');
     backupMod = await import('../scripts/backup-db.ts');
 

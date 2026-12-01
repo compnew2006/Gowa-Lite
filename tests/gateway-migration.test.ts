@@ -58,6 +58,11 @@ const DEVICE_TABLES = [
   'pending_away_replies',
   'chat_close_ratings',
   'schedule_ownership',
+  // Task 3.2 (D5): the idempotency table carries a connection_id and is
+  // in the repo's DEVICE_TABLES — the migration's row counts cover it.
+  'sent_message_idempotency',
+  // Task 3.3 (D6): the deletion tombstone is a device table too.
+  'deleted_chats',
 ];
 
 const OLD_SCHEMA_SQL = `
@@ -486,6 +491,7 @@ describe('gateway-migration', () => {
 
     buildOldDbFile(dbPath, pair.a.baseUrl);
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrateMod = await import('../server/db/migrate-multi-gateway.ts');
     countsBefore = countAllRows(dbMod.db);
   });
@@ -684,6 +690,57 @@ describe('gateway-migration', () => {
     try {
       const row = db.prepare('SELECT status AS s FROM gowa_connections').get() as {s: string};
       assert.equal(row.s, 'unreachable');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('dedups swapped-day windows before creating the UNIQUE index (D11 re-review)', async () => {
+    const dupPath = path.join(tmpDir, 'dup-windows.db');
+    buildOldDbFile(dupPath, pair.a.baseUrl);
+    // A legacy DB may hold [1,2] and [2,1] side by side (Zod only
+    // rejected exact duplicates). The swapped pair does NOT collide
+    // under the UNIQUE index — it keys on the raw days text, and
+    // '[1,2]' differs from '[2,1]' — so the migration succeeds but
+    // leaves two representations of one window; the dedup must still
+    // canonicalise them to a single row. The d2 pair below is the
+    // byte-identical case: it DOES collide, CREATE UNIQUE INDEX
+    // throws, and the whole migration rolls back.
+    const raw = new DatabaseSync(dupPath);
+    try {
+      raw
+        .prepare(
+          "INSERT INTO business_hour_windows (device_id, days, start_time, end_time) VALUES ('d1', '[1,2]', '08:00', '17:00'), ('d1', '[2,1]', '08:00', '17:00'), ('d2', '[3,4]', '09:00', '18:00'), ('d2', '[3,4]', '09:00', '18:00')",
+        )
+        .run();
+    } finally {
+      raw.close();
+    }
+    const result = await runMigrationChild(dupPath);
+    assert.equal(result.status, 'migrated');
+    const db = new DatabaseSync(dupPath, {readOnly: true});
+    try {
+      const idx = db
+        .prepare(
+          'SELECT "unique" AS u FROM pragma_index_list(\'business_hour_windows\') WHERE name = \'idx_business_hour_windows_unique\'',
+        )
+        .get() as {u: number} | undefined;
+      assert.ok(idx, 'the UNIQUE index must exist after the migration');
+      assert.equal(idx.u, 1, 'the index must be UNIQUE');
+      const rows = db
+        .prepare(
+          "SELECT id AS id, days AS days FROM business_hour_windows WHERE device_id = 'd1' AND start_time = '08:00' AND end_time = '17:00' AND days != '[]' ORDER BY id ASC",
+        )
+        .all() as Array<{id: number; days: string}>;
+      assert.equal(rows.length, 1, 'the swapped pair must collapse to one window');
+      assert.equal(rows[0].days, '[1,2]', 'the survivor must be the canonical form');
+      const d2Rows = db
+        .prepare(
+          "SELECT id AS id, days AS days FROM business_hour_windows WHERE device_id = 'd2' ORDER BY id ASC",
+        )
+        .all() as Array<{id: number; days: string}>;
+      assert.equal(d2Rows.length, 1, 'the byte-identical pair must collapse to one window');
+      assert.equal(d2Rows[0].days, '[3,4]');
     } finally {
       db.close();
     }

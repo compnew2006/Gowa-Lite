@@ -356,6 +356,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
 
   let dbMod: typeof import('../server/db.ts');
   let service: typeof import('../server/services/business-hours-service.ts');
+  let connId: string;
 
   // Fake timers: capture scheduled callbacks instead of waiting real minutes.
   interface CapturedTimer {
@@ -401,7 +402,13 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     service = await import('../server/services/business-hours-service.ts');
+    // Review fix (phase 3, item 2): settings, pendings and cached
+    // messages run on a real connection with FK enforcement ON, as in
+    // production — the old whole-file PRAGMA foreign_keys=OFF hid
+    // ''-scoped writes.
+    connId = dbMod.createGowaConnection({name: 'Business Hours GW', url: 'http://127.0.0.1:9/business-hours'}).id;
   });
 
   after(() => {
@@ -411,7 +418,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
   });
 
   it('returns library defaults for a new device and round-trips an upsert', () => {
-    const fresh = dbMod.getBusinessHoursSettings('brand-new-device');
+    const fresh = dbMod.getBusinessHoursSettings('brand-new-device', connId);
     assert.equal(fresh.enabled, false);
     assert.equal(fresh.utc_offset_min, 180);
     assert.equal(fresh.min_delay_min, 2);
@@ -429,35 +436,35 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 2,
       max_delay_min: 5,
       windows: [{days: [0], start_time: '08:00', end_time: '09:00'}],
-    });
+    }, connId);
     assert.equal(saved.enabled, true);
     assert.equal(saved.windows.length, 1);
     assert.equal(typeof saved.windows[0].id, 'number');
     assert.deepEqual(saved.windows[0].days, [0]);
-    const reloaded = dbMod.getBusinessHoursSettings(deviceId);
+    const reloaded = dbMod.getBusinessHoursSettings(deviceId, connId);
     assert.deepEqual(reloaded, saved);
   });
 
   it('reserves the 12h cooldown at schedule time and allows one pending per customer', () => {
     const t0 = SAT_BREAK_MS;
-    const first = dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 120_000, t0);
+    const first = dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 120_000, t0, connId);
     assert.ok(first);
     assert.equal(first.device_id, deviceId);
     assert.equal(first.jid, customerJid);
     // Second claim for the same customer is refused while one is pending.
-    assert.equal(dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 130_000, t0), null);
+    assert.equal(dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 130_000, t0, connId), null);
     // Another customer is independent.
-    assert.ok(dbMod.claimPendingAwayReply(deviceId, customer2Jid, t0 + 120_000, t0));
+    assert.ok(dbMod.claimPendingAwayReply(deviceId, customer2Jid, t0 + 120_000, t0, connId));
     // After the pending is deleted, the cooldown (reserved at t0) still blocks a re-claim.
     assert.ok(dbMod.deletePendingAwayReply(first.id));
-    assert.equal(dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 140_000, t0 + 60_000), null);
+    assert.equal(dbMod.claimPendingAwayReply(deviceId, customerJid, t0 + 140_000, t0 + 60_000, connId), null);
     // 12h after the reservation the customer can be scheduled again.
     const after12h = dbMod.claimPendingAwayReply(
       deviceId,
       customerJid,
       t0 + 12 * 60 * 60_000 + 120_000,
       t0 + 12 * 60 * 60_000 + 1,
-    );
+      connId);
     assert.ok(after12h);
     assert.ok(dbMod.deletePendingAwayReply(after12h.id));
     const secondPending = dbMod.listPendingAwayReplies().find((p) => p.jid === customer2Jid);
@@ -467,7 +474,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
 
   it('detects an agent reply after the pending was created', () => {
     const since = SAT_BREAK_MS;
-    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customerJid, since), false);
+    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customerJid, since, connId), false);
     dbMod.upsertCachedMessages(deviceId, customerJid, [
       {
         id: 'agent-msg-1',
@@ -481,10 +488,10 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
         url: '',
         file_length: 0,
       },
-    ]);
-    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customerJid, since), true);
+    ], {connectionId: connId});
+    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customerJid, since, connId), true);
     // An inbound message from the customer does not count as an agent reply.
-    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customer2Jid, since), false);
+    assert.equal(dbMod.hasAgentRepliedSince(deviceId, customer2Jid, since, connId), false);
   });
 
   it('schedules exactly one delayed reply per customer, inside the delay bounds', async () => {
@@ -500,10 +507,10 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 2,
       max_delay_min: 5,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     const deps = makeDeps(555);
     const pending = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidA, senderJid: jidA},
+      {deviceId, chatJid: jidA, senderJid: jidA, connectionId: connId},
       deps,
     );
     assert.ok(pending);
@@ -513,14 +520,14 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
     assert.equal(pending.scheduled_at, nowMs + armed.ms);
     // A second inbound message while one is pending schedules nothing.
     const again = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidA, senderJid: jidA},
+      {deviceId, chatJid: jidA, senderJid: jidA, connectionId: connId},
       deps,
     );
     assert.equal(again, null);
     assert.equal(liveTimers().length, 1);
     // Another customer gets their own pending.
     const other = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidB, senderJid: jidB},
+      {deviceId, chatJid: jidB, senderJid: jidB, connectionId: connId},
       deps,
     );
     assert.ok(other);
@@ -545,10 +552,10 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 2,
       max_delay_min: 5,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     const deps = makeDeps(1);
     assert.equal(
-      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC}, deps),
+      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC, connectionId: connId}, deps),
       null,
     );
     // Disabled device: outside hours but no schedule.
@@ -560,9 +567,9 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 2,
       max_delay_min: 5,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     assert.equal(
-      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC}, deps),
+      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC, connectionId: connId}, deps),
       null,
     );
     dbMod.upsertBusinessHoursSettings(deviceId, {
@@ -572,16 +579,16 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 2,
       max_delay_min: 5,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     // Group chat.
     assert.equal(
-      await service.maybeScheduleAwayReply({deviceId, chatJid: groupJid, senderJid: jidC}, deps),
+      await service.maybeScheduleAwayReply({deviceId, chatJid: groupJid, senderJid: jidC, connectionId: connId}, deps),
       null,
     );
     // Internal number (another library account).
     assert.equal(
       await service.maybeScheduleAwayReply(
-        {deviceId, chatJid: internalJid, senderJid: internalJid, internalJids: new Set([internalJid])},
+        {deviceId, chatJid: internalJid, senderJid: internalJid, internalJids: new Set([internalJid]), connectionId: connId},
         deps,
       ),
       null,
@@ -589,22 +596,22 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
     // Own message (gateway flag) and sender 'me'.
     assert.equal(
       await service.maybeScheduleAwayReply(
-        {deviceId, chatJid: jidC, senderJid: jidC, gatewayIsFromMe: true},
+        {deviceId, chatJid: jidC, senderJid: jidC, gatewayIsFromMe: true, connectionId: connId},
         deps,
       ),
       null,
     );
     assert.equal(
-      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: 'me'}, deps),
+      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: 'me', connectionId: connId}, deps),
       null,
     );
     // Blocked chat.
-    dbMod.setChatBlockedState(deviceId, jidC, true);
+    dbMod.setChatBlockedState(deviceId, jidC, true, undefined, connId);
     assert.equal(
-      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC}, deps),
+      await service.maybeScheduleAwayReply({deviceId, chatJid: jidC, senderJid: jidC, connectionId: connId}, deps),
       null,
     );
-    dbMod.setChatBlockedState(deviceId, jidC, false);
+    dbMod.setChatBlockedState(deviceId, jidC, false, undefined, connId);
     assert.equal(liveTimers().length, 0);
     assert.equal(sends.length, 0);
   });
@@ -622,12 +629,12 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     // Pretend variant 0 was the last one sent to this customer.
-    dbMod.updateAwayReplyLog(deviceId, jidD, {lastVariantIdx: 0});
+    dbMod.updateAwayReplyLog(deviceId, jidD, {lastVariantIdx: 0}, connId);
     const deps = makeDeps(77);
     const pending = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidD, senderJid: jidD},
+      {deviceId, chatJid: jidD, senderJid: jidD, connectionId: connId},
       deps,
     );
     assert.ok(pending);
@@ -639,7 +646,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
     // Variant 0 was last: the rotation must pick variant 1.
     assert.equal(sends[0].text, 'صيغة ثانية 4:00 م');
     // Persisted as an outgoing message before any broadcast.
-    const cached = dbMod.getCachedMessage(deviceId, jidD, 'away-msg-1');
+    const cached = dbMod.getCachedMessage(deviceId, jidD, 'away-msg-1', connId);
     assert.ok(cached);
     assert.equal(cached.is_from_me, true);
     assert.equal(cached.content, 'صيغة ثانية 4:00 م');
@@ -649,13 +656,13 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
     assert.equal(event.device_id, deviceId);
     assert.equal(event.result.is_from_me, true);
     // Log now records variant 1; the pending row is gone.
-    const log = dbMod.getAwayReplyLog(deviceId, jidD);
+    const log = dbMod.getAwayReplyLog(deviceId, jidD, connId);
     assert.ok(log);
     assert.equal(log.last_variant_idx, 1);
     assert.equal(dbMod.getPendingAwayReply(pending.id), undefined);
     // Cooldown: a new inbound within 12h schedules nothing.
     const again = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidD, senderJid: jidD},
+      {deviceId, chatJid: jidD, senderJid: jidD, connectionId: connId},
       deps,
     );
     assert.equal(again, null);
@@ -674,10 +681,10 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     const deps = makeDeps(9);
     const pending = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidE, senderJid: jidE},
+      {deviceId, chatJid: jidE, senderJid: jidE, connectionId: connId},
       deps,
     );
     assert.ok(pending);
@@ -694,7 +701,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
         url: '',
         file_length: 0,
       },
-    ]);
+    ], {connectionId: connId});
     assert.equal(await service.firePendingAwayReply(pending.id, deps), 'cancelled');
     assert.equal(sends.length, 0);
     assert.equal(dbMod.getPendingAwayReply(pending.id), undefined);
@@ -713,10 +720,10 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     const deps = makeDeps(3);
     const pending = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidF, senderJid: jidF},
+      {deviceId, chatJid: jidF, senderJid: jidF, connectionId: connId},
       deps,
     );
     assert.ok(pending);
@@ -727,7 +734,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
 
     nowMs = SAT_BREAK_MS;
     const pending2 = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidG, senderJid: jidG},
+      {deviceId, chatJid: jidG, senderJid: jidG, connectionId: connId},
       deps,
     );
     assert.ok(pending2);
@@ -738,7 +745,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     assert.equal(await service.firePendingAwayReply(pending2.id, deps), 'cancelled');
     assert.equal(sends.length, 0);
   });
@@ -756,7 +763,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
+    }, connId);
     const failingDeps = {
       ...makeDeps(4),
       sendMessage: async () => {
@@ -764,7 +771,7 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       },
     };
     const pending = await service.maybeScheduleAwayReply(
-      {deviceId, chatJid: jidH, senderJid: jidH},
+      {deviceId, chatJid: jidH, senderJid: jidH, connectionId: connId},
       failingDeps,
     );
     assert.ok(pending);
@@ -787,9 +794,9 @@ describe('business hours repository + service (temp DB, fake timers)', () => {
       min_delay_min: 0,
       max_delay_min: 0,
       windows: DEFAULT_BUSINESS_WINDOWS,
-    });
-    const overdue = dbMod.claimPendingAwayReply(otherDeviceId, customerJid, nowMs - 60_000, nowMs - 120_000);
-    const future = dbMod.claimPendingAwayReply(otherDeviceId, customer2Jid, nowMs + 300_000, nowMs);
+    }, connId);
+    const overdue = dbMod.claimPendingAwayReply(otherDeviceId, customerJid, nowMs - 60_000, nowMs - 120_000, connId);
+    const future = dbMod.claimPendingAwayReply(otherDeviceId, customer2Jid, nowMs + 300_000, nowMs, connId);
     assert.ok(overdue);
     assert.ok(future);
     const deps = makeDeps(11);

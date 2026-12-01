@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {db, dbPath, queryAll, queryOne} from './connection.ts';
+import {deduplicateBusinessHourWindows} from './business-hours-repo.ts';
 import {deleteSetting, getAccountAliases, getGowaConfig, getSetting, setSetting} from './config-repo.ts';
 import {encryptSettingSecret} from './crypto.ts';
 import {
@@ -11,7 +12,7 @@ import {
   setGowaConnectionStatus,
 } from './gateway-registry-repo.ts';
 import {probeGowa} from '../gowa-client.ts';
-import {backupDatabase, type BackupOptions} from '../../scripts/backup-db.ts';
+import {backupDatabase, pruneBackups, type BackupOptions} from '../../scripts/backup-db.ts';
 
 // Phase 2 (multi-gateway) — one-shot migration of a single-gateway DB
 // to the first connection (specs/migration.md).
@@ -124,7 +125,7 @@ const REBUILD_DEFS: Record<string, RebuildDef> = {
     indexes: [
       'CREATE INDEX idx_cached_messages_chat_ts ON cached_messages(connection_id, device_id, chat_jid, timestamp_ms DESC)',
       'CREATE INDEX idx_cached_messages_device_id ON cached_messages(connection_id, device_id, id)',
-      'CREATE INDEX idx_cached_messages_seq ON cached_messages(seq DESC)',
+      'CREATE UNIQUE INDEX idx_cached_messages_seq ON cached_messages(seq DESC)',
       'CREATE INDEX idx_cached_messages_unread_active ON cached_messages(connection_id, device_id, chat_jid, seq, cached_at) WHERE is_from_me = 0 AND is_revoked = 0 AND is_unread_candidate = 1',
     ],
   },
@@ -141,7 +142,12 @@ const REBUILD_DEFS: Record<string, RebuildDef> = {
     has_messages INTEGER,
     PRIMARY KEY (connection_id, device_id, chat_jid)`,
     columnNames: ['connection_id', 'device_id', 'chat_jid', 'last_message_time', 'last_message_ms', 'needs_catchup', 'catchup_prev_ms', 'updated_at', 'has_messages'],
-    indexes: [],
+    // Task 3.1 (D7): the needs_catchup index belongs to the current
+    // schema — without it here, the phase-0 rebuild would silently drop
+    // the index from every migrated legacy DB.
+    indexes: [
+      'CREATE INDEX idx_chat_sync_state_needs_catchup ON chat_sync_state (needs_catchup, last_message_ms)',
+    ],
   },
   chat_assignments: {
     columns: `
@@ -352,7 +358,10 @@ const REBUILD_DEFS: Record<string, RebuildDef> = {
 // old DB a same-named index with the OLD definition survives (IF NOT
 // EXISTS is a no-op) — so the migration drops and recreates each one
 // with the connection_id-prefixed definition. {name, sql} pairs.
-const CATEGORY_B_INDEXES: Record<string, Array<{name: string; sql: string}>> = {
+// Exported (with migrateCategoryB below) so tests can prove the list
+// covers every schema.ts index — a missing entry is a silent drop on
+// the next rebuild (review fix, phase 3, item 4).
+export const CATEGORY_B_INDEXES: Record<string, Array<{name: string; sql: string}>> = {
   conversation_notes: [
     {
       name: 'idx_conversation_notes_chat',
@@ -375,6 +384,10 @@ const CATEGORY_B_INDEXES: Record<string, Array<{name: string; sql: string}>> = {
     {
       name: 'idx_business_hour_windows_device',
       sql: 'CREATE INDEX idx_business_hour_windows_device ON business_hour_windows(connection_id, device_id)',
+    },
+    {
+      name: 'idx_business_hour_windows_unique',
+      sql: 'CREATE UNIQUE INDEX idx_business_hour_windows_unique ON business_hour_windows(connection_id, device_id, days, start_time, end_time)',
     },
   ],
   pending_away_replies: [
@@ -412,6 +425,23 @@ const CATEGORY_B_INDEXES: Record<string, Array<{name: string; sql: string}>> = {
       name: 'idx_close_rating_user_report',
       sql: "CREATE INDEX idx_close_rating_user_report ON chat_close_ratings (rated_user_id, rated_at DESC) WHERE status = 'rated'",
     },
+    // Review fix (phase 3, item 4): Task 3.1 (D7) added this index in
+    // schema.ts but it was missing here — a future rebuild of the
+    // table through the migration path would have dropped it silently
+    // until the next boot.
+    {
+      name: 'idx_close_rating_device_status',
+      sql: 'CREATE INDEX idx_close_rating_device_status ON chat_close_ratings (device_id, status, rated_at DESC)',
+    },
+  ],
+  // Review fix (phase 3, item 4): the parity test caught a second gap
+  // of the same class — this index exists in schema.ts but was missing
+  // here, so a rebuild of the table would have dropped it silently.
+  sent_message_idempotency: [
+    {
+      name: 'idx_sent_message_idempotency_expires',
+      sql: 'CREATE INDEX idx_sent_message_idempotency_expires ON sent_message_idempotency(expires_at)',
+    },
   ],
 };
 
@@ -438,16 +468,41 @@ function rebuildTable(table: string, connectionId: string): void {
   }
 }
 
-function migrateCategoryB(table: string, connectionId: string): void {
+// Test seam (review fix, phase 3, item 4): the category-B index step,
+// exported so tests can prove a rebuild restores every schema.ts
+// index for the table. Returns how many business_hour_windows rows
+// the dedup below removed (0 for every other table) so the caller
+// can let the row-count verification allow exactly that difference.
+export function migrateCategoryB(table: string, connectionId: string): number {
   const cols = tableColumns(table).map((c) => c.name);
   if (!cols.includes('connection_id')) {
     db.exec(`ALTER TABLE ${quoteIdent(table)} ADD COLUMN connection_id TEXT NOT NULL DEFAULT ''`);
   }
   db.prepare(`UPDATE ${quoteIdent(table)} SET connection_id = ?`).run(connectionId);
+  // Review fix (phase 3, re-review): dedup BEFORE creating the
+  // UNIQUE index. A legacy DB may hold duplicate windows — byte-
+  // identical rows, or [1,2] next to [2,1] (Zod only rejected exact
+  // duplicates) — and CREATE UNIQUE INDEX throws on the identical
+  // ones, rolling the whole migration back and refusing the boot.
+  // The boot dedup in schema.ts is guarded on the connection_id
+  // column, so it is skipped on exactly this legacy shape; the
+  // migration must dedup itself, after the stamp above (the UNIQUE
+  // key includes connection_id) and before the index loop below.
+  let dedupedRows = 0;
+  if (table === 'business_hour_windows') {
+    const {removed, rewritten} = deduplicateBusinessHourWindows();
+    dedupedRows = removed;
+    if (removed > 0 || rewritten > 0) {
+      console.log(
+        `[migration] business_hour_windows: deduped ${removed} duplicate window(s), canonicalised ${rewritten} survivor(s) before creating the UNIQUE index`,
+      );
+    }
+  }
   for (const {name, sql} of CATEGORY_B_INDEXES[table] ?? []) {
     db.exec(`DROP INDEX IF EXISTS ${quoteIdent(name)}`);
     db.exec(sql);
   }
+  return dedupedRows;
 }
 
 function rewriteAliasKeys(connectionId: string): void {
@@ -467,12 +522,21 @@ function rewriteAliasKeys(connectionId: string): void {
   }
 }
 
-function verifyMigration(connectionId: string, countsBefore: Record<string, number>): Record<string, number> {
+function verifyMigration(
+  connectionId: string,
+  countsBefore: Record<string, number>,
+  // Review fix (phase 3, re-review): rows deliberately removed by the
+  // business_hour_windows dedup inside migrateCategoryB — the check
+  // allows exactly that many fewer rows, no more, so the dedup cannot
+  // silently hide any other loss.
+  dedupedCounts: Record<string, number> = {},
+): Record<string, number> {
   const countsAfter = countRows();
   for (const {table} of DEVICE_TABLES) {
-    if (countsBefore[table] !== countsAfter[table]) {
+    const allowed = (dedupedCounts[table] ?? 0);
+    if (countsBefore[table] - allowed !== countsAfter[table]) {
       throw new Error(
-        `Migration row-count mismatch for ${table}: before=${countsBefore[table]} after=${countsAfter[table]}`,
+        `Migration row-count mismatch for ${table}: before=${countsBefore[table]} after=${countsAfter[table]}${allowed > 0 ? ` (deduped ${allowed})` : ''}`,
       );
     }
     const untagged = queryOne<{count: number}>(
@@ -513,14 +577,27 @@ function verifyMigration(connectionId: string, countsBefore: Record<string, numb
  * and no partial backup is trusted. Backups land in `<dbDir>/backups`
  * with the migration label, so the 30-day pre-migration retention
  * rotation covers them.
+ *
+ * Task 3.5 (D13): a successful backup also rotates the directory
+ * (7 days periodic, 30 days pre-migration). A prune failure is
+ * housekeeping, never a migration failure — it is logged and the
+ * backup still stands.
  */
-function makeBackup(label: string, options: BackupOptions = {}): string | null {
+export function makeBackup(label: string, options: BackupOptions = {}): string | null {
   if (dbPath === ':memory:') {
     console.log('[migration] in-memory DB: no backup file');
     return null;
   }
   const destDir = path.join(path.dirname(dbPath), 'backups');
   const result = backupDatabase(dbPath, destDir, {...options, label});
+  try {
+    const pruned = pruneBackups(destDir);
+    if (pruned.deleted.length > 0) {
+      console.log(`[migration] backup rotation pruned ${pruned.deleted.length} file(s): ${pruned.deleted.join(', ')}`);
+    }
+  } catch (err) {
+    console.warn('[migration] backup rotation failed (housekeeping only — backup kept)', err);
+  }
   return result.backupPath;
 }
 
@@ -598,15 +675,17 @@ export async function migrateSingleGatewayToFirstConnection(
          VALUES (?, ?, ?, ?, ?, ?, 1, 'unknown', '', 0, ?, ?)`,
       ).run(connectionId, name, config.url, config.username, passwordEnc, webhookSecretEnc, now, now);
 
+      const dedupedCounts: Record<string, number> = {};
       for (const {table, category} of DEVICE_TABLES) {
         if (category === 'b') {
-          migrateCategoryB(table, connectionId);
+          const removed = migrateCategoryB(table, connectionId);
+          if (removed > 0) dedupedCounts[table] = removed;
         } else {
           rebuildTable(table, connectionId);
         }
       }
       rewriteAliasKeys(connectionId);
-      countsAfter = verifyMigration(connectionId, countsBefore);
+      countsAfter = verifyMigration(connectionId, countsBefore, dedupedCounts);
 
       // Delete the legacy keys ONLY after every verification passed.
       deleteSetting('gowa_url');

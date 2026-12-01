@@ -83,6 +83,7 @@ describe('pair-scoped account settings (review re-check 1)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     ratingMod = await import('../server/services/chat-close-rating.ts');
     rejectMod = await import('../server/services/call-auto-reject.ts');
     const accountRoutes = await import('../server/routes/account.ts');

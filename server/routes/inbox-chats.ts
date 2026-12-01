@@ -343,7 +343,10 @@ export function registerInboxChatRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
-        const result = deleteChatInDb(deviceId, chatJid, Date.now(), connectionId);
+        const result = deleteChatInDb(deviceId, chatJid, Date.now(), connectionId, {
+          userId: req.user!.id,
+          userName: req.user!.display_name || req.user!.username,
+        });
         wsBridge.broadcast({
           code: 'CHAT_UPDATED',
           message: 'deleted',

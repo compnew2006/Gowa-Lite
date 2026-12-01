@@ -12,7 +12,7 @@ import {
 } from '../db/lifecycle-repo.ts';
 import {GowaError} from '../errors.ts';
 import {hasAnyPermission, hasDeviceAccess, hasPermission} from '../rbac.ts';
-import {hasSupervisorView, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
+import {hasSupervisorView, assertChatNotDeleted, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
 
 export interface AssignableAgent {
   id: number;
@@ -71,6 +71,7 @@ export function claimChat(
   if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
+  assertChatNotDeleted(deviceId, chatJid, connectionId);
 
   return withImmediateTransaction(() => {
     const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);
@@ -155,6 +156,7 @@ export function assignChat(
   if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
+  assertChatNotDeleted(deviceId, chatJid, connectionId);
 
   const targetUser = getUserById(targetUserId);
   if (!targetUser) {

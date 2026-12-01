@@ -5,6 +5,7 @@ import {
   beginCallRejection,
   completeCallRejection,
   deleteSetting,
+  getDeletedChat,
   getFirstEnabledConnectionId,
   listCallRejectConnectionIds,
   listGowaConnections,
@@ -245,6 +246,38 @@ function extractCallOfferDetails(rawPayload: unknown): {
   };
 }
 
+/**
+ * Fire the gateway /call/reject for one offer. Returns true when the
+ * gateway accepted the reject. Shared by the normal path and the
+ * deleted-chat path (re-review round 3, fix 2) so the two can never
+ * drift apart.
+ */
+async function rejectCallOnGateway(
+  deviceId: string,
+  gatewayCallerJid: string,
+  callId: string,
+  connectionId: string,
+): Promise<boolean> {
+  try {
+    // Phase 3: resolved inside this try — an unroutable device fails
+    // this rejection exactly like a gateway failure (status 'failed'),
+    // never an unhandled throw into the webhook/WS event loop.
+    await gowaFetch('/call/reject', {
+      method: 'POST',
+      deviceId,
+      connectionId: connectionId || resolveRoutingConnectionId(deviceId),
+      timeoutMs: 5_000,
+      body: {
+        caller_jid: gatewayCallerJid,
+        call_id: callId,
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Stage 6 (F1 follow-up): the connection is stamped by the caller (the
 // webhook route verifies it, the relay stamps it) — never inferred. The
 // idempotency row, the cached reply and the log all land under it, so a
@@ -269,6 +302,28 @@ export async function handleIncomingCallOffer(
     return null;
   }
 
+  // Re-review round 3, fix 2: a call offer from a deleted chat must
+  // not write anything locally — no log row, no reply message, no
+  // broadcast. The call is live NOW (after the deletion), so the bare
+  // tombstone is enough; no timestamp comparison applies, like the
+  // self-revoke guard in revokeMessage. Design decision (coordinator,
+  // documented in checklist.md): the gateway /call/reject STILL fires
+  // — the device's auto-reject policy still applies to a live call —
+  // following the revoke precedent (the message is really revoked on
+  // WhatsApp; only the local recording is dropped). The reply message
+  // is dropped with the local recording: it is a cached_messages
+  // write, and its gateway send exists only to serve that record.
+  const tombstone = getDeletedChat(connectionId, deviceId, details.callerJid);
+  if (tombstone) {
+    if (!details.autoRejected) {
+      const gatewayCallerJid = details.rawCaller.includes('@')
+        ? details.rawCaller
+        : details.callerJid;
+      await rejectCallOnGateway(deviceId, gatewayCallerJid, details.callId, connectionId);
+    }
+    return null;
+  }
+
   const nowMs = Date.now();
   const createdAt = new Date(nowMs).toISOString();
 
@@ -280,24 +335,9 @@ export async function handleIncomingCallOffer(
     const gatewayCallerJid = details.rawCaller.includes('@')
       ? details.rawCaller
       : details.callerJid;
-    try {
-      // Phase 3: resolved inside this try — an unroutable device fails
-      // this rejection exactly like a gateway failure (status 'failed'),
-      // never an unhandled throw into the webhook/WS event loop.
-      await gowaFetch('/call/reject', {
-        method: 'POST',
-        deviceId,
-        connectionId: connectionId || resolveRoutingConnectionId(deviceId),
-        timeoutMs: 5_000,
-        body: {
-          caller_jid: gatewayCallerJid,
-          call_id: details.callId,
-        },
-      });
-      rejectStatus = 'rejected';
-    } catch {
-      rejectStatus = 'failed';
-    }
+    rejectStatus = (await rejectCallOnGateway(deviceId, gatewayCallerJid, details.callId, connectionId))
+      ? 'rejected'
+      : 'failed';
   }
 
   const {replyMessage} = getCallAutoRejectMessage(deviceId, connectionId);

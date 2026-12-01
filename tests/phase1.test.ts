@@ -18,10 +18,23 @@ let secMod: SecurityModule;
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   gowaMod = await import('../server/gowa-client.ts');
   secMod = await import('../server/security.ts');
   assert.equal(fs.existsSync(tempDbPath), true);
 });
+
+// Task 3.2 (D5): these pre-multi-gateway tests write ''-scoped rows
+// directly through the repos — the connection FK now refuses them.
+// Write with enforcement off, exactly as a pre-FK database looks.
+function withLegacyWrites<T>(fn: () => T): T {
+  dbMod.db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    return fn();
+  } finally {
+    dbMod.db.exec('PRAGMA foreign_keys = ON');
+  }
+}
 
 after(() => {
   try {
@@ -141,12 +154,13 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
 
     await new Promise((r) => setTimeout(r, 1100));
     const nowIso = new Date().toISOString();
-    dbMod.upsertCachedMessages(
-      deviceId,
-      chatJid,
-      [
-        {
-          id: 'm-1',
+    withLegacyWrites(() =>
+      dbMod.upsertCachedMessages(
+        deviceId,
+        chatJid,
+        [
+          {
+            id: 'm-1',
           chat_jid: chatJid,
           sender_jid: chatJid,
           content: 'Hello 1',
@@ -181,15 +195,16 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
           url: '',
           file_length: 0,
         },
-      ],
-      {markUnreadCandidate: true},
+        ],
+        {markUnreadCandidate: true},
+      ),
     );
 
     const target = [{device_id: deviceId, chat_jid: chatJid}];
     assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`::${deviceId}::${chatJid}`), 2);
     assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`::${deviceId}::${chatJid}`), 2);
 
-    dbMod.markChatReadForUser(userA.id, deviceId, chatJid);
+    withLegacyWrites(() => dbMod.markChatReadForUser(userA.id, deviceId, chatJid));
     assert.equal(dbMod.getUnreadCountsForUser(userA, target).get(`::${deviceId}::${chatJid}`) ?? 0, 0);
     assert.equal(dbMod.getUnreadCountsForUser(userB, target).get(`::${deviceId}::${chatJid}`), 2);
 
@@ -206,14 +221,14 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
       chat_jid: `9665000010${String(i).padStart(2, '0')}@s.whatsapp.net`,
       last_message_time: new Date(baseMs + i * 1000).toISOString(),
     }));
-    const firstPending = dbMod.syncChatWatermarks(initialChats);
+    const firstPending = withLegacyWrites(() => dbMod.syncChatWatermarks(initialChats));
     assert.equal(firstPending.length, 0);
 
     const updatedChats = initialChats.map((c, i) => ({
       ...c,
       last_message_time: new Date(baseMs + 100_000 + i * 1000).toISOString(),
     }));
-    dbMod.syncChatWatermarks(updatedChats);
+    withLegacyWrites(() => dbMod.syncChatWatermarks(updatedChats));
 
     const batch1 = dbMod.listPendingCatchupChats(10);
     assert.equal(batch1.length, 10);
@@ -238,9 +253,10 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
     const t2 = '2026-01-01T10:05:00.000Z';
     const t3 = '2026-01-01T10:10:00.000Z';
 
-    dbMod.upsertCachedMessages(devId, jid, [
-      {
-        id: 'old-1',
+    withLegacyWrites(() =>
+      dbMod.upsertCachedMessages(devId, jid, [
+        {
+          id: 'old-1',
         chat_jid: jid,
         sender_jid: jid,
         content: 'First message',
@@ -275,7 +291,7 @@ describe('Phase 1 DB Sync, Revoked Preservation & User-Isolated Unread Engine (s
         url: '',
         file_length: 0,
       },
-    ]);
+    ]));
 
     const merged = dbMod.syncAndMergeChatMessages(
       devId,

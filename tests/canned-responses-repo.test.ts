@@ -21,6 +21,16 @@ describe('canned responses repository', () => {
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
+    // Task 3.2 (D5): canned_responses.created_by now references
+    // users(id), so the tests' hardcoded creator id 7 must exist as a
+    // real user row (the assertions keep using 7 verbatim).
+    dbMod.db
+      .prepare(
+        `INSERT INTO users (id, username, display_name, role, password_hash)
+         VALUES (7, 'manager', 'المدير', 'admin', 'repo-test')`,
+      )
+      .run();
   });
 
   after(() => {

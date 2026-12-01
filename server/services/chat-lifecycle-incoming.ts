@@ -1,12 +1,14 @@
 import {parseTimestampMs, withImmediateTransaction} from '../db.ts';
-import {listCachedCustomerMessagesSince} from '../db/messages-repo.ts';
+import {listCachedCustomerMessagesSince, listCachedCustomerMessagesSinceMany} from '../db/messages-repo.ts';
 import {
   insertChatLifecycleEventRow,
   readChatAssignmentRowWithFallback,
+  readChatAssignmentRowsWithFallback,
   updateChatAssignmentActivityAndTitle,
   upsertChatAssignmentRow,
   type ChatAssignmentInfo,
 } from '../db/lifecycle-repo.ts';
+import {scopedChatKey} from '../../shared/gateway-identity.ts';
 import {
   isGroupJid,
   isNewsletterJid,
@@ -220,4 +222,130 @@ export function evaluateCachedCustomerMessageReopen(
     })),
     {...options, connectionId: writeConnectionId},
   );
+}
+
+export interface ReopenChatRef {
+  device_id: string;
+  chat_jid: string;
+  connectionId?: string;
+}
+
+/**
+ * Task 3.6 (D10) — batched `evaluateCachedCustomerMessageReopen`: one
+ * assignment fetch + one scoped messages fetch for the whole list,
+ * then the same per-chat `evaluateCustomerMessagesReopen` (oldest-first
+ * rating capture + reopen) in input order. Results are aligned with
+ * the input: null for chats that do not reopen. Semantics match the
+ * single-chat version exactly: the same validity filter, the same
+ * exact-then-'' assignment fallback, the same scopes per chat
+ * (found row's scope, '' , every connection the device is known on),
+ * the same 50-per-scope cap, and dedup by message id with the first
+ * scope winning.
+ */
+export function evaluateCachedCustomerMessageReopens(
+  chats: ReopenChatRef[],
+  options?: {onRatingRecorded?: (deviceId: string, connectionId?: string) => void},
+): Array<ChatLifecycleWsPayload | null> {
+  const results: Array<ChatLifecycleWsPayload | null> = chats.map(() => null);
+  const valid: Array<{index: number; deviceId: string; chatJid: string; connectionId: string}> = [];
+  chats.forEach((chat, index) => {
+    const deviceId = chat.device_id.trim();
+    const trimmedJid = chat.chat_jid.trim();
+    const chatJid = normalizeWhatsAppJid(trimmedJid) || trimmedJid;
+    if (
+      !deviceId ||
+      !chatJid ||
+      isStatusBroadcastJid(chatJid) ||
+      isNewsletterJid(chatJid) ||
+      isGroupJid(chatJid)
+    ) {
+      return;
+    }
+    valid.push({index, deviceId, chatJid, connectionId: chat.connectionId ?? ''});
+  });
+  if (valid.length === 0) return results;
+
+  // ONE assignment fetch for all chats (exact-then-'' fallback inside).
+  const assignments = readChatAssignmentRowsWithFallback(
+    valid.map((c) => ({connection_id: c.connectionId, device_id: c.deviceId, chat_jid: c.chatJid})),
+  );
+  const closed: Array<{
+    index: number;
+    deviceId: string;
+    chatJid: string;
+    existing: ChatAssignmentInfo;
+    closedAtFloorMs: number;
+  }> = [];
+  for (const c of valid) {
+    const existing = assignments.get(scopedChatKey(c.connectionId, c.deviceId, c.chatJid));
+    if (!existing || existing.status !== 'closed') continue;
+    // Same second floor the lifecycle guard applies.
+    const closedAtFloorMs = Math.floor(parseTimestampMs(existing.closed_at || '') / 1000) * 1000;
+    closed.push({...c, existing, closedAtFloorMs});
+  }
+  if (closed.length === 0) return results;
+
+  // Scopes per device, computed once per distinct device (the single
+  // version calls listDeviceConnections per chat — one query each).
+  const knownByDevice = new Map<string, string[]>();
+  for (const c of closed) {
+    if (!knownByDevice.has(c.deviceId)) {
+      knownByDevice.set(c.deviceId, listDeviceConnections(c.deviceId));
+    }
+  }
+  const targets: Array<{
+    connectionId: string;
+    deviceId: string;
+    chatJid: string;
+    sinceMs: number;
+    scopeOrder: number;
+    chatOrder: number;
+  }> = [];
+  closed.forEach((c, chatOrder) => {
+    const writeConnectionId = c.existing.connection_id ?? '';
+    const scopes = Array.from(
+      new Set([writeConnectionId, '', ...(knownByDevice.get(c.deviceId) ?? [])]),
+    );
+    scopes.forEach((scope, scopeOrder) => {
+      targets.push({
+        connectionId: scope,
+        deviceId: c.deviceId,
+        chatJid: c.chatJid,
+        sinceMs: c.closedAtFloorMs,
+        scopeOrder,
+        chatOrder,
+      });
+    });
+  });
+  // ONE messages fetch for all (chat, scope) targets, 50 per scope.
+  const rows = listCachedCustomerMessagesSinceMany(targets);
+  // Dedup by message id per chat, first scope wins — the same order
+  // the single version's flatMap + filter produces.
+  const byChat = new Map<number, ReopenCandidateMessage[]>();
+  const seenByChat = new Map<number, Set<string>>();
+  for (const row of rows) {
+    const seen = seenByChat.get(row.chat_order) ?? new Set<string>();
+    seenByChat.set(row.chat_order, seen);
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    const list = byChat.get(row.chat_order) ?? [];
+    byChat.set(row.chat_order, list);
+    list.push({
+      id: row.id,
+      text: row.content,
+      mediaType: row.media_type,
+      timestampMs: row.timestamp_ms,
+      contextMetadata: row.context_metadata || undefined,
+      senderDisplayName: row.sender_display_name || undefined,
+    });
+  }
+  closed.forEach((c, chatOrder) => {
+    results[c.index] = evaluateCustomerMessagesReopen(
+      c.deviceId,
+      c.chatJid,
+      byChat.get(chatOrder) ?? [],
+      {...options, connectionId: c.existing.connection_id ?? ''},
+    );
+  });
+  return results;
 }

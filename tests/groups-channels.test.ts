@@ -17,9 +17,23 @@ let groupsMod: GroupsRouteModule;
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   chatSyncMod = await import('../server/services/chat-sync.ts');
   groupsMod = await import('../server/routes/groups.ts');
 });
+
+// Task 3.2 (D5): this pre-multi-gateway test drives ''-scoped inbound
+// events through the service — the connection FK now refuses the
+// ''-scoped cache write. Drive with enforcement off, exactly as a
+// pre-FK database looks.
+function withLegacyWrites<T>(fn: () => T): T {
+  dbMod.db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    return fn();
+  } finally {
+    dbMod.db.exec('PRAGMA foreign_keys = ON');
+  }
+}
 
 after(() => {
   try {
@@ -43,39 +57,43 @@ describe('Newsletter Filtering & Group Member Count Resolution', () => {
     const channelJid = '120363159556222650@newsletter';
     const userJid = '966500000001@s.whatsapp.net';
 
-    chatSyncMod.handleUpstreamGowaEvent('dev-1', {
-      code: 'MESSAGE_RECEIVED',
-      message: 'ok',
-      result: {
-        id: 'nl-msg-1',
-        chat_jid: channelJid,
-        sender_jid: channelJid,
-        content: 'Channel announcement',
-        timestamp: '2026-01-01T00:00:00Z',
-      },
-    });
+    // The normal-chat event writes a ''-scoped cached row (pre-FK
+    // behaviour); the newsletter events write nothing.
+    withLegacyWrites(() => {
+      chatSyncMod.handleUpstreamGowaEvent('dev-1', {
+        code: 'MESSAGE_RECEIVED',
+        message: 'ok',
+        result: {
+          id: 'nl-msg-1',
+          chat_jid: channelJid,
+          sender_jid: channelJid,
+          content: 'Channel announcement',
+          timestamp: '2026-01-01T00:00:00Z',
+        },
+      });
 
-    chatSyncMod.handleUpstreamGowaEvent('dev-1', {
-      code: 'MESSAGE_EDITED',
-      message: 'ok',
-      result: {
-        original_message_id: 'nl-msg-1',
-        chat_jid: channelJid,
-        body: 'Edited channel announcement',
-        timestamp: '2026-01-01T00:01:00Z',
-      },
-    });
+      chatSyncMod.handleUpstreamGowaEvent('dev-1', {
+        code: 'MESSAGE_EDITED',
+        message: 'ok',
+        result: {
+          original_message_id: 'nl-msg-1',
+          chat_jid: channelJid,
+          body: 'Edited channel announcement',
+          timestamp: '2026-01-01T00:01:00Z',
+        },
+      });
 
-    chatSyncMod.handleUpstreamGowaEvent('dev-1', {
-      code: 'MESSAGE_RECEIVED',
-      message: 'ok',
-      result: {
-        id: 'chat-msg-1',
-        chat_jid: userJid,
-        sender_jid: userJid,
-        content: 'Hello from customer',
-        timestamp: '2026-01-01T00:02:00Z',
-      },
+      chatSyncMod.handleUpstreamGowaEvent('dev-1', {
+        code: 'MESSAGE_RECEIVED',
+        message: 'ok',
+        result: {
+          id: 'chat-msg-1',
+          chat_jid: userJid,
+          sender_jid: userJid,
+          content: 'Hello from customer',
+          timestamp: '2026-01-01T00:02:00Z',
+        },
+      });
     });
 
     const channelRow = dbMod.db

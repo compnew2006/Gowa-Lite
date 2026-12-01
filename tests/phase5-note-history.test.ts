@@ -44,11 +44,18 @@ describe('P2-7 unit: note history + edited-message flags', () => {
 
   let dbMod: typeof import('../server/db.ts');
   let syncMod: typeof import('../server/services/chat-sync.ts');
+  let connId: string;
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     syncMod = await import('../server/services/chat-sync.ts');
+    // Review fix (phase 3, item 2): notes, history and cached messages
+    // run on a real connection with FK enforcement ON, as in
+    // production — the old whole-describe PRAGMA foreign_keys=OFF hid
+    // ''-scoped writes.
+    connId = dbMod.createGowaConnection({name: 'Note History GW', url: 'http://127.0.0.1:9/note-history'}).id;
   });
 
   after(() => {
@@ -82,6 +89,7 @@ describe('P2-7 unit: note history + edited-message flags', () => {
       createdById: sara.id,
       createdByName: 'سارة علي',
       content: 'النص الأول',
+      connectionId: connId,
     });
 
     dbMod.updateConversationNote(
@@ -89,17 +97,15 @@ describe('P2-7 unit: note history + edited-message flags', () => {
       'dev-1',
       jid,
       {content: 'النص الثاني'},
-      {id: sara.id, name: 'سارة علي'},
-    );
+      {id: sara.id, name: 'سارة علي'}, connId);
     dbMod.updateConversationNote(
       note.id,
       'dev-1',
       jid,
       {content: 'النص الثالث'},
-      {id: omar.id, name: 'عمر خالد'},
-    );
+      {id: omar.id, name: 'عمر خالد'}, connId);
 
-    const history = dbMod.listNoteEditHistory(note.id, 'dev-1', jid);
+    const history = dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId);
     assert.equal(history.length, 2, `expected 2 history rows, got ${JSON.stringify(history)}`);
     // Newest first: the Omar edit, then the Sara edit.
     assert.equal(history[0].new_content, 'النص الثالث');
@@ -115,14 +121,14 @@ describe('P2-7 unit: note history + edited-message flags', () => {
 
   it('records nothing for a pin-only change or an unchanged-content edit', () => {
     const jid = '966500000001@s.whatsapp.net';
-    const notes = dbMod.listConversationNotes('dev-1', jid);
+    const notes = dbMod.listConversationNotes('dev-1', jid, connId);
     assert.equal(notes.length, 1);
     const note = notes[0];
-    const before = dbMod.listNoteEditHistory(note.id, 'dev-1', jid).length;
+    const before = dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId).length;
 
-    dbMod.updateConversationNote(note.id, 'dev-1', jid, {is_pinned: true}, {id: 1, name: 'سارة علي'});
+    dbMod.updateConversationNote(note.id, 'dev-1', jid, {is_pinned: true}, {id: 1, name: 'سارة علي'}, connId);
     assert.equal(
-      dbMod.listNoteEditHistory(note.id, 'dev-1', jid).length,
+      dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId).length,
       before,
       'pin-only change must not add a history row',
     );
@@ -132,10 +138,9 @@ describe('P2-7 unit: note history + edited-message flags', () => {
       'dev-1',
       jid,
       {content: 'النص الثالث'},
-      {id: 1, name: 'سارة علي'},
-    );
+      {id: 1, name: 'سارة علي'}, connId);
     assert.equal(
-      dbMod.listNoteEditHistory(note.id, 'dev-1', jid).length,
+      dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId).length,
       before,
       'editing to the identical text must not add a history row',
     );
@@ -143,11 +148,11 @@ describe('P2-7 unit: note history + edited-message flags', () => {
 
   it('deleting a note removes its history', () => {
     const jid = '966500000001@s.whatsapp.net';
-    const note = dbMod.listConversationNotes('dev-1', jid)[0];
-    assert.ok(dbMod.listNoteEditHistory(note.id, 'dev-1', jid).length > 0);
-    dbMod.deleteConversationNote(note.id, 'dev-1', jid);
-    assert.equal(dbMod.listNoteEditHistory(note.id, 'dev-1', jid).length, 0);
-    assert.equal(dbMod.listConversationNotes('dev-1', jid).length, 0);
+    const note = dbMod.listConversationNotes('dev-1', jid, connId)[0];
+    assert.ok(dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId).length > 0);
+    dbMod.deleteConversationNote(note.id, 'dev-1', jid, connId);
+    assert.equal(dbMod.listNoteEditHistory(note.id, 'dev-1', jid, connId).length, 0);
+    assert.equal(dbMod.listConversationNotes('dev-1', jid, connId).length, 0);
   });
 
   it('MESSAGE_EDITED flags the cached message with the edit time; a replay keeps it', () => {
@@ -167,8 +172,8 @@ describe('P2-7 unit: note history + edited-message flags', () => {
         url: '',
         file_length: 0,
       },
-    ]);
-    const before = dbMod.getCachedMessage('dev-1', jid, 'm-1')!;
+    ], {connectionId: connId});
+    const before = dbMod.getCachedMessage('dev-1', jid, 'm-1', connId)!;
     assert.ok(!before.is_edited, 'unedited message must not be flagged');
     assert.ok(!before.edited_at, 'unedited message must have no edit time');
 
@@ -176,6 +181,7 @@ describe('P2-7 unit: note history + edited-message flags', () => {
     const editedEvent = (body: string, ts: string) => ({
       code: 'MESSAGE_EDITED',
       message: '',
+      connection_id: connId,
       result: {
         original_message_id: 'm-1',
         chat_id: jid,
@@ -187,20 +193,20 @@ describe('P2-7 unit: note history + edited-message flags', () => {
       },
     });
     syncMod.handleUpstreamGowaEvent('dev-1', editedEvent('النص المعدّل', editTs));
-    const edited = dbMod.getCachedMessage('dev-1', jid, 'm-1')!;
+    const edited = dbMod.getCachedMessage('dev-1', jid, 'm-1', connId)!;
     assert.equal(edited.content, 'النص المعدّل');
     assert.ok(edited.is_edited === true, 'edited message must be flagged');
     assert.equal(edited.edited_at, editTs, 'edit time must come from the edit event');
 
     // Exact replay (WS + webhook double delivery): flag stays, time unchanged.
     syncMod.handleUpstreamGowaEvent('dev-1', editedEvent('النص المعدّل', '2026-11-28T15:31:00.000Z'));
-    const replayed = dbMod.getCachedMessage('dev-1', jid, 'm-1')!;
+    const replayed = dbMod.getCachedMessage('dev-1', jid, 'm-1', connId)!;
     assert.ok(replayed.is_edited === true);
     assert.equal(replayed.edited_at, editTs, 'a replay must not move the edit time');
 
     // A genuinely different edit updates the flag time.
     syncMod.handleUpstreamGowaEvent('dev-1', editedEvent('النص المعدّل مرة أخرى', '2026-11-28T15:45:00.000Z'));
-    const editedAgain = dbMod.getCachedMessage('dev-1', jid, 'm-1')!;
+    const editedAgain = dbMod.getCachedMessage('dev-1', jid, 'm-1', connId)!;
     assert.equal(editedAgain.edited_at, '2026-11-28T15:45:00.000Z');
   });
 
@@ -235,15 +241,15 @@ describe('P2-7 unit: note history + edited-message flags', () => {
         url: '',
         file_length: 0,
       },
-    ]);
-    const live = (dbMod.getCachedMessage('dev-1', jid, 'm-e')!);
-    const livePlain = dbMod.getCachedMessage('dev-1', jid, 'm-p')!;
+    ], {connectionId: connId});
+    const live = (dbMod.getCachedMessage('dev-1', jid, 'm-e', connId)!);
+    const livePlain = dbMod.getCachedMessage('dev-1', jid, 'm-p', connId)!;
     // Simulate the gateway returning both messages without any edit flags.
     const gatewayView = [
       {...live, is_edited: undefined, edited_at: undefined},
       {...livePlain, is_edited: undefined, edited_at: undefined},
     ];
-    const merged = dbMod.syncAndMergeChatMessages('dev-1', jid, gatewayView, {offset: 0});
+    const merged = dbMod.syncAndMergeChatMessages('dev-1', jid, gatewayView, {offset: 0, connectionId: connId});
     const editedMsg = merged.messages.find((m) => m.id === 'm-e')!;
     assert.ok(editedMsg.is_edited === true, 'merged payload must keep the edited flag');
     assert.equal(editedMsg.edited_at, '2026-11-28T15:30:00.000Z');

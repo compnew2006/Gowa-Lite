@@ -41,10 +41,17 @@ const DEVICE_TABLES = [
   'pending_away_replies',
   'chat_close_ratings',
   'schedule_ownership',
+  // Task 3.2 (D5): the idempotency table carries a connection_id and is
+  // in the repo's DEVICE_TABLES.
+  'sent_message_idempotency',
+  // Task 3.3 (D6): the deletion tombstone is a device table too.
+  'deleted_chats',
 ];
 
 const {db, closeDatabaseSafely} = await import('../../server/db/connection.ts');
-await import('../../server/db/schema.ts');
+const {bootstrapSchema} = await import('../../server/db/schema.ts');
+// Task 3.4 (D9): the schema no longer builds at import — bootstrap it.
+bootstrapSchema();
 
 const tableNames = [...DEVICE_TABLES, 'gowa_connections'];
 const tables: Record<string, unknown> = {};

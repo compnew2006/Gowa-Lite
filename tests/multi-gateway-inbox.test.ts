@@ -85,6 +85,7 @@ describe('multi-gateway-inbox', () => {
     pair = await startMockGowaPair();
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleRepo = await import('../server/db/lifecycle-repo.ts');
     const deviceRoutes = await import('../server/routes/devices.ts');
     const inboxRoutes = await import('../server/routes/unified-inbox.ts');

@@ -17,6 +17,11 @@ const {migrateSingleGatewayToFirstConnection} = await import(
   '../../server/db/migrate-multi-gateway.ts'
 );
 const {closeDatabaseSafely} = await import('../../server/db/connection.ts');
+const {bootstrapSchema} = await import('../../server/db/schema.ts');
+
+// Task 3.4 (D9): the schema no longer builds at import — bootstrap it
+// before the migration, exactly as a real server start would.
+bootstrapSchema();
 
 try {
   const result = await migrateSingleGatewayToFirstConnection();

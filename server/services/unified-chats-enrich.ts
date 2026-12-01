@@ -23,7 +23,7 @@ import {
   hasPendingChatCloseRating,
 } from './chat-close-rating.ts';
 import {
-  evaluateCachedCustomerMessageReopen,
+  evaluateCachedCustomerMessageReopens,
   getChatLifecycleMap,
   handleIncomingCustomerMessageLifecycle,
   listAssignmentsForDevices,
@@ -75,16 +75,23 @@ export async function runInitialUnreadCatchup(params: {
   }
   // Reopen must not depend on a cache-miss: a closed chat whose newest
   // cached customer message is newer than the close reopens even when its
-  // watermark already advanced (needs_catchup = 0). The helper short-circuits
-  // on one indexed assignment read for non-closed chats.
+  // watermark already advanced (needs_catchup = 0). The batched helper
+  // short-circuits non-closed chats on one assignment fetch for the
+  // whole page.
   const onRatingRecorded = (deviceId: string, connectionId = ''): void => {
     wsBridge.broadcast(buildCloseRatingUpdatedEvent(deviceId, connectionId));
   };
-  for (const chat of pagedChats) {
-    const reopened = evaluateCachedCustomerMessageReopen(chat.device_id, chat.jid, {
-      onRatingRecorded,
+  // Task 3.6 (D10): the reopen check is batched — one assignment fetch
+  // + one scoped messages fetch for the whole page, instead of a
+  // per-chat assignment read (plus a message read per scope) per chat.
+  for (const reopened of evaluateCachedCustomerMessageReopens(
+    pagedChats.map((chat) => ({
+      device_id: chat.device_id,
+      chat_jid: chat.jid,
       connectionId: chat.connection_id,
-    });
+    })),
+    {onRatingRecorded},
+  )) {
     if (reopened) wsBridge.broadcast(reopened);
   }
   // Tab-independent reopen (gap 1): closed chats never reach `pagedChats`
@@ -93,14 +100,17 @@ export async function runInitialUnreadCatchup(params: {
   // upstream fetch; each candidate still goes through the rating-aware
   // helper. This runs only where this catchup runs (offset 0, non-closed
   // tab); the closed tab deliberately does not trigger it (see plan).
-  for (const candidate of listClosedChatsWithNewerCachedCustomerMessage(
+  const closedCandidates = listClosedChatsWithNewerCachedCustomerMessage(
     devices.map((d) => ({connectionId: d.connectionId, deviceId: d.device.id})),
+  );
+  for (const reopened of evaluateCachedCustomerMessageReopens(
+    closedCandidates.map((candidate) => ({
+      device_id: candidate.device_id,
+      chat_jid: candidate.chat_jid,
+      connectionId: candidate.connection_id,
+    })),
+    {onRatingRecorded},
   )) {
-    const reopened = evaluateCachedCustomerMessageReopen(
-      candidate.device_id,
-      candidate.chat_jid,
-      {onRatingRecorded, connectionId: candidate.connection_id},
-    );
     if (reopened) wsBridge.broadcast(reopened);
   }
   if (pendingCatchups.length === 0) return;

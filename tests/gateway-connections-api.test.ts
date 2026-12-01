@@ -87,6 +87,7 @@ describe('gateway-connections-api', () => {
     deadUrl = `http://127.0.0.1:${deadPort}`;
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const routes = await import('../server/routes/gateway-connections.ts');
 
     const admin = dbMod.createUser({
@@ -317,7 +318,7 @@ describe('gateway-connections-api', () => {
     assert.ok(dbMod.getGowaConnection(target.id), 'connection must survive a refused delete');
   });
 
-  it('DELETE a connection without devices purges all its orphan rows in the 21 tables', async () => {
+  it('DELETE a connection without devices purges all its orphan rows in the 23 tables', async () => {
     const admin = dbMod.listUsers().find((u) => u.username === 'apiadmin')!;
     const doomed = dbMod.createGowaConnection({name: 'Orphaned', url: pair.a.baseUrl});
     const kept = dbMod.createGowaConnection({name: 'Survivor', url: pair.b.baseUrl});
@@ -339,7 +340,7 @@ describe('gateway-connections-api', () => {
     const after = countConnectionRows(dbMod.db, doomed.id);
     assert.ok(
       Object.values(after).every((n) => n === 0),
-      `orphan rows must be zero in all 21 tables, got ${JSON.stringify(after)}`,
+      `orphan rows must be zero in all 23 tables, got ${JSON.stringify(after)}`,
     );
     const keptCounts = countConnectionRows(dbMod.db, kept.id);
     assert.ok(Object.values(keptCounts).every((n) => n === 1), 'other connection untouched');

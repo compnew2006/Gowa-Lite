@@ -78,6 +78,7 @@ describe('client-double-press', () => {
     const mockUrl = `http://127.0.0.1:${mockPort}`;
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const messageRoutes = await import('../server/routes/inbox-messages.ts');
     const chatsApi = await import('../src/api/requests/chats.ts');
     sendUnifiedTextMessage = chatsApi.sendUnifiedTextMessage;

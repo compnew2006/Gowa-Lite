@@ -65,6 +65,11 @@ function messageEvent(deviceId: string, id: string, content: string) {
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
+  // Task 3.2 (D5): the agents below hold bare ['dev-1']; without a
+  // connection the FK refuses the ('', 'dev-1') pair. Register one
+  // (never fetched) so the pairs stamp to it.
+  dbMod.createGowaConnection({name: 'WS Batch GW', url: 'http://127.0.0.1:9/ws-batch'});
   wsBridgeMod = await import('../server/ws-bridge.ts');
 });
 

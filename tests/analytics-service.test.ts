@@ -32,6 +32,7 @@ describe('analytics service', () => {
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     serviceMod = await import('../server/services/analytics-service.ts');
   });
 
@@ -58,6 +59,20 @@ describe('analytics service', () => {
     let agent2Id = 0;
 
     before(() => {
+      // Task 3.2 (D5): this fixture seeds rows without a connection_id
+      // (the '' default) — the analytics counts are connection-agnostic,
+      // so the rows are seeded with FK enforcement off, exactly how a
+      // real pre-FK database looks. Enforcement is restored before the
+      // function returns.
+      dbMod.db.exec('PRAGMA foreign_keys=OFF');
+      try {
+        seedFixtureData();
+      } finally {
+        dbMod.db.exec('PRAGMA foreign_keys=ON');
+      }
+    });
+
+    function seedFixtureData(): void {
       const db = dbMod.db;
       const agentRole = db
         .prepare("SELECT id FROM roles WHERE slug = 'agent'")
@@ -124,7 +139,7 @@ describe('analytics service', () => {
       insertMessage.run('m10', 10, YESTERDAY_1000Z, 1, 0);
       // No timestamp: never counted as today.
       insertMessage.run('m11', 11, 0, 0, 0);
-    });
+    }
 
     it('counts open, waiting and closed-today chats from the right sources', () => {
       const overview = serviceMod.getAnalyticsOverview(NOW_MS);

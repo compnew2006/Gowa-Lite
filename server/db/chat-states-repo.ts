@@ -455,11 +455,37 @@ export function clearChatHistoryInDb(
   });
 }
 
+export interface DeletedChat {
+  connection_id: string;
+  device_id: string;
+  chat_jid: string;
+  deleted_at_ms: number;
+  deleted_by_user_id: number | null;
+  deleted_by_name: string;
+  created_at: string;
+}
+
+export function getDeletedChat(
+  connectionId: string,
+  deviceId: string,
+  chatJid: string,
+): DeletedChat | undefined {
+  return queryOne<DeletedChat>(
+    `SELECT connection_id, device_id, chat_jid, deleted_at_ms, deleted_by_user_id, deleted_by_name, created_at
+     FROM deleted_chats
+     WHERE connection_id = ? AND device_id = ? AND chat_jid = ?`,
+    connectionId,
+    deviceId,
+    chatJid,
+  );
+}
+
 export function deleteChatInDb(
   deviceId: string,
   chatJid: string,
   nowMs = Date.now(),
   connectionId = '',
+  deletedBy?: {userId: number | null; userName: string},
 ): {deletedBeforeMs: number} {
   return withImmediateTransaction(() => {
     db.prepare(`
@@ -513,6 +539,59 @@ export function deleteChatInDb(
       connectionId,
       deviceId,
       chatJid,
+    );
+    // Task 3.3 (D6, decision ز): everything the chat owns goes in the
+    // same transaction — the notes and their edit history, the close
+    // ratings, the away-reply logs and pending replies, and the
+    // call-reject logs. A deleted chat leaves nothing behind to
+    // re-attach if it comes back with a new message.
+    db.prepare('DELETE FROM note_edit_history WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
+      deviceId,
+      chatJid,
+    );
+    db.prepare('DELETE FROM conversation_notes WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
+      deviceId,
+      chatJid,
+    );
+    db.prepare('DELETE FROM chat_close_ratings WHERE connection_id = ? AND device_id = ? AND chat_jid = ?').run(
+      connectionId,
+      deviceId,
+      chatJid,
+    );
+    db.prepare('DELETE FROM away_reply_log WHERE connection_id = ? AND device_id = ? AND jid = ?').run(
+      connectionId,
+      deviceId,
+      chatJid,
+    );
+    db.prepare('DELETE FROM pending_away_replies WHERE connection_id = ? AND device_id = ? AND jid = ?').run(
+      connectionId,
+      deviceId,
+      chatJid,
+    );
+    db.prepare(
+      'DELETE FROM call_auto_reject_logs WHERE connection_id = ? AND device_id = ? AND caller_jid = ?',
+    ).run(connectionId, deviceId, chatJid);
+    // The tombstone: audit row AND the guard the inbound path checks
+    // before caching a late WS event. A second delete re-stamps it.
+    db.prepare(
+      `INSERT INTO deleted_chats
+         (connection_id, device_id, chat_jid, deleted_at_ms, deleted_by_user_id, deleted_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(connection_id, device_id, chat_jid) DO UPDATE SET
+         deleted_at_ms = excluded.deleted_at_ms,
+         deleted_by_user_id = excluded.deleted_by_user_id,
+         deleted_by_name = excluded.deleted_by_name,
+         created_at = excluded.created_at`,
+    ).run(
+      connectionId,
+      deviceId,
+      chatJid,
+      nowMs,
+      deletedBy?.userId ?? null,
+      deletedBy?.userName ?? '',
+      new Date(nowMs).toISOString(),
     );
 
     return {deletedBeforeMs: nowMs};

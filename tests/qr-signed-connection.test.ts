@@ -54,6 +54,7 @@ describe('qr-signed-connection (review fix 8)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const authRoutes = await import('../server/routes/auth.ts');
     const deviceRoutes = await import('../server/routes/devices.ts');
 

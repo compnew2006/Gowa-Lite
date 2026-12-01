@@ -37,6 +37,7 @@ describe('Phase 4 RBAC Unit & Migration Verification', () => {
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     wsMod = await import('../server/ws-bridge.ts');
   });
 

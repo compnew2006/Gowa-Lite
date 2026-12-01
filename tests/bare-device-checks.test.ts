@@ -67,6 +67,7 @@ describe('bare-device-checks (S2)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const authRoutes = await import('../server/routes/auth.ts');
     const accountRoutes = await import('../server/routes/account.ts');
     const miscRoutes = await import('../server/routes/misc.ts');

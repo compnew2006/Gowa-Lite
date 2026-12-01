@@ -158,6 +158,83 @@ export function getBusinessHoursSettings(deviceId: string, connectionId = ''): B
   };
 }
 
+/**
+ * Task 3.8 (D11) + review fix (phase 3, re-review): collapse duplicate
+ * business-hour windows to one row per
+ * (connection_id, device_id, canonical days, start_time, end_time),
+ * keeping the lowest id. The grouping key uses CANONICAL days
+ * (sorted): grouping by the raw `days` text treated [1,2] and [2,1]
+ * as two different windows, so both survived. The survivor is also
+ * rewritten to canonical form — without that, the UNIQUE index
+ * (which keys on the raw text) would still admit a later [1,2] insert
+ * next to a surviving [2,1] row. Canonicalising in JS: sorting a JSON
+ * array inside SQL is impractical. A row whose days do not parse as a
+ * JSON array is grouped by its raw text and left untouched.
+ *
+ * Two callers, one rule: the boot dedup in bootstrapSchema (which
+ * guards on the connection_id column — a genuinely legacy table has
+ * none yet) and migrateCategoryB, which must dedup AFTER stamping the
+ * connection_id and BEFORE creating the UNIQUE index — otherwise a
+ * legacy DB with duplicate windows fails the whole phase-0 migration
+ * (CREATE UNIQUE INDEX throws) and the server refuses to boot. The
+ * caller creates the index; this helper only dedups and reports what
+ * it removed, so the migration's row-count verification can allow
+ * exactly that many fewer rows.
+ */
+export function deduplicateBusinessHourWindows(): {removed: number; rewritten: number} {
+  const windowRows = queryAll<{
+    id: number;
+    connection_id: string;
+    device_id: string;
+    days: string;
+    start_time: string;
+    end_time: string;
+  }>(
+    'SELECT id, connection_id, device_id, days, start_time, end_time FROM business_hour_windows ORDER BY id ASC',
+  );
+  const seenCanonicalKeys = new Set<string>();
+  const duplicateIds: number[] = [];
+  const rewriteDays = new Map<number, string>();
+  for (const row of windowRows) {
+    let canonicalDays: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(row.days);
+      if (Array.isArray(parsed)) {
+        const days = parsed.map((d) => Number(d)).filter((n) => Number.isFinite(n));
+        canonicalDays = JSON.stringify([...days].sort((a, b) => a - b));
+      }
+    } catch {
+      canonicalDays = null;
+    }
+    const key = [
+      row.connection_id,
+      row.device_id,
+      canonicalDays ?? `raw:${row.days}`,
+      row.start_time,
+      row.end_time,
+    ].join('|');
+    if (seenCanonicalKeys.has(key)) {
+      duplicateIds.push(row.id);
+    } else {
+      seenCanonicalKeys.add(key);
+      if (canonicalDays !== null && row.days !== canonicalDays) {
+        rewriteDays.set(row.id, canonicalDays);
+      }
+    }
+  }
+  if (duplicateIds.length > 0) {
+    const placeholders = duplicateIds.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM business_hour_windows WHERE id IN (${placeholders})`).run(...duplicateIds);
+  }
+  if (rewriteDays.size > 0) {
+    const rewriteStmt = db.prepare('UPDATE business_hour_windows SET days = ? WHERE id = ?');
+    for (const [id, days] of rewriteDays) {
+      rewriteStmt.run(days, id);
+    }
+  }
+  return {removed: duplicateIds.length, rewritten: rewriteDays.size};
+}
+
 export function upsertBusinessHoursSettings(
   deviceId: string,
   input: BusinessHoursSettingsInput,
@@ -191,8 +268,18 @@ export function upsertBusinessHoursSettings(
       `INSERT INTO business_hour_windows (connection_id, device_id, days, start_time, end_time)
        VALUES (?, ?, ?, ?, ?)`,
     );
+    // Task 3.8 (D11): dedup before inserting. The days are canonicalised
+    // (sorted) so [2,1] and [1,2] are the same window, and an exact
+    // duplicate is skipped. Zod already rejects duplicates at the API;
+    // this is the repo-level defense in depth, and the UNIQUE index in
+    // bootstrapSchema is the last line.
+    const seenWindows = new Set<string>();
     for (const window of input.windows) {
-      insertWindow.run(connectionId, deviceId, JSON.stringify(window.days), window.start_time, window.end_time);
+      const days = JSON.stringify([...window.days].sort((a, b) => a - b));
+      const key = `${days}|${window.start_time}|${window.end_time}`;
+      if (seenWindows.has(key)) continue;
+      seenWindows.add(key);
+      insertWindow.run(connectionId, deviceId, days, window.start_time, window.end_time);
     }
   });
   return getBusinessHoursSettings(deviceId, connectionId);

@@ -35,10 +35,18 @@ describe('Chat Row Context Menu (Unit)', () => {
   let dbMod: typeof import('../server/db.ts');
   let schemasMod: typeof import('../server/validation/schemas.ts');
 
+  let connId: string;
+
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     schemasMod = await import('../server/validation/schemas.ts');
+    // Review fix (phase 3, item 2): the pin/archive/block/mute/unread
+    // seeds run on a real connection with FK enforcement ON, as in
+    // production — the old withLegacyWrites wrapper hid ''-scoped
+    // writes around the whole test body.
+    connId = dbMod.createGowaConnection({name: 'Row Menu GW', url: 'http://127.0.0.1:9/row-menu'}).id;
   });
 
   after(() => {
@@ -159,6 +167,7 @@ describe('Chat Row Context Menu (Unit)', () => {
   });
 
   it('persists pin, archive override, block, mute, manual unread, favourites, lists, clear, and delete in SQLite', () => {
+    // The seeds below run on the real connection (see before()).
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
     const userA = dbMod.createUser({
@@ -182,50 +191,50 @@ describe('Chat Row Context Menu (Unit)', () => {
     const jid = '966501234567@s.whatsapp.net';
 
     // Pin & archive & block
-    const pinned = dbMod.setChatPinState(devId, jid, true);
+    const pinned = dbMod.setChatPinState(devId, jid, true, undefined, connId);
     assert.equal(pinned.is_pinned, true);
     assert.ok(pinned.pinned_at_ms > 0);
-    const unpinned = dbMod.setChatPinState(devId, jid, false);
+    const unpinned = dbMod.setChatPinState(devId, jid, false, undefined, connId);
     assert.equal(unpinned.is_pinned, false);
     assert.equal(unpinned.pinned_at_ms, 0);
 
-    const archived = dbMod.setChatArchiveOverride(devId, jid, true);
+    const archived = dbMod.setChatArchiveOverride(devId, jid, true, undefined, connId);
     assert.equal(archived.archived_override, true);
 
-    assert.equal(dbMod.isChatBlocked(devId, jid), false);
-    dbMod.setChatBlockedState(devId, jid, true);
-    assert.equal(dbMod.isChatBlocked(devId, jid), true);
+    assert.equal(dbMod.isChatBlocked(devId, jid, connId), false);
+    dbMod.setChatBlockedState(devId, jid, true, undefined, connId);
+    assert.equal(dbMod.isChatBlocked(devId, jid, connId), true);
 
     // Mute per user
-    const mutedAlways = dbMod.setUserChatMute(userA.id, devId, jid, 'always');
+    const mutedAlways = dbMod.setUserChatMute(userA.id, devId, jid, 'always', undefined, connId);
     assert.equal(mutedAlways, -1);
-    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`::${devId}::${jid}`]);
+    assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), [`${connId}::${devId}::${jid}`]);
     assert.deepEqual(dbMod.getUserMutedChatKeys(userB.id), []);
-    dbMod.setUserChatMute(userA.id, devId, jid, 'unmute');
+    dbMod.setUserChatMute(userA.id, devId, jid, 'unmute', undefined, connId);
     assert.deepEqual(dbMod.getUserMutedChatKeys(userA.id), []);
 
     // Manual unread isolated per user
-    dbMod.markChatUnreadForUser(userA.id, devId, jid);
-    const countsA = dbMod.getUnreadCountsForUser(userA, [{device_id: devId, chat_jid: jid}]);
-    const countsB = dbMod.getUnreadCountsForUser(userB, [{device_id: devId, chat_jid: jid}]);
-    assert.equal(countsA.get(`::${devId}::${jid}`), 1);
-    assert.equal(countsB.get(`::${devId}::${jid}`) ?? 0, 0);
-    dbMod.markChatReadForUser(userA.id, devId, jid);
+    dbMod.markChatUnreadForUser(userA.id, devId, jid, connId);
+    const countsA = dbMod.getUnreadCountsForUser(userA, [{device_id: devId, chat_jid: jid, connection_id: connId}]);
+    const countsB = dbMod.getUnreadCountsForUser(userB, [{device_id: devId, chat_jid: jid, connection_id: connId}]);
+    assert.equal(countsA.get(`${connId}::${devId}::${jid}`), 1);
+    assert.equal(countsB.get(`${connId}::${devId}::${jid}`) ?? 0, 0);
+    dbMod.markChatReadForUser(userA.id, devId, jid, connId);
     const countsAAfterRead = dbMod.getUnreadCountsForUser(userA, [
-      {device_id: devId, chat_jid: jid},
+      {device_id: devId, chat_jid: jid, connection_id: connId},
     ]);
-    assert.equal(countsAAfterRead.get(`::${devId}::${jid}`) ?? 0, 0);
+    assert.equal(countsAAfterRead.get(`${connId}::${devId}::${jid}`) ?? 0, 0);
 
     // Favourite & custom lists
-    dbMod.setUserChatFavourite(userA.id, devId, jid, true);
-    const prefsA = dbMod.getUserChatPreferencesMap(userA.id, [devId]);
-    assert.equal(prefsA.get(`::${devId}::${jid}`)?.is_favourite, true);
+    dbMod.setUserChatFavourite(userA.id, devId, jid, true, undefined, connId);
+    const prefsA = dbMod.getUserChatPreferencesMap(userA.id, [{connectionId: connId, deviceId: devId}]);
+    assert.equal(prefsA.get(`${connId}::${devId}::${jid}`)?.is_favourite, true);
 
     const vipList = dbMod.createChatListForUser(userA.id, 'VIP');
     assert.throws(() => dbMod.createChatListForUser(userA.id, 'vip'));
     // Task 0.3: setChatListMembership no longer defaults the connection
     // to '' — the caller stamps a real connection.
-    const assigned = dbMod.setChatListMembership(userA.id, devId, jid, [vipList.id], 'conn-test');
+    const assigned = dbMod.setChatListMembership(userA.id, devId, jid, [vipList.id], connId);
     assert.deepEqual(assigned, [vipList.id]);
     const listsWithVip = dbMod.listChatListsForUser(userA.id);
     assert.equal(listsWithVip.find((l) => l.id === vipList.id)?.chat_count, 1);
@@ -238,7 +247,7 @@ describe('Chat Row Context Menu (Unit)', () => {
     // Clear chat hides earlier messages while preserving newer ones
     const tOld = '2026-11-24T01:00:00.000Z';
     const tNew = new Date(Date.now() + 60_000).toISOString();
-    const clearResult = dbMod.clearChatHistoryInDb(devId, jid);
+    const clearResult = dbMod.clearChatHistoryInDb(devId, jid, undefined, connId);
     assert.ok(clearResult.clearedBeforeMs > 0);
     const merged = dbMod.syncAndMergeChatMessages(
       devId,
@@ -272,6 +281,7 @@ describe('Chat Row Context Menu (Unit)', () => {
       {
         offset: 0,
         limit: 40,
+        connectionId: connId,
       },
     );
     assert.deepEqual(

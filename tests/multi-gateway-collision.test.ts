@@ -35,8 +35,24 @@ describe('multi-gateway collision (phase 1.6 — composite identity)', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleRepoMod = await import('../server/db/lifecycle-repo.ts');
     pair = await startMockGowaPair();
+    // Task 3.2 (D5): the tests below write repo rows under the literal
+    // ids 'conn-a'/'conn-b' — the FK on connection_id refuses ids with
+    // no gowa_connections row. Register both ids as real connections
+    // (with the mock gateways' URLs) so every assertion stays verbatim.
+    const nowIso = new Date().toISOString();
+    for (const [id, url] of [
+      [connA, pair.a.baseUrl],
+      [connB, pair.b.baseUrl],
+    ] as const) {
+      dbMod.db
+        .prepare(
+          `INSERT INTO gowa_connections (id, name, url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, `Gateway ${id === connA ? 'A' : 'B'}`, url, nowIso, nowIso);
+    }
   });
 
   after(async () => {

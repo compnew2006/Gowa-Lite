@@ -1,4 +1,5 @@
 import type {Router} from 'express';
+import {getDeletedChat} from '../db.ts';
 import {GowaError, gowaFetch} from '../gowa-client.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {
@@ -90,6 +91,16 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         const payload = validateAndBuildSchedulePayload(req.body as ScheduleInputBody, {
           requirePhone: true,
         });
+        // Re-review round 3, fix 3: creating a schedule for a deleted
+        // chat 404s before any gateway call (no orphan schedule) and
+        // before the ownership stamp and the schedule_created event.
+        // The chat here comes from the recipient phone (no chat in
+        // this URL); an unknown recipient has no tombstone to check.
+        const payloadChatJid = normalizeWhatsAppJid(String(payload.phone || ''));
+        if (payloadChatJid && getDeletedChat(connectionId, deviceId, payloadChatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
         const result = await createScheduleViaGowa(deviceId, payload, undefined, undefined, connectionId);
         await recordCreatedScheduleOwnership(
           deviceId,
@@ -162,6 +173,17 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         // Review fix 4: the manage check resolves the owned connection
         // once; the action runs on that same connection.
         const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: a schedule action on a deleted chat
+        // 404s before the gateway call and before the lifecycle event
+        // (and before the ownership delete on cancel). The chat comes
+        // from the ownership record (no chat in this URL); a schedule
+        // with no known chat has no tombstone to check. The lookup is
+        // done once here and reused for the event below.
+        const actionChatJid = getScheduleChatJid(deviceId, scheduleId, connectionId);
+        if (actionChatJid && getDeletedChat(connectionId, deviceId, actionChatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
         if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }
@@ -176,9 +198,6 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         } as const;
         const actionEventType =
           scheduleActionEvent[req.params.action as keyof typeof scheduleActionEvent];
-        const actionChatJid = actionEventType
-          ? getScheduleChatJid(deviceId, scheduleId, connectionId)
-          : null;
         if (actionEventType && actionChatJid) {
           recordChatActionEvent({
             deviceId,

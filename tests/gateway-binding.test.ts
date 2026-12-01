@@ -21,6 +21,7 @@ describe('gateway-binding', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     binding = await import('../server/services/gateway-binding.ts');
     dbMod.setAccountAlias('single', 'Single Line', 'conn-a');
     dbMod.setAccountAlias('d1', 'Line A', 'conn-a');
@@ -31,13 +32,21 @@ describe('gateway-binding', () => {
     // really on a connection — 'mixed' is on conn-b AND has a '' row.
     dbMod.setAccountAlias('transitional', 'Transitional Line', '');
     dbMod.setAccountAlias('mixed', 'Mixed Line', 'conn-b');
-    for (const deviceId of ['mixed', 'd1']) {
-      dbMod.db
-        .prepare(
-          `INSERT INTO chat_assignments (connection_id, device_id, chat_jid, status, updated_at)
-           VALUES ('', ?, '123@s.whatsapp.net', 'open', 0)`,
-        )
-        .run(deviceId);
+    // Task 3.2 (D5): the fresh schema enforces the connection FK, so
+    // transitional '' rows can only be seeded with enforcement off —
+    // exactly how a real pre-FK database looks.
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      for (const deviceId of ['mixed', 'd1']) {
+        dbMod.db
+          .prepare(
+            `INSERT INTO chat_assignments (connection_id, device_id, chat_jid, status, updated_at)
+             VALUES ('', ?, '123@s.whatsapp.net', 'open', 0)`,
+          )
+          .run(deviceId);
+      }
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
     }
   });
 
@@ -46,15 +55,33 @@ describe('gateway-binding', () => {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
-  it('strict write resolver keeps a device with no local rows on the transitional scope (documented exception)', () => {
-    // Review fix 9 — DOCUMENTED EXCEPTION, not a throw: a first-use
-    // device is gateway-real but has no local rows yet (no alias,
-    // assignment or sync row until it is used), so there is no real
-    // connection to write under. '' is the transitional scope the
-    // backfill stamps later — not a guess at a gateway. Sends are the
-    // callers that must fail closed, and they use
+  it('strict write resolver keeps a device with no local rows on the transitional scope when no gateway exists', () => {
+    // Review fix 9 — DOCUMENTED EXCEPTION, narrowed by task 3.2 (D5):
+    // with NO connection in the registry there is no gateway to name,
+    // so a first-use device (no local rows yet) stays on '' — the
+    // transitional scope reads (notes, lifecycle) keep working on a
+    // gateway-less install. The D5 boundary: as soon as connections
+    // exist, an unknown device no longer falls back to '' — one enabled
+    // connection resolves to it (next test), two or more fail closed
+    // with 404 DEVICE_CONNECTION_UNKNOWN — because the FK refuses new
+    // '' rows and the old fallback only produced a 500 at the write.
+    // Sends are the callers that must fail closed, and they use
     // resolveSendConnectionId (live index) instead of this resolver.
     assert.equal(binding.resolveWriteConnectionIdStrict('never-seen-device'), '');
+  });
+
+  it('strict write resolver resolves a device with no local rows to the single enabled connection', () => {
+    // The first-use exception, mirroring resolveRoutingConnectionId:
+    // with exactly one enabled connection there is nothing to guess.
+    const conn = dbMod.createGowaConnection({
+      name: 'Only GW',
+      url: 'http://127.0.0.1:9/only-gw',
+    });
+    try {
+      assert.equal(binding.resolveWriteConnectionIdStrict('never-seen-device'), conn.id);
+    } finally {
+      dbMod.deleteGowaConnection(conn.id);
+    }
   });
 
   it('strict write resolver keeps a transitional-only device on \'\' (documented legacy exception)', () => {

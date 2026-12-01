@@ -25,6 +25,7 @@ describe('Chat list last-message preview (P2-2)', () => {
   let unifiedMod: typeof import('../server/services/unified-chats-service.ts');
 
   let agent: PublicUser;
+  let connId: string;
   const deviceId = 'dev-1';
   const jidText = '966500000001@s.whatsapp.net';
   const jidMedia = '966500000002@s.whatsapp.net';
@@ -48,9 +49,8 @@ describe('Chat list last-message preview (P2-2)', () => {
       device_id: deviceId,
       device_display_name: 'Dev 1',
       device_state: 'logged_in' as GowaDevice['state'],
-      // Phase 5: transitional '' connection — scoped keys are `::dev-1::jid`.
-      connection_id: '',
-      connection_name: '',
+      connection_id: connId,
+      connection_name: 'Preview GW',
     };
   }
 
@@ -76,14 +76,19 @@ describe('Chat list last-message preview (P2-2)', () => {
         file_length: 0,
         ...(extra.is_revoked ? {is_revoked: true} : {}),
       },
-    ]);
+    ], {connectionId: connId});
   }
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     messagesMod = await import('../server/db/messages-repo.ts');
     unifiedMod = await import('../server/services/unified-chats-service.ts');
+    // Review fix (phase 3, item 2): the seeds and reads run on a real
+    // connection with FK enforcement ON, as in production — the old
+    // whole-file PRAGMA foreign_keys=OFF hid ''-scoped writes.
+    connId = dbMod.createGowaConnection({name: 'Preview GW', url: 'http://127.0.0.1:9/preview'}).id;
 
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
@@ -119,33 +124,34 @@ describe('Chat list last-message preview (P2-2)', () => {
     assert.equal(typeof getPreviews, 'function', 'getLastMessagePreviews must exist');
     const previews = (
       getPreviews as (
-        chats: Array<{device_id: string; chat_jid: string}>,
+        chats: Array<{device_id: string; chat_jid: string; connection_id: string}>,
       ) => Map<string, {text: string; media_type: string}>
     )([
-      {device_id: deviceId, chat_jid: jidText},
-      {device_id: deviceId, chat_jid: jidMedia},
-      {device_id: deviceId, chat_jid: jidRevoked},
-      {device_id: deviceId, chat_jid: jidEmpty},
+      {device_id: deviceId, chat_jid: jidText, connection_id: connId},
+      {device_id: deviceId, chat_jid: jidMedia, connection_id: connId},
+      {device_id: deviceId, chat_jid: jidRevoked, connection_id: connId},
+      {device_id: deviceId, chat_jid: jidEmpty, connection_id: connId},
     ]);
-    assert.equal(previews.get(`::${deviceId}::${jidText}`)?.text, 'أهلاً، وصل الطلب؟');
-    assert.equal(previews.get(`::${deviceId}::${jidText}`)?.media_type, '');
-    assert.equal(previews.get(`::${deviceId}::${jidMedia}`)?.text, '');
-    assert.equal(previews.get(`::${deviceId}::${jidMedia}`)?.media_type, 'image');
+    assert.equal(previews.get(`${connId}::${deviceId}::${jidText}`)?.text, 'أهلاً، وصل الطلب؟');
+    assert.equal(previews.get(`${connId}::${deviceId}::${jidText}`)?.media_type, '');
+    assert.equal(previews.get(`${connId}::${deviceId}::${jidMedia}`)?.text, '');
+    assert.equal(previews.get(`${connId}::${deviceId}::${jidMedia}`)?.media_type, 'image');
     // Revoked latest is skipped: the previous visible message is the preview.
-    assert.equal(previews.get(`::${deviceId}::${jidRevoked}`)?.text, 'نص قبل السحب');
-    assert.equal(previews.has(`${deviceId}::${jidEmpty}`), false);
+    assert.equal(previews.get(`${connId}::${deviceId}::${jidRevoked}`)?.text, 'نص قبل السحب');
+    assert.equal(previews.has(`${connId}::${deviceId}::${jidEmpty}`), false);
   });
 
   it('repo: preview query is batched — one statement for 50 chats (no N+1)', () => {
     const getPreviews = (messagesMod as unknown as Record<string, unknown>)
       .getLastMessagePreviews as (
-      chats: Array<{device_id: string; chat_jid: string}>,
+      chats: Array<{device_id: string; chat_jid: string; connection_id: string}>,
     ) => Map<string, {text: string; media_type: string}>;
     assert.equal(typeof getPreviews, 'function', 'getLastMessagePreviews must exist');
 
     const chats50 = Array.from({length: 50}, (_, i) => ({
       device_id: deviceId,
       chat_jid: `96650000${String(2000 + i).padStart(4, '0')}@s.whatsapp.net`,
+      connection_id: connId,
     }));
     for (const [i, c] of chats50.entries()) {
       seedMessage(c.chat_jid, `n-${i}`, `آخر رسالة ${i}`, '', 1);

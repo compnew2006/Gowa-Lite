@@ -3,6 +3,7 @@ import {
   createConversationNote,
   deleteConversationNote,
   getConversationNoteById,
+  getDeletedChat,
   listConversationNotes,
   listNoteEditHistory,
   updateConversationNote,
@@ -126,6 +127,12 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
         const deviceId = decodeRouteParam(req.params.deviceId);
         const chatJid = decodeRouteParam(req.params.jid);
         const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: writing a note on a deleted chat
+        // 404s before any write (note row + note_added lifecycle event).
+        if (getDeletedChat(connectionId, deviceId, chatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
         const parsed = parseSchema(conversationNoteCreateSchema, req.body ?? {});
         const note = createConversationNote({
           deviceId,
@@ -172,6 +179,13 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
         const chatJid = decodeRouteParam(req.params.jid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
         const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: same tombstone guard as the create
+        // — before the note lookup, so a deleted chat answers
+        // CHAT_DELETED even when the note row itself is already gone.
+        if (getDeletedChat(connectionId, deviceId, chatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
 
         const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
         if (!existing) {
@@ -235,6 +249,12 @@ export function registerInboxNoteRoutes(router: Router, wsBridge: GowaWsBridge):
         const chatJid = decodeRouteParam(req.params.jid);
         const noteId = parsePositiveIntId(req.params.noteId, 'معرّف الملاحظة');
         const connectionId = resolveWriteConnectionIdStrict(deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: same tombstone guard as the create
+        // — before the note lookup or the delete.
+        if (getDeletedChat(connectionId, deviceId, chatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
 
         const existing = getConversationNoteById(noteId, deviceId, chatJid, connectionId);
         if (!existing) {

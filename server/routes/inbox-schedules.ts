@@ -1,7 +1,7 @@
 import type {Router} from 'express';
 import express from 'express';
 import multer, {type MulterError} from 'multer';
-import {getAccountAliases, parseTimestampMs} from '../db.ts';
+import {getAccountAliases, getDeletedChat, parseTimestampMs} from '../db.ts';
 import {recordChatActionEvent} from '../db/lifecycle-repo.ts';
 import {GowaError, gowaFetch, type GowaDevice, type GowaPagination} from '../gowa-client.ts';
 import {
@@ -319,6 +319,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         // create a group schedule on this gateway and become its
         // recorded owner.
         const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: creating a schedule on a deleted
+        // chat 404s before any gateway call (no orphan schedule) and
+        // before the ownership stamp and the schedule_created event.
+        if (getDeletedChat(connectionId, deviceId, chatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
         if (!(await parseScheduleUpload(req, res))) return;
         const uploaded = req.file;
         const body = normalizeScheduleBody(
@@ -408,6 +415,13 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
         // Review fix 4: the manage check resolves the owned connection
         // once; the action runs on that same connection.
         const connectionId = resolveOwnedDeviceConnection(req.user!, deviceId, readRequestConnectionId(req));
+        // Re-review round 3, fix 3: a schedule action on a deleted chat
+        // 404s before the gateway call and before the lifecycle event
+        // (and before the ownership delete on cancel).
+        if (getDeletedChat(connectionId, deviceId, chatJid)) {
+          res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
+          return;
+        }
         if (!canManageSchedule(req.user!, deviceId, scheduleId, connectionId)) {
           throw new GowaError(403, 'FORBIDDEN', 'ليس لديك صلاحية إدارة هذه الجدولة');
         }

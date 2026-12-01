@@ -8,7 +8,7 @@ import {after, before, describe, it} from 'node:test';
  * Stage 6 convergence (item 4) — the '' backfill migration.
  *
  * A generated DB: two connections (A first), one legacy '' row in every
- * one of the 21 device tables, one '' row that collides with a real A
+ * one of the 23 device tables, one '' row that collides with a real A
  * row (same key), and one real B row that must be untouched.
  *
  * Expected: '' rows are stamped to the first connection; the colliding
@@ -53,6 +53,11 @@ const DEVICE_TABLES = [
   'pending_away_replies',
   'chat_close_ratings',
   'schedule_ownership',
+  // Task 3.2 (D5): the idempotency table carries a connection_id and is
+  // in the repo's DEVICE_TABLES.
+  'sent_message_idempotency',
+  // Task 3.3 (D6): the deletion tombstone is a device table too.
+  'deleted_chats',
 ];
 
 describe('multi-gateway-backfill', () => {
@@ -78,6 +83,19 @@ describe('multi-gateway-backfill', () => {
   }
 
   function seedLegacyRows(): void {
+    // Task 3.2 (D5): the fresh schema now enforces the connection FK, so
+    // legacy '' rows can only be seeded with enforcement off — exactly
+    // how a real pre-FK database looks. Enforcement is restored before
+    // the function returns.
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      seedLegacyRowsInner();
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
+    }
+  }
+
+  function seedLegacyRowsInner(): void {
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
     const run = (sql: string, ...params: Array<string | number | null>): void => {
@@ -278,6 +296,23 @@ describe('multi-gateway-backfill', () => {
       CHAT,
       nowIso,
     );
+    run(
+      `INSERT INTO sent_message_idempotency
+         (idempotency_key, user_id, device_id, chat_jid, connection_id, kind, status, created_at, updated_at, expires_at)
+       VALUES ('backfill-key-1', 1, 'd1', ?, '', 'text', 'pending', ?, ?, ?)`,
+      CHAT,
+      nowMs,
+      nowMs,
+      nowMs + 86_400_000,
+    );
+    run(
+      `INSERT INTO deleted_chats
+         (connection_id, device_id, chat_jid, deleted_at_ms, deleted_by_user_id, deleted_by_name, created_at)
+       VALUES ('', 'd1', ?, ?, NULL, '', ?)`,
+      CHAT,
+      nowMs,
+      nowIso,
+    );
     // A real B row: must survive untouched.
     run(
       `INSERT INTO conversation_notes
@@ -293,6 +328,7 @@ describe('multi-gateway-backfill', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrate = await import('../server/db/migrate-multi-gateway.ts');
     dbMod.createUser({
       username: 'backfilladmin',

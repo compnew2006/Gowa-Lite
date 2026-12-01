@@ -70,6 +70,7 @@ describe('webhook-secret (S5)', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     connAId = dbMod.createGowaConnection({
       name: 'Gateway A',
       url: 'http://127.0.0.1:9/a',

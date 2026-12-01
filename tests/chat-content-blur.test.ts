@@ -33,11 +33,21 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
   let lifecycleMod: typeof import('../server/services/chat-lifecycle.ts');
   let wsMod: typeof import('../server/ws-bridge.ts');
 
+  let connId: string;
+
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     wsMod = await import('../server/ws-bridge.ts');
+    // Review fix (phase 3, item 2): the claim/close seeds run on a
+    // real connection with FK enforcement ON, as in production — the
+    // old withLegacyWrites wrapper hid ''-scoped writes around the
+    // whole test body. The WS payloads below stay unscoped: with a
+    // single connection the routing resolves them to it, which is
+    // itself production behavior for legacy-shaped events.
+    connId = dbMod.createGowaConnection({name: 'Blur GW', url: 'http://127.0.0.1:9/blur'}).id;
   });
 
   after(() => {
@@ -46,10 +56,11 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
   });
 
   it('redacts WS message and lifecycle payloads for pending, assigned_other, and closed chats while keeping supervisor & owner intact', () => {
+    // Bare device pairs stamp to the single enabled connection.
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
     const managerRole = roles.find((r) => r.slug === 'manager')!;
-
+  
     const agentA = dbMod.createUser({
       username: 'blur_agent_a',
       display_name: 'Blur Agent A',
@@ -82,11 +93,11 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
     assert.equal(lifecycleMod.isLifecycleApplicableJid('120363000001@newsletter'), false);
 
     // 1. Pending state -> agentA redacted, supervisor full access
-    const pendingStateAgent = lifecycleMod.getChatContentAccessState(agentA, 'dev-1', jid);
+    const pendingStateAgent = lifecycleMod.getChatContentAccessState(agentA, 'dev-1', jid, connId);
     assert.equal(pendingStateAgent.allowed, false);
     assert.equal(pendingStateAgent.reason, 'pending');
 
-    const pendingStateSup = lifecycleMod.getChatContentAccessState(supervisor, 'dev-1', jid);
+    const pendingStateSup = lifecycleMod.getChatContentAccessState(supervisor, 'dev-1', jid, connId);
     assert.equal(pendingStateSup.allowed, true);
 
     const rawWsMessage = {
@@ -144,7 +155,7 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
     assert.equal(wsPendingSup.filteredPayload, undefined);
 
     // 2. Claimed by agentA -> agentA unredacted, agentB redacted with 'assigned_other'
-    lifecycleMod.claimChat(agentA, 'dev-1', jid, {cachedTitle: 'Noura Client'});
+    lifecycleMod.claimChat(agentA, 'dev-1', jid, {cachedTitle: 'Noura Client', connectionId: connId});
     const wsOwnerOpen = wsMod.shouldDeliverWsEventToUser(agentA, rawWsMessage);
     assert.equal(wsOwnerOpen.allowed, true);
     assert.equal(wsOwnerOpen.filteredPayload, undefined);
@@ -157,7 +168,7 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
     assert.equal(filteredOther.result.content, '');
 
     // 3. Closed -> agentA redacted with 'closed', lifecycle event note stripped
-    lifecycleMod.closeChat(agentA, 'dev-1', jid, {reason: 'Secret internal close note'});
+    lifecycleMod.closeChat(agentA, 'dev-1', jid, {reason: 'Secret internal close note', connectionId: connId});
     const wsClosedAgent = wsMod.shouldDeliverWsEventToUser(agentA, rawWsMessage);
     assert.equal(wsClosedAgent.allowed, true);
     const filteredClosed = wsClosedAgent.filteredPayload as {result: Record<string, unknown>};
@@ -171,7 +182,7 @@ describe('Server-Side Chat Content Redaction (Unit)', () => {
       result: {
         device_id: 'dev-1',
         chat_jid: jid,
-        assignment: lifecycleMod.getChatLifecycleState('dev-1', jid),
+        assignment: lifecycleMod.getChatLifecycleState('dev-1', jid, connId),
         event: {
           id: 99,
           device_id: 'dev-1',
@@ -627,6 +638,16 @@ describe('Server-Side Chat Content Redaction (HTTP & WS Integration)', () => {
     });
     assert.equal(customAgentRoleRes.status, 201);
     const customAgentRoleId = (customAgentRoleRes.body?.results as {id: number}).id;
+
+    // Task 3.2 (D5): the users below carry bare device ids — they can
+    // only be stamped to a real enabled connection. The mock gateway
+    // answers SUCCESS to the probe, so the API creates it enabled.
+    const gatewayRes = await api('/api/settings/gateways', {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({name: 'Blur GW', url: `http://127.0.0.1:${mockGowaPort}`, enabled: true}),
+    });
+    assert.equal(gatewayRes.status, 201, gatewayRes.text);
 
     await api('/api/users', {
       method: 'POST',

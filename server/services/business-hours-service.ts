@@ -16,6 +16,7 @@ import {
   claimPendingAwayReply,
   getAwayReplyLog,
   getBusinessHoursSettings,
+  getDeletedChat,
   getPendingAwayReply,
   hasAgentRepliedSince,
   isChatBlocked,
@@ -69,6 +70,13 @@ export interface InboundMessageInput {
   /** JIDs of the library's own accounts (internal numbers never get a reply). */
   internalJids?: Iterable<string>;
   nowMs?: number;
+  /**
+   * The inbound event's timestamp in ms (from the relay). A late event
+   * for a deleted chat is dropped before any write — the same rule as
+   * the inbound path (re-review round 3, fix 1): no timestamp proves
+   * nothing, so an absent one reads as 0 and is dropped too.
+   */
+  eventTimestampMs?: number;
 }
 
 interface ResolvedDeps {
@@ -175,6 +183,18 @@ export async function maybeScheduleAwayReply(
       }
     }
     const connectionId = input.connectionId ?? '';
+    // Re-review round 3, fix 1: a late inbound message for a deleted
+    // chat must not schedule an away reply. handleUpstreamGowaEvent
+    // already drops the message itself, but the relay treats its null
+    // as "not consumed" and this hook would still claim a pending
+    // reply — and the timer would later send into cached_messages,
+    // resurrecting the chat. The guard runs before claimPendingAwayReply,
+    // i.e. before any write. A genuinely new message (timestamp after
+    // the deletion) passes through by design.
+    const tombstone = getDeletedChat(connectionId, deviceId, chatJid);
+    if (tombstone && (input.eventTimestampMs ?? 0) <= tombstone.deleted_at_ms) {
+      return null;
+    }
     if (isChatBlocked(deviceId, chatJid, connectionId)) return null;
 
     const settings = getBusinessHoursSettings(deviceId, connectionId);

@@ -11,7 +11,7 @@ import {
 import {GowaError} from '../errors.ts';
 import {hasDeviceAccess, hasPermission} from '../rbac.ts';
 import {expireChatCloseRatings, queueChatCloseRating} from './chat-close-rating.ts';
-import {hasSupervisorView, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
+import {hasSupervisorView, assertChatNotDeleted, normalizeLifecycleTarget} from './chat-lifecycle-shared.ts';
 
 export function closeChat(
   actor: PublicUser,
@@ -27,6 +27,10 @@ export function closeChat(
   if (!hasDeviceAccess(actor, deviceId, connectionId)) {
     throw new GowaError(403, 'DEVICE_FORBIDDEN', 'غير مصرح لك بالوصول إلى حساب واتساب هذا');
   }
+  // Before the transaction (and before queueChatCloseRating inside it):
+  // a throw here means the route never sees result.event.id, so no
+  // rating prompt is sent for a deleted chat.
+  assertChatNotDeleted(deviceId, chatJid, connectionId);
 
   return withImmediateTransaction(() => {
     const existing = readChatAssignmentRowWithFallback(deviceId, chatJid, connectionId);

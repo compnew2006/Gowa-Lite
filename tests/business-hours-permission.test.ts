@@ -33,6 +33,13 @@ describe('business-hours-permission (S11)', () => {
   let base: string;
   let agentToken: string;
   let adminToken: string;
+  // First ENABLED connection, created in before() before any user with
+  // bare devices: since task 3.2 (D5) user_device_access.connection_id
+  // is a foreign key, a bare device pair can only be stamped to a real
+  // connection — creating the agent before any connection exists would
+  // fail with SQLITE_CONSTRAINT_FOREIGNKEY in before() (and the
+  // after() hook below would then hang on the never-listening server).
+  let enabledConnId: string;
 
   async function api(
     pathName: string,
@@ -54,7 +61,13 @@ describe('business-hours-permission (S11)', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const businessHoursRoutes = await import('../server/routes/business-hours.ts');
+
+    const connA = dbMod.createGowaConnection({name: 'Gateway A', url: 'http://127.0.0.1:9/a'});
+    dbMod.setGowaConnectionEnabled(connA.id, false);
+    const connB = dbMod.createGowaConnection({name: 'Gateway B', url: 'http://127.0.0.1:9/b'});
+    enabledConnId = connB.id;
 
     const admin = dbMod.createUser({
       username: 'bhadmin',
@@ -86,6 +99,13 @@ describe('business-hours-permission (S11)', () => {
   });
 
   after(async () => {
+    if (!httpServer) {
+      // before() failed before listen(): resolve instead of hanging on
+      // a close callback that will never fire.
+      dbMod?.closeDatabaseSafely();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+      return;
+    }
     await new Promise<void>((resolve) => {
       httpServer?.close(() => resolve());
     });
@@ -123,9 +143,9 @@ describe('business-hours-permission (S11)', () => {
   });
 
   it('bare-pair-stamps-to-first-enabled-connection', async () => {
-    const connA = dbMod.createGowaConnection({name: 'Gateway A', url: 'http://127.0.0.1:9/a'});
-    dbMod.setGowaConnectionEnabled(connA.id, false);
-    const connB = dbMod.createGowaConnection({name: 'Gateway B', url: 'http://127.0.0.1:9/b'});
+    // connA (disabled) and connB (first enabled) were created in
+    // before(); a new bare-device user must stamp to connB, never to
+    // the disabled connA.
     const user = dbMod.createUser({
       username: 'bhbare',
       display_name: 'BH Bare',
@@ -134,6 +154,6 @@ describe('business-hours-permission (S11)', () => {
       allowed_device_ids: ['d1'],
     });
     const pairs = dbMod.getUserById(user.id)?.allowed_device_pairs ?? [];
-    assert.deepEqual(pairs, [`${connB.id}::d1`]);
+    assert.deepEqual(pairs, [`${enabledConnId}::d1`]);
   });
 });

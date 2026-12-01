@@ -4,16 +4,22 @@ export {
   closeDatabaseSafely,
   db,
   dbPath,
+  disableQueryCounting,
+  enableQueryCounting,
+  getQueryExecutionCount,
   parseTimestampMs,
   queryAll,
   queryOne,
+  resetQueryExecutionCount,
   verifyDatabaseIntegrity,
   withImmediateTransaction,
 } from './db/connection.ts';
 
 export {hashPassword, hashPasswordAsync, hashSessionToken, verifyPassword, verifyPasswordAsync} from './db/crypto.ts';
 
-export {seedAndMigrateRbac} from './db/schema.ts';
+export {bootstrapSchema, seedAndMigrateRbac} from './db/schema.ts';
+
+export {applyConnectionForeignKeys, type ForeignKeyMigrationResult} from './db/foreign-keys-migration.ts';
 
 export {
   authenticateUser,
@@ -88,11 +94,15 @@ export {
   getGroupUnreadSummaryForUser,
   getLastMessagePreviews,
   getUnreadCountsForUser,
+  listCachedCustomerMessagesSince,
+  listCachedCustomerMessagesSinceMany,
   listPendingCatchupChats,
   markChatReadForUser,
   markChatUnreadForUser,
   setChatMessagePresence,
   syncChatWatermarks,
+  type CachedCustomerMessagesSinceRow,
+  type CachedCustomerMessagesSinceTarget,
   type PendingCatchupChat,
 } from './db/messages-read-repo.ts';
 
@@ -107,6 +117,8 @@ export {
   getChatDeviceState,
   getChatDeviceStatesMap,
   getConversationNoteById,
+  getDeletedChat,
+  type DeletedChat,
   getUserChatListMemberships,
   getUserChatPreferencesMap,
   getUserMutedChatKeys,

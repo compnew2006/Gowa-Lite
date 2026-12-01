@@ -33,10 +33,17 @@ function getFreePort(): Promise<number> {
 describe('Phase 9 User Account Access Helpers & DB Catalog (TDD)', () => {
   let dbMod: typeof import('../server/db.ts');
   let accessHelpers: typeof import('../src/features/users/device-access-helpers.ts');
+  let connId: string;
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     accessHelpers = await import('../src/features/users/device-access-helpers.ts');
+    // Review fix (phase 3, item 2): the catalog test runs on a real
+    // connection with FK enforcement ON, as in production — the old
+    // whole-file PRAGMA foreign_keys=OFF hid ''-scoped writes. Bare
+    // device ids stamp to the single enabled connection.
+    connId = dbMod.createGowaConnection({name: 'Catalog GW', url: 'http://127.0.0.1:9/catalog'}).id;
   });
 
   after(() => {
@@ -84,7 +91,7 @@ describe('Phase 9 User Account Access Helpers & DB Catalog (TDD)', () => {
   });
 
   it('collects listKnownDeviceIds from persisted aliases and user assignments', () => {
-    dbMod.setAccountAlias('cached-sales', 'Sales Line');
+    dbMod.setAccountAlias('cached-sales', 'Sales Line', connId);
     dbMod.createUser({
       username: 'catalog_agent',
       display_name: 'Catalog Agent',
@@ -93,12 +100,13 @@ describe('Phase 9 User Account Access Helpers & DB Catalog (TDD)', () => {
       allowed_device_ids: ['assigned-support', 'cached-sales'],
     });
     const known = dbMod.listKnownDeviceIds();
-    // Phase 1 (multi-gateway): pairs — legacy rows carry connection ''.
+    // Pairs are (real connection, device) — the alias and the stamped
+    // user assignment both carry the connection.
     assert.ok(
-      known.some((p) => p.connectionId === '' && p.deviceId === 'cached-sales'),
+      known.some((p) => p.connectionId === connId && p.deviceId === 'cached-sales'),
     );
     assert.ok(
-      known.some((p) => p.connectionId === '' && p.deviceId === 'assigned-support'),
+      known.some((p) => p.connectionId === connId && p.deviceId === 'assigned-support'),
     );
   });
 });

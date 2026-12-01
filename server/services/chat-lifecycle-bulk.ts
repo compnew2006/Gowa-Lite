@@ -1,4 +1,5 @@
 import type {PublicUser} from '../db.ts';
+import {withImmediateTransaction} from '../db/connection.ts';
 import type {ChatAssignmentInfo, ChatLifecycleEvent} from '../db/lifecycle-repo.ts';
 import {GowaError} from '../errors.ts';
 import {hasPermission} from '../rbac.ts';
@@ -74,62 +75,72 @@ export function bulkChatLifecycle(
   const succeeded: Array<{assignment: ChatAssignmentInfo; wsPayload?: ChatLifecycleWsPayload}> = [];
   const failed: Array<{device_id: string; chat_jid: string; code: string; message: string}> = [];
 
-  for (const item of deduped) {
-    try {
-      // Stage 6 (F3 follow-up): resolve the item's connection here — an
-      // unresolved '' would miss a real-scoped row and fork a shadow
-      // assignment. Ambiguity is a per-item failure, not a whole-request
-      // failure (caught below).
-      const connectionId = resolveRoutingConnectionId(item.device_id, item.connection_id);
-      let res: {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent};
-      if (action === 'close') {
-        res = closeChat(actor, item.device_id, item.chat_jid, {
-          reason: options?.reason,
-          cachedTitle: item.cached_title,
-          connectionId,
+  // Task 3.5 (D13): ONE immediate transaction for the whole bulk
+  // operation. Each item's closeChat/assignChat/... runs in a nested
+  // SAVEPOINT (see withImmediateTransaction), so a per-item failure
+  // rolls back only that item and is recorded in `failed` — while a
+  // crash (or any error escaping the loop) rolls back the entire
+  // batch instead of leaving it half-applied. No gateway or WS calls
+  // happen inside: the payloads are only built here and broadcast by
+  // the route after this returns.
+  withImmediateTransaction(() => {
+    for (const item of deduped) {
+      try {
+        // Stage 6 (F3 follow-up): resolve the item's connection here — an
+        // unresolved '' would miss a real-scoped row and fork a shadow
+        // assignment. Ambiguity is a per-item failure, not a whole-request
+        // failure (caught below).
+        const connectionId = resolveRoutingConnectionId(item.device_id, item.connection_id);
+        let res: {assignment: ChatAssignmentInfo; event?: ChatLifecycleEvent};
+        if (action === 'close') {
+          res = closeChat(actor, item.device_id, item.chat_jid, {
+            reason: options?.reason,
+            cachedTitle: item.cached_title,
+            connectionId,
+          });
+        } else if (action === 'release') {
+          res = releaseChat(actor, item.device_id, item.chat_jid, {
+            note: options?.note,
+            cachedTitle: item.cached_title,
+            connectionId,
+          });
+        } else if (action === 'reopen') {
+          res = reopenChat(actor, item.device_id, item.chat_jid, {
+            note: options?.note,
+            cachedTitle: item.cached_title,
+            connectionId,
+          });
+        } else {
+          const targetId = options?.assignedUserId === undefined ? null : options.assignedUserId;
+          res = assignChat(actor, item.device_id, item.chat_jid, targetId, {
+            note: options?.note,
+            cachedTitle: item.cached_title,
+            connectionId,
+          });
+        }
+        succeeded.push({
+          assignment: res.assignment,
+          wsPayload: res.event ? buildLifecycleWsPayload(res.assignment, res.event) : undefined,
         });
-      } else if (action === 'release') {
-        res = releaseChat(actor, item.device_id, item.chat_jid, {
-          note: options?.note,
-          cachedTitle: item.cached_title,
-          connectionId,
-        });
-      } else if (action === 'reopen') {
-        res = reopenChat(actor, item.device_id, item.chat_jid, {
-          note: options?.note,
-          cachedTitle: item.cached_title,
-          connectionId,
-        });
-      } else {
-        const targetId = options?.assignedUserId === undefined ? null : options.assignedUserId;
-        res = assignChat(actor, item.device_id, item.chat_jid, targetId, {
-          note: options?.note,
-          cachedTitle: item.cached_title,
-          connectionId,
-        });
-      }
-      succeeded.push({
-        assignment: res.assignment,
-        wsPayload: res.event ? buildLifecycleWsPayload(res.assignment, res.event) : undefined,
-      });
-    } catch (err) {
-      if (err instanceof GowaError) {
-        failed.push({
-          device_id: item.device_id,
-          chat_jid: item.chat_jid,
-          code: err.code,
-          message: err.message,
-        });
-      } else {
-        failed.push({
-          device_id: item.device_id,
-          chat_jid: item.chat_jid,
-          code: 'INTERNAL_ERROR',
-          message: 'تعذر تنفيذ الإجراء لهذه المحادثة',
-        });
+      } catch (err) {
+        if (err instanceof GowaError) {
+          failed.push({
+            device_id: item.device_id,
+            chat_jid: item.chat_jid,
+            code: err.code,
+            message: err.message,
+          });
+        } else {
+          failed.push({
+            device_id: item.device_id,
+            chat_jid: item.chat_jid,
+            code: 'INTERNAL_ERROR',
+            message: 'تعذر تنفيذ الإجراء لهذه المحادثة',
+          });
+        }
       }
     }
-  }
+  });
 
   return {succeeded, failed};
 }

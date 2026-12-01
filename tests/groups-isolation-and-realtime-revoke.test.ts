@@ -18,9 +18,33 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
   let notificationsMod: typeof import('../src/lib/notifications.ts');
   let reactionsMod: typeof import('../src/features/chat/message-reactions.ts');
 
+  // Task 3.2 (D5): these tests drive the '' (transitional) scope —
+  // users granted a bare device, WS events with no connection — so the
+  // legacy rows are written with FK enforcement off, exactly how a real
+  // pre-FK database looks. Enforcement is restored before the wrapped
+  // function returns.
+  function withLegacyWrites(fn: () => void): void {
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      fn();
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
+    }
+  }
+
+  async function withLegacyWritesAsync(fn: () => Promise<void>): Promise<void> {
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      await fn();
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
+    }
+  }
+
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     chatSyncMod = await import('../server/services/chat-sync.ts');
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     unifiedMod = await import('../server/services/unified-chats-service.ts');
@@ -35,7 +59,8 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
-  it('excludes @g.us groups from unified chats, lifecycle assignments, tab counts, and DM notifications', () => {
+  it('excludes @g.us groups from unified chats, lifecycle assignments, tab counts, and DM notifications', () =>
+    withLegacyWrites(() => {
     const roles = dbMod.listRoles();
     const managerRole = roles.find((r) => r.slug === 'manager')!;
     const manager = dbMod.createUser({
@@ -43,9 +68,11 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       display_name: 'Group Manager',
       role: 'agent',
       role_id: managerRole.id,
-      allowed_device_ids: ['sales-1'],
       password: 'Password123',
     });
+    dbMod.db.prepare(
+      'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+    ).run(manager.id, '', 'sales-1');
 
     const groupJid = '120363419978360489@g.us';
     const dmJid = '966501112233@s.whatsapp.net';
@@ -155,9 +182,10 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       }),
       false,
     );
-  });
+    }));
 
-  it('tracks @g.us group unread counts per user, clears them on markChatReadForUser, and gates @g.us WS events by groups:read', () => {
+  it('tracks @g.us group unread counts per user, clears them on markChatReadForUser, and gates @g.us WS events by groups:read', () =>
+    withLegacyWrites(() => {
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
     const managerRole = roles.find((r) => r.slug === 'manager')!;
@@ -167,7 +195,6 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       display_name: 'No Groups Agent',
       role: 'agent',
       role_id: agentRole.id,
-      allowed_device_ids: ['sales-1'],
       password: 'Password123',
     });
     const manager = dbMod.createUser({
@@ -175,9 +202,14 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       display_name: 'Groups Manager',
       role: 'agent',
       role_id: managerRole.id,
-      allowed_device_ids: ['sales-1'],
       password: 'Password123',
     });
+    dbMod.db.prepare(
+      'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+    ).run(agent.id, '', 'sales-1');
+    dbMod.db.prepare(
+      'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+    ).run(manager.id, '', 'sales-1');
 
     const groupJid = '120363999000111222@g.us';
     chatSyncMod.handleUpstreamGowaEvent('sales-1', {
@@ -241,9 +273,10 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
     };
     assert.equal(wsMod.shouldDeliverWsEventToUser(agent, groupWsPayload).allowed, false);
     assert.equal(wsMod.shouldDeliverWsEventToUser(manager, groupWsPayload).allowed, true);
-  });
+    }));
 
-  it('handles customer message deletion across JID/event variants in real time and patches message pages immediately', () => {
+  it('handles customer message deletion across JID/event variants in real time and patches message pages immediately', () =>
+    withLegacyWrites(() => {
     const deviceId = 'sales-1';
     const chatJid = '966551234567@s.whatsapp.net';
 
@@ -384,9 +417,10 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
     const updated2 = reactionsMod.applyRevokeToMessagePages(updated1, parsedProto);
     assert.ok(updated2);
     assert.equal(updated2.pages[0].data[0].is_revoked, true);
-  });
+    }));
 
-  it('allows sending to @g.us groups under require_claim policy and normalizes wrapped newsletter arrays', async () => {
+  it('allows sending to @g.us groups under require_claim policy and normalizes wrapped newsletter arrays', () =>
+    withLegacyWritesAsync(async () => {
     const roles = dbMod.listRoles();
     const managerRole = roles.find((r) => r.slug === 'manager')!;
     const manager = dbMod.createUser({
@@ -394,9 +428,11 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
       display_name: 'Group Sender',
       role: 'agent',
       role_id: managerRole.id,
-      allowed_device_ids: ['sales-1'],
       password: 'Password123',
     });
+    dbMod.db.prepare(
+      'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+    ).run(manager.id, '', 'sales-1');
 
     lifecycleMod.updateInboxPolicy({
       unassigned_reply_policy: 'require_claim',
@@ -437,5 +473,5 @@ describe('Groups Isolation, Group Unread Tracking & Real-Time Message Revocation
     ]);
     assert.deepEqual(miscMod.extractArrayResult({unexpected: true}), []);
     assert.deepEqual(miscMod.extractArrayResult(null), []);
-  });
+    }));
 });

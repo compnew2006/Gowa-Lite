@@ -74,6 +74,22 @@ describe('empty-connection-id', () => {
   }
 
   function insertLegacyMessageRow(id: string): void {
+    // Task 3.2 (D5): the fresh schema enforces the connection FK, so a
+    // legacy '' row can only be seeded with enforcement off — exactly how
+    // a real pre-FK database looks.
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      insertLegacyMessageRowInner(id);
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
+    }
+  }
+
+  // Task 3.9 (D12): seq is globally UNIQUE — each legacy row needs a
+  // fresh value instead of the old hardcoded 1.
+  let legacySeq = 0;
+
+  function insertLegacyMessageRowInner(id: string): void {
     const nowMs = Date.now();
     const nowIso = new Date().toISOString();
     dbMod.db
@@ -83,10 +99,10 @@ describe('empty-connection-id', () => {
             content, timestamp, timestamp_ms, is_from_me, media_type, reactions_json,
             context_metadata, filename, url, file_length, is_revoked, is_unread_candidate,
             cached_at, updated_at, is_edited)
-         VALUES ('', ?, ?, ?, 1, '201000000099@s.whatsapp.net', 'Legacy',
+         VALUES ('', ?, ?, ?, ?, '201000000099@s.whatsapp.net', 'Legacy',
             'legacy message', ?, ?, 0, '', '[]', '', '', '', 0, 0, 0, ?, ?, 0)`,
       )
-      .run(DEVICE, CHAT, id, nowIso, nowMs, nowMs, nowMs);
+      .run(DEVICE, CHAT, id, ++legacySeq, nowIso, nowMs, nowMs, nowMs);
   }
 
   async function api(
@@ -109,6 +125,7 @@ describe('empty-connection-id', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrate = await import('../server/db/migrate-multi-gateway.ts');
     ownership = await import('../server/services/schedule-ownership.ts');
     scopedRead = await import('../server/db/scoped-read.ts');

@@ -73,6 +73,8 @@ export {closeChat, reopenChat} from './chat-lifecycle-close.ts';
 
 export {
   evaluateCachedCustomerMessageReopen,
+  evaluateCachedCustomerMessageReopens,
+  type ReopenChatRef,
   evaluateCustomerMessagesReopen,
   handleIncomingCustomerMessageLifecycle,
   type ReopenCandidateMessage,

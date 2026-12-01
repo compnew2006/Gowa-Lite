@@ -29,8 +29,16 @@ let otherAccountsMod: OtherAccountsModule;
 let statusHelpersMod: StatusHelpersModule;
 let httpMod: HttpModule;
 
+// Review fix (phase 3, item 2): the seeds below run on a real
+// connection with FK enforcement ON, as in production — the old
+// withLegacyWrites wrapper hid ''-scoped writes around whole test
+// bodies. The DB is shared across this file, so the connection is
+// created once in before().
+let connId: string;
+
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   gowaMod = await import('../server/gowa-client.ts');
   chatSyncMod = await import('../server/services/chat-sync.ts');
   phoneMod = await import('../src/lib/phone.ts');
@@ -40,6 +48,7 @@ before(async () => {
   otherAccountsMod = await import('../src/features/chat/other-accounts.ts');
   statusHelpersMod = await import('../src/features/misc/status-helpers.ts');
   httpMod = await import('../src/lib/http.ts');
+  connId = dbMod.createGowaConnection({name: 'Phase 4 GW', url: 'http://127.0.0.1:9/phase4'}).id;
 });
 
 after(() => {
@@ -130,7 +139,8 @@ describe('Phase 1 Roadmap: Media Send Routing & Deep-Link JID Helpers', () => {
 });
 
 describe('Phase 2 Roadmap: DB Maintenance, MESSAGE_EDITED Preservation & WS Target Scoping', () => {
-  it('cleans up expired sessions and stale avatars without touching active rows (DB-MAINT-01)', () => {
+  it('cleans up expired sessions and stale avatars without touching active rows (DB-MAINT-01)', () =>
+{
     const user = dbMod.createUser({
       username: 'maint-user',
       display_name: 'Maint User',
@@ -148,16 +158,16 @@ describe('Phase 2 Roadmap: DB Maintenance, MESSAGE_EDITED Preservation & WS Targ
 
     dbMod.db
       .prepare(
-        `INSERT INTO contact_avatars (device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
-         VALUES (?, ?, '', NULL, '', 'none', ?)`,
+        `INSERT INTO contact_avatars (connection_id, device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
+         VALUES (?, ?, ?, '', NULL, '', 'none', ?)`,
       )
-      .run('dev-1', 'old@s.whatsapp.net', now - 1000 * 60 * 60 * 24 * 45);
+      .run(connId, 'dev-1', 'old@s.whatsapp.net', now - 1000 * 60 * 60 * 24 * 45);
     dbMod.db
       .prepare(
-        `INSERT INTO contact_avatars (device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
-         VALUES (?, ?, '', NULL, '', 'none', ?)`,
+        `INSERT INTO contact_avatars (connection_id, device_id, jid, avatar_url, image_blob, content_type, status, updated_at)
+         VALUES (?, ?, ?, '', NULL, '', 'none', ?)`,
       )
-      .run('dev-1', 'fresh@s.whatsapp.net', now - 1000 * 60 * 60);
+      .run(connId, 'dev-1', 'fresh@s.whatsapp.net', now - 1000 * 60 * 60);
 
     const result = dbMod.cleanupExpiredRecords({nowMs: now});
     assert.equal(result.deletedSessions, 1);
@@ -180,7 +190,8 @@ describe('Phase 2 Roadmap: DB Maintenance, MESSAGE_EDITED Preservation & WS Targ
     );
   });
 
-  it('preserves original media, reply context, and timestamp when handling MESSAGE_EDITED (SYNC-FIX-01)', () => {
+  it('preserves original media, reply context, and timestamp when handling MESSAGE_EDITED (SYNC-FIX-01)', () =>
+{
     const deviceId = 'dev-sync';
     const chatJid = '966500000111@s.whatsapp.net';
     const originalTs = '2026-11-20T10:15:00.000Z';
@@ -200,11 +211,12 @@ describe('Phase 2 Roadmap: DB Maintenance, MESSAGE_EDITED Preservation & WS Targ
         url: '/media/invoice.jpg',
         file_length: 42_000,
       },
-    ]);
+    ], {connectionId: connId});
 
     chatSyncMod.handleUpstreamGowaEvent(deviceId, {
       code: 'MESSAGE_EDITED',
       message: 'edited',
+      connection_id: connId,
       result: {
         original_message_id: 'msg-edit-1',
         chat_jid: chatJid,
@@ -304,7 +316,8 @@ describe('Phase 3 Roadmap: Pagination Merging, Message Actions & Unread Notifica
     );
   });
 
-  it('retrieves cached messages and marks them revoked with metadata preserved (MSG-ACTIONS-01)', () => {
+  it('retrieves cached messages and marks them revoked with metadata preserved (MSG-ACTIONS-01)', () =>
+{
     const deviceId = 'dev-actions';
     const chatJid = '966500000999@s.whatsapp.net';
     dbMod.upsertCachedMessages(deviceId, chatJid, [
@@ -320,28 +333,29 @@ describe('Phase 3 Roadmap: Pagination Merging, Message Actions & Unread Notifica
         url: '/media/quote.pdf',
         file_length: 12_345,
       },
-    ]);
+    ], {connectionId: connId});
 
-    const beforeRevoke = dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1');
+    const beforeRevoke = dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1', connId);
     assert.ok(beforeRevoke);
     assert.equal(beforeRevoke.content, 'عرض السعر المرفق');
     assert.equal(beforeRevoke.is_revoked, undefined);
 
     const otherChat = '966500000998@s.whatsapp.net';
-    dbMod.markCachedMessageRevoked(deviceId, 'msg-act-1', {chatJid: otherChat});
-    assert.equal(dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1')?.is_revoked, undefined);
-    assert.equal(dbMod.getCachedMessage(deviceId, otherChat, 'msg-act-1')?.is_revoked, true);
+    dbMod.markCachedMessageRevoked(deviceId, 'msg-act-1', {chatJid: otherChat, connectionId: connId});
+    assert.equal(dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1', connId)?.is_revoked, undefined);
+    assert.equal(dbMod.getCachedMessage(deviceId, otherChat, 'msg-act-1', connId)?.is_revoked, true);
 
     dbMod.markCachedMessageRevoked(deviceId, 'msg-act-1', {
       chatJid,
       revokedBy: 'me@s.whatsapp.net',
+      connectionId: connId,
     });
 
-    const afterRevoke = dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1');
+    const afterRevoke = dbMod.getCachedMessage(deviceId, chatJid, 'msg-act-1', connId);
     assert.ok(afterRevoke);
     assert.equal(afterRevoke.is_revoked, true);
     assert.equal(afterRevoke.revoked_by, 'me@s.whatsapp.net');
-    assert.equal(dbMod.getCachedMessage(deviceId, chatJid, 'missing-id'), null);
+    assert.equal(dbMod.getCachedMessage(deviceId, chatJid, 'missing-id', connId), null);
   });
 
   it('infers MIME types reliably for forwarding media across accounts (MSG-ACTIONS-01)', () => {

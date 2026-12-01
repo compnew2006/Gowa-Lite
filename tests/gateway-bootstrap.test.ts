@@ -28,6 +28,7 @@ describe('gateway-bootstrap', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrateMod = await import('../server/db/migrate-multi-gateway.ts');
   });
 

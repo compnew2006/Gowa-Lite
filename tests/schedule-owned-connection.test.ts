@@ -106,13 +106,18 @@ describe('schedule-owned-connection (review fixes 2/3/4)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const authRoutes = await import('../server/routes/auth.ts');
     const scheduleRoutes = await import('../server/routes/schedules.ts');
     const inboxScheduleRoutes = await import('../server/routes/inbox-schedules.ts');
 
     // bareAgent FIRST, before any connection exists, so the bare 'dA'
     // grant stays the legacy ('', dA) pair instead of being stamped
-    // with the first connection.
+    // with the first connection. Review fix (phase 3, item 3):
+    // createUser with bare devices and no enabled connection now fails
+    // with a clear 400 — so the legacy row is seeded directly. The
+    // intent here is the ROW (a pre-migration bare grant), not the
+    // createUser path.
     const admin = dbMod.createUser({
       username: 'schedadmin',
       display_name: 'Sched Admin',
@@ -126,9 +131,16 @@ describe('schedule-owned-connection (review fixes 2/3/4)', () => {
       username: 'schedbareagent',
       display_name: 'Sched Bare Agent',
       role: 'agent',
-      password: 'password-123',
-      allowed_device_ids: [DEVICE_A_ONLY],
+        password: 'password-123',
     });
+    dbMod.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      dbMod.db
+        .prepare('INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)')
+        .run(bareAgent.id, '', DEVICE_A_ONLY);
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys = ON');
+    }
     bareAgentToken = dbMod.createSession(bareAgent.id);
 
     connAId = dbMod.createGowaConnection({name: 'Gateway A', url: pair.a.baseUrl}).id;

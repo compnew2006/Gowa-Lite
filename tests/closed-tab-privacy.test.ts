@@ -123,18 +123,25 @@ describe('Closed tab privacy (P0-1)', () => {
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = dbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     unifiedMod = await import('../server/services/unified-chats-service.ts');
 
     const roles = dbMod.listRoles();
     const agentRole = roles.find((r) => r.slug === 'agent')!;
     const managerRole = roles.find((r) => r.slug === 'manager')!;
+    // Task 3.2 (D5): this test deliberately exercises the '' transitional
+    // scope (its deviceInfoMap is ''-scoped), so the legacy pairs are
+    // seeded with enforcement off instead of adding a connection.
+    // Review fix (phase 3, item 3): createUser now rejects bare devices
+    // with no enabled connection (400 NO_ENABLED_CONNECTION), so the
+    // users are created device-less and the '' pairs are seeded below
+    // by direct SQL — the stored rows are identical.
     agentA = dbMod.createUser({
       username: 'closed_agent_a',
       display_name: 'Agent A',
       role: 'agent',
       role_id: agentRole.id,
-      allowed_device_ids: [deviceId],
       password: 'Password123',
     });
     agentB = dbMod.createUser({
@@ -142,7 +149,6 @@ describe('Closed tab privacy (P0-1)', () => {
       display_name: 'Agent B',
       role: 'agent',
       role_id: agentRole.id,
-      allowed_device_ids: [deviceId],
       password: 'Password123',
     });
     supervisor = dbMod.createUser({
@@ -150,16 +156,26 @@ describe('Closed tab privacy (P0-1)', () => {
       display_name: 'Manager',
       role: 'agent',
       role_id: managerRole.id,
-      allowed_device_ids: [deviceId],
       password: 'Password123',
     });
+    dbMod.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      const seedPair = dbMod.db.prepare(
+        'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+      );
+      seedPair.run(agentA.id, '', deviceId);
+      seedPair.run(agentB.id, '', deviceId);
+      seedPair.run(supervisor.id, '', deviceId);
 
-    // Seed lifecycle state through the real flows so closed_by_id /
-    // assigned_user_id are set exactly as production sets them.
-    lifecycleMod.claimChat(agentA, deviceId, jidC, {cachedTitle: 'Charlie Customer'});
-    lifecycleMod.claimChat(agentB, deviceId, jidD, {cachedTitle: 'Delta Customer'});
-    lifecycleMod.closeChat(agentA, deviceId, jidA, {cachedTitle: 'Alpha Customer'});
-    lifecycleMod.closeChat(agentB, deviceId, jidB, {cachedTitle: 'Beta Customer'});
+      // Seed lifecycle state through the real flows so closed_by_id /
+      // assigned_user_id are set exactly as production sets them.
+      lifecycleMod.claimChat(agentA, deviceId, jidC, {cachedTitle: 'Charlie Customer'});
+      lifecycleMod.claimChat(agentB, deviceId, jidD, {cachedTitle: 'Delta Customer'});
+      lifecycleMod.closeChat(agentA, deviceId, jidA, {cachedTitle: 'Alpha Customer'});
+      lifecycleMod.closeChat(agentB, deviceId, jidB, {cachedTitle: 'Beta Customer'});
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys = ON');
+    }
 
     // Deterministic list ordering (B newer than A) regardless of ms ties.
     dbMod.db
@@ -339,7 +355,16 @@ describe('Closed tab privacy (P0-1)', () => {
   });
 
   it('customer-message auto-reopen still works and drops the chat from the closed tab', () => {
-    const payload = lifecycleMod.handleIncomingCustomerMessageLifecycle(deviceId, jidA, Date.now());
+    // Task 3.2 (D5): the reopen writes a ''-scoped lifecycle event —
+    // this test deliberately exercises the transitional scope, so the
+    // call runs with enforcement off (same as the before() seeds).
+    dbMod.db.exec('PRAGMA foreign_keys = OFF');
+    let payload;
+    try {
+      payload = lifecycleMod.handleIncomingCustomerMessageLifecycle(deviceId, jidA, Date.now());
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys = ON');
+    }
     assert.notEqual(payload, null);
     assert.equal(payload?.result.assignment.status, 'pending');
 

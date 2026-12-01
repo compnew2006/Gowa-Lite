@@ -86,6 +86,7 @@ describe('gateway-device-cleanup', () => {
     const gatewayPort = await listen(gateway);
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const routes = await import('../server/routes/devices.ts');
 
     const admin = dbMod.createUser({

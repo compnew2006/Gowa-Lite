@@ -47,6 +47,7 @@ describe('analytics-scope (S8)', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     serviceMod = await import('../server/services/analytics-service.ts');
     const analyticsRoutes = await import('../server/routes/analytics.ts');
 

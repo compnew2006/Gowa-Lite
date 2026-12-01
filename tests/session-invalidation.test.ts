@@ -55,6 +55,14 @@ describe('session-invalidation (S4)', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
+    // Task 3.2 (D5): the device-access test PATCHes ['d1'] — a bare
+    // device id. With no connection the FK on user_device_access
+    // refuses the '' pair and the uncaught rejection in the PATCH
+    // handler never answers the request (the file hangs). A connection
+    // first lets the pair stamp to it; the test only asserts that the
+    // access change invalidates sessions, not which connection owns d1.
+    dbMod.createGowaConnection({name: 'S4 GW', url: 'http://127.0.0.1:9/s4'});
     const authRoutes = await import('../server/routes/auth.ts');
 
     const admin = dbMod.createUser({
@@ -95,6 +103,13 @@ describe('session-invalidation (S4)', () => {
   });
 
   after(async () => {
+    // Resolve immediately when the server was never created (a failed
+    // before() must not hang the file forever on the close callback).
+    if (!httpServer) {
+      dbMod?.closeDatabaseSafely();
+      fs.rmSync(tmpDir, {recursive: true, force: true});
+      return;
+    }
     await new Promise<void>((resolve) => {
       httpServer?.close(() => resolve());
     });

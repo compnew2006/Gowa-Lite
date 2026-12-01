@@ -46,6 +46,7 @@ function getFreePort(): Promise<number> {
 
 before(async () => {
   dbMod = await import('../server/db.ts');
+  dbMod.bootstrapSchema();
   gowaMod = await import('../server/gowa-client.ts');
   secMod = await import('../server/security.ts');
   valMod = await import('../server/validation/schemas.ts');
@@ -61,6 +62,18 @@ after(() => {
   }
   fs.rmSync(tempDir, {recursive: true, force: true});
 });
+
+// Task 3.2 (D5): a legacy ''-scoped write (bare-device user) can only
+// be seeded with enforcement off — exactly how a real pre-FK database
+// looks.
+function withLegacyWrites<T>(fn: () => T): T {
+  dbMod.db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    return fn();
+  } finally {
+    dbMod.db.exec('PRAGMA foreign_keys = ON');
+  }
+}
 
 describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
   it('limits upstream body reads by time and by size after headers arrive', async () => {
@@ -335,12 +348,19 @@ describe('Phase 8 Security, Performance & Hardening Unit Tests', () => {
 
   it('invalidates GowaWsBridge userCache on updateUser and schedules reconnect on upstream error (PERF-02, REL-02)', async () => {
     const versionBefore = dbMod.getUserCacheVersion();
-    const agent = dbMod.createUser({
-      username: 'p8_ws_agent',
-      display_name: 'WS Agent',
-      role: 'agent',
-      password: 'Password123',
-      allowed_device_ids: ['dev-1'],
+    const agent = withLegacyWrites(() => {
+      // Review fix (phase 3, item 3): createUser rejects bare devices
+      // with no enabled connection, so the '' pair is seeded by SQL.
+      const user = dbMod.createUser({
+        username: 'p8_ws_agent',
+        display_name: 'WS Agent',
+        role: 'agent',
+        password: 'Password123',
+      });
+      dbMod.db.prepare(
+        'INSERT INTO user_device_access (user_id, connection_id, device_id) VALUES (?, ?, ?)',
+      ).run(user.id, '', 'dev-1');
+      return user;
     });
     assert.ok(dbMod.getUserCacheVersion() > versionBefore);
 

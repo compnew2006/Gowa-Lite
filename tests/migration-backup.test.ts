@@ -51,6 +51,7 @@ describe('migration-backup', () => {
 
   before(async () => {
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     migrate = await import('../server/db/migrate-multi-gateway.ts');
     backupMod = await import('../scripts/backup-db.ts');
 
@@ -109,17 +110,25 @@ describe('migration-backup', () => {
 
   it('checkpoint-failure-stops-migration: a failed checkpoint aborts the backfill before any write', () => {
     const nowMs = Date.now();
-    dbMod.db
-      .prepare(
-        `INSERT INTO cached_messages
-           (connection_id, device_id, chat_jid, id, seq, sender_jid, sender_display_name,
-            content, timestamp, timestamp_ms, is_from_me, media_type, reactions_json,
-            context_metadata, filename, url, file_length, is_revoked, is_unread_candidate,
-            cached_at, updated_at, is_edited)
-         VALUES ('', 'd1', ?, 'm-ckpt-1', 1, '201000000099@s.whatsapp.net', 'Legacy',
-            'legacy message', ?, ?, 0, '', '[]', '', '', '', 0, 0, 0, ?, ?, 0)`,
-      )
-      .run(CHAT, new Date().toISOString(), nowMs, nowMs, nowMs);
+    // Task 3.2 (D5): the fresh schema enforces the connection FK, so a
+    // legacy '' row can only be seeded with enforcement off — exactly how
+    // a real pre-FK database looks.
+    dbMod.db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      dbMod.db
+        .prepare(
+          `INSERT INTO cached_messages
+             (connection_id, device_id, chat_jid, id, seq, sender_jid, sender_display_name,
+              content, timestamp, timestamp_ms, is_from_me, media_type, reactions_json,
+              context_metadata, filename, url, file_length, is_revoked, is_unread_candidate,
+              cached_at, updated_at, is_edited)
+           VALUES ('', 'd1', ?, 'm-ckpt-1', 1, '201000000099@s.whatsapp.net', 'Legacy',
+              'legacy message', ?, ?, 0, '', '[]', '', '', '', 0, 0, 0, ?, ?, 0)`,
+        )
+        .run(CHAT, new Date().toISOString(), nowMs, nowMs, nowMs);
+    } finally {
+      dbMod.db.exec('PRAGMA foreign_keys=ON');
+    }
     const filesBefore = listBackupFiles();
     assert.equal(dbMod.getSetting(migrate.BACKFILL_MARKER_KEY), null);
 

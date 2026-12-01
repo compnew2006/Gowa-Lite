@@ -172,6 +172,7 @@ describe('send-idempotency', () => {
     mockUrl = `http://127.0.0.1:${mockPort}`;
 
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     sendMod = await import('../server/services/inbox-message-send.ts');
     const messageRoutes = await import('../server/routes/inbox-messages.ts');
 

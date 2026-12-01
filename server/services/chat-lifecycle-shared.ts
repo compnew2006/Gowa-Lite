@@ -6,7 +6,7 @@ import {
   isStatusBroadcastJid,
   normalizeWhatsAppJid,
 } from '../../shared/whatsapp-identity.ts';
-import type {PublicUser} from '../db.ts';
+import {getDeletedChat, type PublicUser} from '../db.ts';
 import type {ChatAssignmentInfo, ChatLifecycleEvent} from '../db/lifecycle-repo.ts';
 
 /**
@@ -35,6 +35,25 @@ export interface ChatLifecycleWsPayload {
 
 export function hasSupervisorView(user: PublicUser): boolean {
   return isAdminSubject(user) || hasPermission(user, 'chats', 'view_all');
+}
+
+/**
+ * Re-review round 4 — tombstone guard for the lifecycle writers.
+ * `claimChat` / `assignChat` / `closeChat` upsert an assignment row (and
+ * close additionally queues a pending rating whose prompt the route
+ * then sends over the gateway — a live WhatsApp message), so on a
+ * deleted chat they resurrect the chat's rows. The guard throws 404
+ * `CHAT_DELETED` before any write, at service level, so the single
+ * routes and the bulk route (which delegates to the same functions)
+ * are covered in one place. Same error shape as fix 3 (`inbox-notes`
+ * / schedules routes): a literal Arabic server message, no i18n key.
+ * `reopenChat` / `releaseChat` deliberately do NOT call this: they
+ * return early with no assignment row, so they cannot resurrect one.
+ */
+export function assertChatNotDeleted(deviceId: string, chatJid: string, connectionId: string): void {
+  if (getDeletedChat(connectionId, deviceId, chatJid)) {
+    throw new GowaError(404, 'CHAT_DELETED', 'المحادثة محذوفة');
+  }
 }
 
 export function normalizeLifecycleTarget(

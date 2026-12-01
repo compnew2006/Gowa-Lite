@@ -74,6 +74,7 @@ describe('admin-passcode (S7)', () => {
   before(async () => {
     process.env.ADMIN_PASSCODE = PASSCODE;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const authRoutes = await import('../server/routes/auth.ts');
     const bridgeStub = {
       broadcast: () => {},

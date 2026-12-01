@@ -41,6 +41,7 @@ describe('gowa-client-routing', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     client = await import('../server/gowa-client.ts');
 
     // A first: it is the default (first enabled) connection.

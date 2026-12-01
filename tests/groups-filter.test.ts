@@ -73,6 +73,7 @@ describe('groups-filter (U2)', () => {
   before(async () => {
     pair = await startMockGowaPair();
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     const groupRoutes = await import('../server/routes/groups.ts');
 
     const admin = dbMod.createUser({

@@ -81,13 +81,21 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
   let lifecycleMod: typeof import('../server/services/chat-lifecycle.ts');
   let syncMod: typeof import('../server/services/chat-sync.ts');
   let wsMod: typeof import('../server/ws-bridge.ts');
+  let connId: string;
 
   before(async () => {
     process.env.GOWA_LITE_DB_PATH = unitDbPath;
     dbMod = await import('../server/db.ts');
+    dbMod.bootstrapSchema();
     lifecycleMod = await import('../server/services/chat-lifecycle.ts');
     syncMod = await import('../server/services/chat-sync.ts');
     wsMod = await import('../server/ws-bridge.ts');
+    // Review fix (phase 3, item 2): the lifecycle calls run on a real
+    // connection with FK enforcement ON, as in production — the old
+    // whole-describe PRAGMA foreign_keys=OFF hid ''-scoped writes.
+    // This is the FK-ON claim → close → reopen flow coverage: the same
+    // flow the integration test below exercises over HTTP.
+    connId = dbMod.createGowaConnection({name: 'Lifecycle GW', url: 'http://127.0.0.1:9/lifecycle'}).id;
   });
 
   after(() => {
@@ -128,7 +136,7 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
     const jid = '966500001111@s.whatsapp.net';
 
     // 1. Agent A claims pending chat
-    const claimed = lifecycleMod.claimChat(agentA, 'dev-1', jid, {cachedTitle: 'VIP Lead'});
+    const claimed = lifecycleMod.claimChat(agentA, 'dev-1', jid, {cachedTitle: 'VIP Lead', connectionId: connId});
     assert.equal(claimed.assignment.status, 'open');
     assert.equal(claimed.assignment.assigned_user_id, agentA.id);
     assert.equal(claimed.assignment.assigned_user_name, 'Agent Alpha');
@@ -136,7 +144,7 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
 
     // 2. Agent B attempts to claim same chat -> 409 ALREADY_CLAIMED with owner details
     assert.throws(
-      () => lifecycleMod.claimChat(agentB, 'dev-1', jid),
+      () => lifecycleMod.claimChat(agentB, 'dev-1', jid, {connectionId: connId}),
       (err: unknown) => {
         const gErr = err as {status?: number; code?: string; details?: {assignment?: {assigned_user_name?: string}}};
         return (
@@ -149,17 +157,18 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
 
     // 3. Agent B (non-supervisor) cannot release or reassign Agent A's open chat
     assert.throws(
-      () => lifecycleMod.releaseChat(agentB, 'dev-1', jid),
+      () => lifecycleMod.releaseChat(agentB, 'dev-1', jid, {connectionId: connId}),
       (err: unknown) => (err as {status?: number; code?: string}).status === 403,
     );
     assert.throws(
-      () => lifecycleMod.assignChat(agentB, 'dev-1', jid, agentB.id),
+      () => lifecycleMod.assignChat(agentB, 'dev-1', jid, agentB.id, {connectionId: connId}),
       (err: unknown) => (err as {status?: number; code?: string}).status === 403,
     );
 
     // 4. Supervisor CAN transfer open chat to Agent B
     const transferred = lifecycleMod.assignChat(supervisor, 'dev-1', jid, agentB.id, {
       note: 'Escalated to tier 2',
+      connectionId: connId,
     });
     assert.equal(transferred.assignment.status, 'open');
     assert.equal(transferred.assignment.assigned_user_id, agentB.id);
@@ -168,19 +177,19 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
 
     // 5. Assign to device-restricted user on unauthorized device fails 403 TARGET_DEVICE_FORBIDDEN
     assert.throws(
-      () => lifecycleMod.assignChat(supervisor, 'dev-2', '966500002222@s.whatsapp.net', agentA.id),
+      () => lifecycleMod.assignChat(supervisor, 'dev-2', '966500002222@s.whatsapp.net', agentA.id, {connectionId: connId}),
       (err: unknown) => (err as {status?: number; code?: string}).code === 'TARGET_DEVICE_FORBIDDEN',
     );
 
     // 6. Close chat clears assigned_user_id and blocks claim until reopen
-    const closed = lifecycleMod.closeChat(agentB, 'dev-1', jid, {reason: 'Resolved'});
+    const closed = lifecycleMod.closeChat(agentB, 'dev-1', jid, {reason: 'Resolved', connectionId: connId});
     assert.equal(closed.assignment.status, 'closed');
     assert.equal(closed.assignment.assigned_user_id, null);
     assert.equal(closed.assignment.closed_by_id, agentB.id);
     assert.equal(closed.assignment.close_reason, 'Resolved');
 
     assert.throws(
-      () => lifecycleMod.claimChat(agentA, 'dev-1', jid),
+      () => lifecycleMod.claimChat(agentA, 'dev-1', jid, {connectionId: connId}),
       (err: unknown) => (err as {status?: number; code?: string}).code === 'CHAT_CLOSED',
     );
 
@@ -188,6 +197,7 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
     const outgoingRes = syncMod.handleUpstreamGowaEvent('dev-1', {
       code: 'MESSAGE_RECEIVED',
       message: 'ok',
+      connection_id: connId,
       result: {
         id: 'm-out-1',
         chat_jid: jid,
@@ -198,12 +208,13 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
       },
     });
     assert.equal(outgoingRes, null);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'closed');
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'closed');
 
     // 8. Incoming customer message (is_from_me: false) auto-reopens closed chat to pending
     const reopenPayload = syncMod.handleUpstreamGowaEvent('dev-1', {
       code: 'MESSAGE_RECEIVED',
       message: 'ok',
+      connection_id: connId,
       result: {
         id: 'm-in-2',
         chat_jid: jid,
@@ -219,10 +230,10 @@ describe('Phase 5 Chat Lifecycle Unit & State Machine Verification', () => {
     assert.equal(reopenPayload?.result.event?.event_type, 'reopened_by_customer');
 
     // 9. Deleting a user resets their open chats back to pending
-    lifecycleMod.claimChat(agentA, 'dev-1', jid);
-    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid).status, 'open');
+    lifecycleMod.claimChat(agentA, 'dev-1', jid, {connectionId: connId});
+    assert.equal(lifecycleMod.getChatLifecycleState('dev-1', jid, connId).status, 'open');
     dbMod.deleteUser(agentA.id);
-    const afterDelete = lifecycleMod.getChatLifecycleState('dev-1', jid);
+    const afterDelete = lifecycleMod.getChatLifecycleState('dev-1', jid, connId);
     assert.equal(afterDelete.status, 'pending');
     assert.equal(afterDelete.assigned_user_id, null);
 

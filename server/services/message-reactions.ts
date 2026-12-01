@@ -1,4 +1,4 @@
-import {parseTimestampMs, storeMessageReaction, type CachedReactionLike} from '../db.ts';
+import {getDeletedChat, parseTimestampMs, storeMessageReaction, type CachedReactionLike} from '../db.ts';
 import {asRecord, firstNonEmptyString} from '../../shared/gowa-payload.ts';
 import {normalizeWhatsAppJid} from './chat-sync.ts';
 
@@ -47,6 +47,12 @@ export function recordMessageReaction(
   connectionId = '',
 ) {
   chatJid = normalizeWhatsAppJid(chatJid) || chatJid;
+  // Review fix (phase 3): a late reaction for a deleted chat is dropped
+  // before anything is written to message_reaction_changes, or it
+  // would resurrect the chat. Same rule as the inbound guard: the
+  // reaction timestamp must be after the deletion time.
+  const tombstone = getDeletedChat(connectionId, deviceId, chatJid);
+  if (tombstone && parseTimestampMs(reaction.timestamp) <= tombstone.deleted_at_ms) return null;
   if (!storeMessageReaction(deviceId, chatJid, messageId, reaction, connectionId)) return null;
   return {
     code: 'MESSAGE_REACTION',

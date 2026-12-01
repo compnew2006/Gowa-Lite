@@ -611,6 +611,26 @@ function stampBareDevicePairs(
   );
 }
 
+/**
+ * Review fix (phase 3, item 3): a ('', device) pair that survives the
+ * stamp means no connection is enabled to stamp it onto — the insert
+ * into `user_device_access` would fail the connection FK with a raw
+ * SQLITE_CONSTRAINT_FOREIGNKEY (500) and roll the whole user write
+ * back. Fail early with a clear 400 instead, before any row is
+ * written. Callers share this check: createUser and updateUser.
+ */
+function assertNoBareDevicePairs(
+  pairs: Array<{connectionId: string; deviceId: string}>,
+): void {
+  if (pairs.some((pair) => pair.connectionId === '')) {
+    throw new GowaError(
+      400,
+      'NO_ENABLED_CONNECTION',
+      'أضف بوابة مفعّلة أولاً قبل تعيين أجهزة للمستخدم',
+    );
+  }
+}
+
 export function createUser(input: {
   username: string;
   display_name: string;
@@ -631,6 +651,7 @@ export function createUser(input: {
     input.allowed_device_ids !== undefined
       ? stampBareDevicePairs(parseDeviceAccessEntries(input.allowed_device_ids))
       : [];
+  assertNoBareDevicePairs(devicePairs);
   const passwordHash = input.passwordHashOverride ?? hashPassword(input.password);
 
   const sp = 'gowa_create_user';
@@ -722,6 +743,7 @@ export function updateUser(
     patch.allowed_device_ids !== undefined
       ? stampBareDevicePairs(parseDeviceAccessEntries(patch.allowed_device_ids))
       : undefined;
+  if (nextDevicePairs !== undefined) assertNoBareDevicePairs(nextDevicePairs);
 
   const nextActive = patch.is_active === undefined ? existing.is_active : patch.is_active ? 1 : 0;
   const nextPasswordHash = patch.passwordHashOverride

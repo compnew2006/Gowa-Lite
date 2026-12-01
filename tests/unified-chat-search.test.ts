@@ -86,6 +86,7 @@ const gateway = createServer((req, res) => {
 
 before(async () => {
   db = await import('../server/db.ts');
+  db.bootstrapSchema();
   service = await import('../server/services/unified-chats-service.ts');
   await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve));
   const address = gateway.address();

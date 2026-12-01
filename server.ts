@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {isPrivateAssetPath} from './shared/static-assets.ts';
 import {assertPasscodeBootstrapSafe, assertSettingsSecretConfigured} from './server/boot-guards.ts';
-import {cleanupExpiredRecords, closeDatabaseSafely, dbPath, verifyDatabaseIntegrity} from './server/db.ts';
+import {bootstrapSchema, cleanupExpiredRecords, closeDatabaseSafely, dbPath, verifyDatabaseIntegrity} from './server/db.ts';
 import {deleteExpiredIdempotencyKeys} from './server/db/idempotency-repo.ts';
 import {runScheduledBackup} from './scripts/backup-db.ts';
 import {handleRouteError} from './server/middleware/auth.ts';
@@ -25,6 +25,7 @@ import {registerRoleRoutes} from './server/routes/roles.ts';
 import {registerScheduleRoutes} from './server/routes/schedules.ts';
 import {registerUnifiedInboxRoutes} from './server/routes/unified-inbox.ts';
 import {backfillLegacyConnectionIds, migrateSingleGatewayToFirstConnection} from './server/db/migrate-multi-gateway.ts';
+import {applyConnectionForeignKeys} from './server/db/foreign-keys-migration.ts';
 import {resumeQueuedChatCloseRatings, migrateLegacyCloseRatingSettings} from './server/services/chat-close-rating.ts';
 import {migrateLegacyCallAutoRejectSettings} from './server/services/call-auto-reject.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
@@ -66,14 +67,6 @@ function runDatabaseMaintenance(): void {
 }
 
 async function startServer(): Promise<void> {
-  // Task 1.4 (S7, decision و): refuse (production) or warn (development)
-  // when ADMIN_PASSCODE stays set with an active admin — before any
-  // migration or write, like the integrity check below.
-  assertPasscodeBootstrapSafe();
-  // Task 1.6 (S10, decision د): the settings secret must come from the
-  // environment in production — the <db>.key file key is development
-  // only. Same position: before any migration or write.
-  assertSettingsSecretConfigured();
   // Task 0.5 (D1): integrity_check BEFORE any migration or write — a
   // corrupt database must fail startup loudly instead of being
   // migrated (and worsened) or backed up as if it were healthy.
@@ -83,6 +76,29 @@ async function startServer(): Promise<void> {
     console.error('[db] integrity_check FAILED — server will not start on a corrupt database', err);
     throw err;
   }
+  // Task 3.4 (D9): the schema bootstrap is explicit now — it used to
+  // run at import time. It runs here, inside one transaction, AFTER the
+  // integrity check and BEFORE any migration. A failed bootstrap is a
+  // formatted boot error and blocks startup (unlike the backfill and
+  // FK migration below, which tolerate legacy state).
+  try {
+    bootstrapSchema();
+    console.log('[bootstrap] schema bootstrap complete');
+  } catch (err) {
+    console.error('[bootstrap] schema bootstrap FAILED — server will not start', err);
+    throw err;
+  }
+  // Task 1.4 (S7, decision و): refuse (production) or warn (development)
+  // when ADMIN_PASSCODE stays set with an active admin. It reads the
+  // users table (countActiveAdmins), so it must run AFTER the bootstrap
+  // above — but still before any migration: a refusal here means no
+  // migration write has happened yet (the bootstrap itself is
+  // idempotent schema creation, not a migration).
+  assertPasscodeBootstrapSafe();
+  // Task 1.6 (S10, decision د): the settings secret must come from the
+  // environment in production — the <db>.key file key is development
+  // only. Same position: after the bootstrap, before any migration.
+  assertSettingsSecretConfigured();
   // Phase 2 (multi-gateway): migrate the single-gateway DB to the first
   // connection BEFORE the WS bridge is created. A failed migration is
   // loud: the server does not start until it is resolved.
@@ -104,6 +120,32 @@ async function startServer(): Promise<void> {
   } catch (err) {
     console.error(
       '[migration] legacy-connection backfill FAILED — server starts with legacy rows intact; will retry next restart',
+      err,
+    );
+  }
+  // Task 3.2 (D5): add the foreign keys on `connection_id` (and
+  // `canned_responses.created_by`) to databases created before the
+  // constraints existed. Runs AFTER the backfill above: tables that still
+  // hold '' rows are skipped loudly and retried on the next boot, so a
+  // database with legacy rows is never blocked from starting.
+  try {
+    const fkMigration = applyConnectionForeignKeys();
+    if (fkMigration.applied.length > 0) {
+      console.log(`[fk-migration] applied to ${fkMigration.applied.length} table(s): ${fkMigration.applied.join(', ')}`);
+    }
+    if (fkMigration.skippedEmpty.length > 0) {
+      console.warn(
+        `[fk-migration] ${fkMigration.skippedEmpty.length} table(s) still hold empty connection rows, FK not applied yet: ${fkMigration.skippedEmpty.join(', ')} — will retry next boot`,
+      );
+    }
+    if (fkMigration.skippedOrphan.length > 0) {
+      console.warn(
+        `[fk-migration] ${fkMigration.skippedOrphan.length} table(s) hold rows pointing at a missing connection/user, FK not applied yet: ${fkMigration.skippedOrphan.join(', ')}`,
+      );
+    }
+  } catch (err) {
+    console.error(
+      '[fk-migration] foreign-key migration FAILED — server starts without the new constraints; will retry next restart',
       err,
     );
   }
