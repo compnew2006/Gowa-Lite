@@ -3,8 +3,8 @@
 // argv[2] and print the result as JSON.
 //
 // Usage: node tests/helpers/run-backfill-then-fk.ts <dbPath>
-// The parent test builds the legacy DB file first (fixture copy with
-// '' rows) and inspects the printed result. The child process exists
+// The parent test builds the legacy DB file first (generated in-test
+// from the live schema, with '' rows) and inspects the printed result. The child process exists
 // so the legacy file gets its own DB connection (the parent test's
 // in-process singleton already owns a different DB file).
 const dbPath = process.argv[2];

@@ -43,11 +43,6 @@ delete process.env.GOWA_PASSWORD;
 delete process.env.GOWA_WEBHOOK_SECRET;
 delete process.env.BLOCK_PRIVATE_GOWA_URL;
 
-const FIXTURE_PATH = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  'fixtures',
-  'legacy-no-fk.db',
-);
 const CONN_A = 'conn-a-00000000-0000-4000-8000-000000000001';
 const execFileAsync = promisify(execFile);
 
@@ -83,6 +78,66 @@ describe('foreign keys (D5)', () => {
     dbMod.closeDatabaseSafely();
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
+
+  /**
+   * Build a legacy (pre-FK) database at `legacyPath` from the live
+   * schema: every CREATE TABLE and index is copied from the fresh main
+   * DB's stored DDL, with only the D5 constraints removed — the
+   * `REFERENCES gowa_connections(id)` on every device table's
+   * `connection_id`, and the `REFERENCES users(id) ON DELETE SET NULL`
+   * on `canned_responses.created_by`. Every other FK (user references
+   * such as `chat_assignments.assigned_user_id` and
+   * `deleted_chats.deleted_by_user_id`) stays exactly as the stored
+   * DDL has it, and no rows are copied — the reference fixture was an
+   * empty DB too (only the RBAC seed rows, which `bootstrapSchema()`
+   * recreates where needed). Generating the fixture keeps the repo free
+   * of binary DB files (`.gitignore` bans `*.db`) and can never drift
+   * from `server/db/schema.ts`: the migration planner needs the exact
+   * column text in each table's stored DDL, and that is asserted here,
+   * loudly, instead of failing inside the migration.
+   */
+  function createLegacyDb(legacyPath: string): void {
+    const tables = dbMod.db
+      .prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all() as Array<{name: string; sql: string}>;
+    const indexes = dbMod.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name")
+      .all() as Array<{sql: string}>;
+    const legacy = new DatabaseSync(legacyPath);
+    try {
+      legacy.exec('PRAGMA journal_mode=WAL');
+      for (const {name, sql} of tables) {
+        let ddl = sql.replaceAll(' REFERENCES gowa_connections(id)', '');
+        if (name === 'canned_responses') {
+          ddl = ddl.replace(
+            'created_by INTEGER REFERENCES users(id) ON DELETE SET NULL',
+            'created_by INTEGER',
+          );
+        }
+        assert.ok(
+          !ddl.includes('REFERENCES gowa_connections(id)'),
+          `${name}: connection FK survived in the generated legacy DDL`,
+        );
+        legacy.exec(ddl);
+      }
+      for (const {sql} of indexes) legacy.exec(sql);
+      for (const {table} of dbMod.DEVICE_TABLES) {
+        const row = legacy
+          .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+          .get(table) as {sql: string} | undefined;
+        assert.ok(row, `${table} missing from the generated legacy DB`);
+        assert.equal(
+          row.sql.split("connection_id TEXT NOT NULL DEFAULT ''").length - 1,
+          1,
+          `${table}: expected exactly 1 occurrence of the connection column text in the stored DDL`,
+        );
+      }
+    } finally {
+      legacy.close();
+    }
+  }
 
   it('fresh db: every device table has a connection FK', () => {
     const tables = [...dbMod.DEVICE_TABLES.map((t) => t.table), 'sent_message_idempotency'];
@@ -166,7 +221,7 @@ describe('foreign keys (D5)', () => {
 
   it('migration: clean legacy tables gain FKs, row counts preserved', () => {
     const legacyPath = path.join(tmpDir, 'legacy-clean.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const legacy = new DatabaseSync(legacyPath);
     try {
       legacy.prepare(
@@ -228,7 +283,7 @@ describe('foreign keys (D5)', () => {
 
   it('migration: tables with empty rows are skipped, boot is not blocked', () => {
     const legacyPath = path.join(tmpDir, 'legacy-empty.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const legacy = new DatabaseSync(legacyPath);
     try {
       legacy.prepare(
@@ -266,7 +321,7 @@ describe('foreign keys (D5)', () => {
 
   it('migration: rows pointing at a missing connection are skipped, not deleted', () => {
     const legacyPath = path.join(tmpDir, 'legacy-orphan.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const legacy = new DatabaseSync(legacyPath);
     try {
       legacy.prepare(
@@ -297,7 +352,7 @@ describe('foreign keys (D5)', () => {
     // Runs in a child process so the legacy file gets its own DB
     // connection (the in-process singleton already owns the fresh DB).
     const legacyPath = path.join(tmpDir, 'legacy-backfill.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const seed = new DatabaseSync(legacyPath);
     try {
       seed.prepare(
@@ -350,7 +405,7 @@ describe('foreign keys (D5)', () => {
 
   it('migration: one unplannable table does not abort the rest (review fix, item 8)', () => {
     const legacyPath = path.join(tmpDir, 'legacy-plan-error.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const legacy = new DatabaseSync(legacyPath);
     try {
       legacy.prepare(
@@ -393,7 +448,7 @@ describe('foreign keys (D5)', () => {
 
   it('migration: a table whose DDL does not match is skipped per-table, not fatal (review fix, item 8)', () => {
     const legacyPath = path.join(tmpDir, 'legacy-ddl-mismatch.db');
-    fs.copyFileSync(FIXTURE_PATH, legacyPath);
+    createLegacyDb(legacyPath);
     const legacy = new DatabaseSync(legacyPath);
     try {
       legacy.prepare(
