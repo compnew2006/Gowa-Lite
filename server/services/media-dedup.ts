@@ -1,10 +1,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  deleteDedupFileByPath,
+  findDedupFileByPath,
+  findDedupFilesByHash,
+  setDedupCanonical,
+  upsertDedupFile,
+  type DedupFileRow,
+} from '../db.ts';
 
 /**
  * Task 2 — Hash + link core for the media dedup sweep (Task 3).
- * Pure filesystem: no DB, no GOWA, no settings.
+ * The core is pure filesystem: no DB, no GOWA, no settings.
+ * Task 3 — the sweep below it — indexes files through the Task 1 repo
+ * (`server/db/media-dedup-repo.ts`, via the `server/db.ts` facade).
  */
 
 export function hashFile(filePath: string): Promise<string> {
@@ -144,4 +154,231 @@ export function linkDuplicateToCanonical(
     console.error(`[media-dedup] could not delete backup ${backupPath}: ${errorMessage(error)}`);
   }
   return {linked: true};
+}
+
+/**
+ * Task 3 — Periodic sweep: walk an uploads dir, hash new/changed files,
+ * link duplicates to the canonical copy, and promote a surviving copy
+ * when the canonical was pruned. Never throws: per-file errors are
+ * counted, logged, and the sweep continues.
+ */
+
+// Files modified within this window are still being written: leave them alone.
+const RECENT_MS = 60_000;
+
+export type MediaDedupSweepResult = {
+  hashed: number;
+  linked: number;
+  bytesFreed: number;
+  skippedRecent: number;
+  errors: number;
+};
+
+function emptySweepResult(): MediaDedupSweepResult {
+  return {hashed: 0, linked: 0, bytesFreed: 0, skippedRecent: 0, errors: 0};
+}
+
+// Overlap guard: while a sweep is running, a concurrent call is a no-op.
+let sweepRunning = false;
+
+export async function runMediaDedupSweep(options: {
+  dir: string;
+  dryRun: boolean;
+  now?: Date;
+}): Promise<MediaDedupSweepResult> {
+  if (sweepRunning) {
+    return emptySweepResult();
+  }
+  // Ruling P-6: set synchronously at entry, before the first await, so a
+  // concurrent call deterministically sees the flag.
+  sweepRunning = true;
+  try {
+    return await sweepMediaDedup(options);
+  } finally {
+    sweepRunning = false;
+  }
+}
+
+type IndexedFile = {path: string; sha256: string; sizeBytes: number};
+
+function compareOldestFirst(a: DedupFileRow, b: DedupFileRow): number {
+  if (a.firstSeenAt !== b.firstSeenAt) {
+    return a.firstSeenAt < b.firstSeenAt ? -1 : 1;
+  }
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+async function sweepMediaDedup(options: {
+  dir: string;
+  dryRun: boolean;
+  now?: Date;
+}): Promise<MediaDedupSweepResult> {
+  const nowMs = (options.now ?? new Date()).getTime();
+  const result = emptySweepResult();
+  const indexed: IndexedFile[] = [];
+  const hashesSeen = new Set<string>();
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(options.dir, {recursive: true, withFileTypes: true});
+  } catch (error) {
+    result.errors += 1;
+    console.error(`[media-dedup] sweep failed: cannot read ${options.dir}: ${errorMessage(error)}`);
+    return result;
+  }
+  const files = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort();
+
+  // Pass 1 — index: hash new/changed files; skip re-hashing when the
+  // indexed row's mtime and size still match the file on disk.
+  for (const filePath of files) {
+    try {
+      const stat = fs.statSync(filePath);
+      if (nowMs - stat.mtimeMs < RECENT_MS) {
+        result.skippedRecent += 1;
+        continue;
+      }
+      const existing = findDedupFileByPath(filePath);
+      if (existing && existing.mtimeMs === stat.mtimeMs && existing.sizeBytes === stat.size) {
+        indexed.push({path: filePath, sha256: existing.sha256, sizeBytes: existing.sizeBytes});
+        hashesSeen.add(existing.sha256);
+        continue;
+      }
+      const sha256 = await hashFile(filePath);
+      result.hashed += 1;
+      const siblings = findDedupFilesByHash(sha256);
+      const wasCanonical =
+        existing !== undefined && existing.sha256 === sha256 && existing.isCanonical === 1;
+      const hasCanonical = siblings.some((row) => row.path !== filePath && row.isCanonical === 1);
+      upsertDedupFile({
+        path: filePath,
+        sha256,
+        sizeBytes: stat.size,
+        mtimeMs: stat.mtimeMs,
+        isCanonical: wasCanonical || !hasCanonical ? 1 : 0,
+      });
+      indexed.push({path: filePath, sha256, sizeBytes: stat.size});
+      hashesSeen.add(sha256);
+    } catch (error) {
+      result.errors += 1;
+      console.error(`[media-dedup] ${filePath}: ${errorMessage(error)}`);
+    }
+  }
+
+  // Pass 2 — prune: drop rows whose file no longer exists; when the
+  // pruned row was canonical, promote the oldest surviving copy.
+  for (const sha256 of hashesSeen) {
+    try {
+      const rows = findDedupFilesByHash(sha256);
+      let prunedCanonical = false;
+      const survivors: DedupFileRow[] = [];
+      for (const row of rows) {
+        if (fs.existsSync(row.path)) {
+          survivors.push(row);
+        } else {
+          deleteDedupFileByPath(row.path);
+          if (row.isCanonical === 1) {
+            prunedCanonical = true;
+          }
+        }
+      }
+      if (prunedCanonical && survivors.length > 0) {
+        const oldest = [...survivors].sort(compareOldestFirst)[0];
+        if (oldest.isCanonical !== 1) {
+          setDedupCanonical(oldest.path, true);
+        }
+      }
+    } catch (error) {
+      result.errors += 1;
+      console.error(`[media-dedup] prune ${sha256}: ${errorMessage(error)}`);
+    }
+  }
+
+  // Pass 3 — link: within each group of files indexed this sweep, link
+  // every copy to the canonical one. A group whose canonical was not
+  // indexed this sweep (still being written) waits for the next sweep.
+  let wouldLink = 0;
+  let wouldFree = 0;
+  const groups = new Map<string, IndexedFile[]>();
+  for (const file of indexed) {
+    const group = groups.get(file.sha256) ?? [];
+    group.push(file);
+    groups.set(file.sha256, group);
+  }
+  for (const [sha256, group] of groups) {
+    if (group.length < 2) {
+      continue;
+    }
+    try {
+      const rows = findDedupFilesByHash(sha256);
+      let canonical = rows.find((row) => row.isCanonical === 1);
+      if (!canonical) {
+        const oldest = [...rows].sort(compareOldestFirst)[0];
+        setDedupCanonical(oldest.path, true);
+        canonical = oldest;
+      }
+      if (!group.some((file) => file.path === canonical.path)) {
+        continue;
+      }
+      // Repair: exactly one canonical per hash.
+      for (const row of rows) {
+        if (row.path !== canonical.path && row.isCanonical === 1) {
+          setDedupCanonical(row.path, false);
+        }
+      }
+      const canonicalStat = fs.statSync(canonical.path);
+      for (const file of group) {
+        if (file.path === canonical.path) {
+          continue;
+        }
+        try {
+          const dupStat = fs.statSync(file.path);
+          if (dupStat.dev === canonicalStat.dev && dupStat.ino === canonicalStat.ino) {
+            continue; // already linked: do not count it again
+          }
+        } catch (error) {
+          result.errors += 1;
+          console.error(`[media-dedup] ${file.path}: ${errorMessage(error)}`);
+          continue;
+        }
+        if (options.dryRun) {
+          wouldLink += 1;
+          wouldFree += file.sizeBytes;
+          continue;
+        }
+        const outcome = linkDuplicateToCanonical(file.path, canonical.path);
+        if (outcome.linked) {
+          result.linked += 1;
+          result.bytesFreed += file.sizeBytes;
+        } else {
+          result.errors += 1;
+          console.error(
+            `[media-dedup] could not link ${file.path} -> ${canonical.path}: ` +
+              `${outcome.reason ?? 'unknown'}`,
+          );
+        }
+      }
+    } catch (error) {
+      result.errors += 1;
+      console.error(`[media-dedup] link group ${sha256}: ${errorMessage(error)}`);
+    }
+  }
+
+  if (options.dryRun) {
+    // Ruling P-3: dry-run reports zero linked/freed (nothing actually
+    // happened) but the log line still states the would-be counts, so the
+    // first live dry-run previews the savings.
+    console.log(
+      `[media-dedup] dry-run: would link ${wouldLink}, would free ${wouldFree} bytes ` +
+        `(hashed=${result.hashed} skippedRecent=${result.skippedRecent} errors=${result.errors})`,
+    );
+  } else {
+    console.log(
+      `[media-dedup] hashed=${result.hashed} linked=${result.linked} freed=${result.bytesFreed} ` +
+        `skippedRecent=${result.skippedRecent} errors=${result.errors}`,
+    );
+  }
+  return result;
 }
