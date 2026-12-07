@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   deleteDedupFileByPath,
+  findAllDedupFiles,
   findDedupFileByPath,
   findDedupFilesByHash,
   setDedupCanonical,
@@ -216,7 +217,6 @@ async function sweepMediaDedup(options: {
   const nowMs = (options.now ?? new Date()).getTime();
   const result = emptySweepResult();
   const indexed: IndexedFile[] = [];
-  const hashesSeen = new Set<string>();
 
   let entries: fs.Dirent[];
   try {
@@ -243,7 +243,6 @@ async function sweepMediaDedup(options: {
       const existing = findDedupFileByPath(filePath);
       if (existing && existing.mtimeMs === stat.mtimeMs && existing.sizeBytes === stat.size) {
         indexed.push({path: filePath, sha256: existing.sha256, sizeBytes: existing.sizeBytes});
-        hashesSeen.add(existing.sha256);
         continue;
       }
       const sha256 = await hashFile(filePath);
@@ -260,18 +259,32 @@ async function sweepMediaDedup(options: {
         isCanonical: wasCanonical || !hasCanonical ? 1 : 0,
       });
       indexed.push({path: filePath, sha256, sizeBytes: stat.size});
-      hashesSeen.add(sha256);
     } catch (error) {
       result.errors += 1;
       console.error(`[media-dedup] ${filePath}: ${errorMessage(error)}`);
     }
   }
 
-  // Pass 2 — prune: drop rows whose file no longer exists; when the
+  // Pass 2 — prune: drop every row whose file no longer exists, whether
+  // or not its hash appeared in this walk — a row whose sole copy was
+  // deleted is an orphan no later walk would ever discover. When the
   // pruned row was canonical, promote the oldest surviving copy.
-  for (const sha256 of hashesSeen) {
+  let allRows: DedupFileRow[];
+  try {
+    allRows = findAllDedupFiles();
+  } catch (error) {
+    result.errors += 1;
+    console.error(`[media-dedup] prune: cannot list indexed files: ${errorMessage(error)}`);
+    allRows = [];
+  }
+  const rowsByHash = new Map<string, DedupFileRow[]>();
+  for (const row of allRows) {
+    const rows = rowsByHash.get(row.sha256) ?? [];
+    rows.push(row);
+    rowsByHash.set(row.sha256, rows);
+  }
+  for (const [sha256, rows] of rowsByHash) {
     try {
-      const rows = findDedupFilesByHash(sha256);
       let prunedCanonical = false;
       const survivors: DedupFileRow[] = [];
       for (const row of rows) {
@@ -296,6 +309,30 @@ async function sweepMediaDedup(options: {
     }
   }
 
+  // Repair: exactly one canonical per hash. Returns the canonical row,
+  // or undefined when the hash has no rows left. Runs for every indexed
+  // group, including singletons: when a file's content changes under the
+  // same path, its row moves to the new hash and the old hash's surviving
+  // copy is left non-canonical — without this the invariant breaks until
+  // another copy of the old hash arrives.
+  function ensureCanonicalForHash(sha256: string): DedupFileRow | undefined {
+    const rows = findDedupFilesByHash(sha256);
+    if (rows.length === 0) {
+      return undefined;
+    }
+    let canonical = rows.find((row) => row.isCanonical === 1);
+    if (!canonical) {
+      canonical = [...rows].sort(compareOldestFirst)[0];
+      setDedupCanonical(canonical.path, true);
+    }
+    for (const row of rows) {
+      if (row.path !== canonical.path && row.isCanonical === 1) {
+        setDedupCanonical(row.path, false);
+      }
+    }
+    return canonical;
+  }
+
   // Pass 3 — link: within each group of files indexed this sweep, link
   // every copy to the canonical one. A group whose canonical was not
   // indexed this sweep (still being written) waits for the next sweep.
@@ -308,25 +345,16 @@ async function sweepMediaDedup(options: {
     groups.set(file.sha256, group);
   }
   for (const [sha256, group] of groups) {
-    if (group.length < 2) {
-      continue;
-    }
     try {
-      const rows = findDedupFilesByHash(sha256);
-      let canonical = rows.find((row) => row.isCanonical === 1);
+      const canonical = ensureCanonicalForHash(sha256);
       if (!canonical) {
-        const oldest = [...rows].sort(compareOldestFirst)[0];
-        setDedupCanonical(oldest.path, true);
-        canonical = oldest;
+        continue;
+      }
+      if (group.length < 2) {
+        continue;
       }
       if (!group.some((file) => file.path === canonical.path)) {
         continue;
-      }
-      // Repair: exactly one canonical per hash.
-      for (const row of rows) {
-        if (row.path !== canonical.path && row.isCanonical === 1) {
-          setDedupCanonical(row.path, false);
-        }
       }
       const canonicalStat = fs.statSync(canonical.path);
       for (const file of group) {

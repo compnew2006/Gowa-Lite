@@ -32,6 +32,7 @@ let dbMod: typeof import('../server/db.ts');
 let runMediaDedupSweep: typeof import('../server/services/media-dedup.ts').runMediaDedupSweep;
 let hashFile: typeof import('../server/services/media-dedup.ts').hashFile;
 let findDedupFileByPath: typeof import('../server/db/media-dedup-repo.ts').findDedupFileByPath;
+let findDedupFilesByHash: typeof import('../server/db/media-dedup-repo.ts').findDedupFilesByHash;
 
 before(async () => {
   dbMod = await import('../server/db.ts');
@@ -41,6 +42,7 @@ before(async () => {
   hashFile = service.hashFile;
   const repo = await import('../server/db/media-dedup-repo.ts');
   findDedupFileByPath = repo.findDedupFileByPath;
+  findDedupFilesByHash = repo.findDedupFilesByHash;
 });
 
 after(() => {
@@ -121,4 +123,46 @@ it('a concurrent sweep is a no-op', async () => {
   ]);
   assert.equal([r1.linked, r2.linked].sort()[1], 1);
   assert.equal([r1.linked, r2.linked].sort()[0], 0);
+});
+
+it('prunes an orphan row whose sole copy was deleted', async () => {
+  const dir = makeTempDirWithFiles({'a.jpg': 'orphan'});
+  await runMediaDedupSweep({dir, dryRun: false});
+  assert.notEqual(findDedupFileByPath(path.join(dir, 'a.jpg')), undefined);
+  fs.unlinkSync(path.join(dir, 'a.jpg')); // sole copy gone; no file of that hash reappears
+  await runMediaDedupSweep({dir, dryRun: false});
+  assert.equal(findDedupFileByPath(path.join(dir, 'a.jpg')), undefined);
+});
+
+it('keeps a canonical for the old hash after content changes under the same path', async () => {
+  const dir = makeTempDirWithFiles({'a.jpg': 'chg-old', 'b.jpg': 'chg-old'});
+  await runMediaDedupSweep({dir, dryRun: false});
+  assert.equal(findDedupFileByPath(path.join(dir, 'a.jpg'))?.isCanonical, 1);
+  const oldHash = await hashFile(path.join(dir, 'b.jpg'));
+  // Replace a.jpg's content via unlink + rewrite: after the first sweep
+  // a.jpg and b.jpg share one inode, so an in-place write would change
+  // b.jpg's bytes too.
+  fs.unlinkSync(path.join(dir, 'a.jpg'));
+  fs.writeFileSync(path.join(dir, 'a.jpg'), 'chg-new-content');
+  touchOld(path.join(dir, 'a.jpg'));
+  await runMediaDedupSweep({dir, dryRun: false});
+  assert.equal(
+    findDedupFileByPath(path.join(dir, 'a.jpg'))?.sha256,
+    await hashFile(path.join(dir, 'a.jpg')),
+  );
+  const oldRows = findDedupFilesByHash(oldHash);
+  assert.equal(oldRows.length, 1);
+  assert.equal(oldRows[0].path, path.join(dir, 'b.jpg'));
+  assert.equal(oldRows[0].isCanonical, 1);
+});
+
+it('leaves no dangling canonical row for the old hash when no copy survives', async () => {
+  const dir = makeTempDirWithFiles({'solo.jpg': 'solo-old'});
+  await runMediaDedupSweep({dir, dryRun: false});
+  const oldHash = await hashFile(path.join(dir, 'solo.jpg'));
+  fs.unlinkSync(path.join(dir, 'solo.jpg'));
+  fs.writeFileSync(path.join(dir, 'solo.jpg'), 'solo-new-content');
+  touchOld(path.join(dir, 'solo.jpg'));
+  await runMediaDedupSweep({dir, dryRun: false});
+  assert.equal(findDedupFilesByHash(oldHash).length, 0);
 });

@@ -331,6 +331,7 @@ export {
 
 export {
   deleteDedupFileByPath,
+  findAllDedupFiles,
   findDedupFileByPath,
   findDedupFilesByHash,
   setDedupCanonical,

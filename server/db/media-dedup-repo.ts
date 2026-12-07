@@ -73,6 +73,12 @@ export function findDedupFilesByHash(sha256: string): DedupFileRow[] {
   ).map(toDedupFileRow);
 }
 
+export function findAllDedupFiles(): DedupFileRow[] {
+  return queryAll<DedupFileDbRow>(
+    'SELECT path, sha256, size_bytes, mtime_ms, is_canonical, first_seen_at, updated_at FROM media_dedup ORDER BY path ASC',
+  ).map(toDedupFileRow);
+}
+
 export function deleteDedupFileByPath(path: string): void {
   db.prepare('DELETE FROM media_dedup WHERE path = ?').run(path);
 }

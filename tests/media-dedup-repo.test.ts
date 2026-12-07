@@ -23,6 +23,7 @@ let dbMod: typeof import('../server/db.ts');
 let upsertDedupFile: typeof import('../server/db/media-dedup-repo.ts').upsertDedupFile;
 let findDedupFileByPath: typeof import('../server/db/media-dedup-repo.ts').findDedupFileByPath;
 let findDedupFilesByHash: typeof import('../server/db/media-dedup-repo.ts').findDedupFilesByHash;
+let findAllDedupFiles: typeof import('../server/db/media-dedup-repo.ts').findAllDedupFiles;
 let deleteDedupFileByPath: typeof import('../server/db/media-dedup-repo.ts').deleteDedupFileByPath;
 let setDedupCanonical: typeof import('../server/db/media-dedup-repo.ts').setDedupCanonical;
 
@@ -33,6 +34,7 @@ before(async () => {
   upsertDedupFile = repo.upsertDedupFile;
   findDedupFileByPath = repo.findDedupFileByPath;
   findDedupFilesByHash = repo.findDedupFilesByHash;
+  findAllDedupFiles = repo.findAllDedupFiles;
   deleteDedupFileByPath = repo.deleteDedupFileByPath;
   setDedupCanonical = repo.setDedupCanonical;
 });
@@ -63,4 +65,14 @@ it('setDedupCanonical flips the canonical flag, delete removes the row', () => {
   deleteDedupFileByPath('/u/images/a.jpg');
   assert.equal(findDedupFileByPath('/u/images/a.jpg'), undefined);
   assert.equal(findDedupFilesByHash('bb').length, 0);
+});
+
+it('findAllDedupFiles lists every indexed row', () => {
+  upsertDedupFile({path: '/u/images/c.jpg', sha256: 'cc', sizeBytes: 5, mtimeMs: 4, isCanonical: 1});
+  upsertDedupFile({path: '/u/images/d.jpg', sha256: 'cc', sizeBytes: 5, mtimeMs: 5, isCanonical: 0});
+  const all = findAllDedupFiles();
+  assert.ok(all.some((row) => row.path === '/u/images/c.jpg'));
+  assert.ok(all.some((row) => row.path === '/u/images/d.jpg'));
+  // The 'aa' row for b.jpg from the first test is still indexed.
+  assert.ok(all.some((row) => row.path === '/u/images/b.jpg'));
 });
