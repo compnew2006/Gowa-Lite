@@ -43,6 +43,7 @@ import {purgeExpiredGroupMeta} from './server/services/group-directory.ts';
 import {purgeExpiredGatewayEvents} from './server/db.ts';
 import {migrateLegacyCallAutoRejectSettings} from './server/services/call-auto-reject.ts';
 import {startDailyChatResetProcessor} from './server/services/chat-daily-reset.ts';
+import {startMediaDedupProcessor} from './server/services/media-dedup.ts';
 import {startBusinessHoursProcessor} from './server/services/business-hours-service.ts';
 import {parseTrustProxySetting} from './server/security.ts';
 import {handleUpstreamGowaEvent} from './server/services/chat-sync.ts';
@@ -377,6 +378,7 @@ async function startServer(): Promise<void> {
   ratingRetryTimer.unref?.();
 
   const stopDailyResetProcessor = startDailyChatResetProcessor(wsBridge);
+  const stopMediaDedupProcessor = startMediaDedupProcessor();
   // Track E1: re-arm delayed away replies that survived a restart
   // (overdue ones fire immediately).
   const stopBusinessHoursProcessor = startBusinessHoursProcessor({
@@ -390,6 +392,7 @@ async function startServer(): Promise<void> {
     clearInterval(maintenanceTimer);
     clearInterval(ratingRetryTimer);
     stopDailyResetProcessor();
+    stopMediaDedupProcessor();
     stopBusinessHoursProcessor();
     wsBridge.shutdown();
     server.close(() => {

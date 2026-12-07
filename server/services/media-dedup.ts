@@ -410,3 +410,57 @@ async function sweepMediaDedup(options: {
   }
   return result;
 }
+
+/**
+ * Task 4 — Periodic processor: runs the sweep on a timer, mirroring
+ * `startDailyChatResetProcessor` (safeTick with try/catch + log,
+ * setTimeout first tick, setInterval ticks, both unref()-ed, returns a
+ * stop function clearing both).
+ *
+ * `dir` defaults to `MEDIA_DEDUP_DIR` (else `/opt/gowa-ui/uploads`);
+ * `dryRun` defaults to `MEDIA_DEDUP_DRY_RUN === 'true'`. When the dir
+ * does not exist, the tick logs `[media-dedup] dir missing, skipping`
+ * and returns without throwing.
+ */
+const MEDIA_DEDUP_DEFAULT_DIR = '/opt/gowa-ui/uploads';
+const MEDIA_DEDUP_DEFAULT_INTERVAL_MS = 15 * 60_000;
+const MEDIA_DEDUP_DEFAULT_STARTUP_DELAY_MS = 5 * 60_000;
+
+export function startMediaDedupProcessor(options?: {
+  dir?: string;
+  dryRun?: boolean;
+  intervalMs?: number;
+  startupDelayMs?: number;
+}): () => void {
+  const dir = options?.dir ?? process.env.MEDIA_DEDUP_DIR ?? MEDIA_DEDUP_DEFAULT_DIR;
+  const dryRun = options?.dryRun ?? process.env.MEDIA_DEDUP_DRY_RUN === 'true';
+  const intervalMs = options?.intervalMs ?? MEDIA_DEDUP_DEFAULT_INTERVAL_MS;
+  const startupDelayMs = options?.startupDelayMs ?? MEDIA_DEDUP_DEFAULT_STARTUP_DELAY_MS;
+
+  const safeTick = () => {
+    try {
+      if (!fs.existsSync(dir)) {
+        console.log('[media-dedup] dir missing, skipping');
+        return;
+      }
+      // The sweep never throws by design, but a rejection must still
+      // land in the log rather than an unhandled rejection.
+      void runMediaDedupSweep({dir, dryRun}).catch((err) => {
+        console.error('[media-dedup] tick failed', err);
+      });
+    } catch (err) {
+      console.error('[media-dedup] tick failed', err);
+    }
+  };
+
+  const startupTimer = setTimeout(safeTick, startupDelayMs);
+  startupTimer.unref?.();
+
+  const pollTimer = setInterval(safeTick, intervalMs);
+  pollTimer.unref?.();
+
+  return () => {
+    clearTimeout(startupTimer);
+    clearInterval(pollTimer);
+  };
+}
