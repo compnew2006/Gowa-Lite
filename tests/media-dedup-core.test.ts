@@ -38,3 +38,21 @@ it('size mismatch leaves the duplicate untouched', () => {
   assert.equal(linkDuplicateToCanonical(b, a).linked, false);
   assert.equal(fs.readFileSync(b, 'utf8'), 'much-longer-content');
 });
+it('same-size different-content leaves the duplicate untouched', () => {
+  const a = writeTempFile('content-one'); const b = writeTempFile('content-two');
+  const r = linkDuplicateToCanonical(b, a);
+  assert.equal(r.linked, false);
+  assert.equal(fs.readFileSync(b, 'utf8'), 'content-two');
+  assert.equal(fs.readFileSync(a, 'utf8'), 'content-one');
+  assert.notEqual(fs.statSync(a).ino, fs.statSync(b).ino);
+});
+it('same-inode early return: same path and already-linked file', () => {
+  const f = writeTempFile('keep-me-intact');
+  assert.equal(linkDuplicateToCanonical(f, f).linked, true);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'keep-me-intact');
+  const a = writeTempFile('same-bytes'); const b = writeTempFile('same-bytes');
+  assert.equal(linkDuplicateToCanonical(b, a).linked, true);
+  assert.equal(linkDuplicateToCanonical(b, a).linked, true);
+  assert.equal(fs.statSync(a).ino, fs.statSync(b).ino);
+  assert.equal(fs.readFileSync(b, 'utf8'), 'same-bytes');
+});

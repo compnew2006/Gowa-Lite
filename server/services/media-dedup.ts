@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 /**
  * Task 2 — Hash + link core for the media dedup sweep (Task 3).
@@ -52,6 +53,18 @@ export function linkDuplicateToCanonical(
   } catch (error) {
     return {linked: false, reason: `cannot hash duplicate: ${errorMessage(error)}`};
   }
+  // Verify the canonical's content BEFORE unlinking anything: size alone
+  // does not prove the bytes match. On mismatch return untouched — the
+  // duplicate is still the sole copy of its own bytes.
+  let canonicalHash: string;
+  try {
+    canonicalHash = hashFileSync(canonicalPath);
+  } catch (error) {
+    return {linked: false, reason: `cannot hash canonical: ${errorMessage(error)}`};
+  }
+  if (canonicalHash !== expectedHash) {
+    return {linked: false, reason: 'hash mismatch'};
+  }
   // Re-verify the duplicate's hash immediately before unlinking: if the
   // file changed since the hash was captured, abort and leave it untouched.
   try {
@@ -61,32 +74,74 @@ export function linkDuplicateToCanonical(
   } catch (error) {
     return {linked: false, reason: `cannot re-hash duplicate: ${errorMessage(error)}`};
   }
+  // Rename the duplicate to a same-directory backup before linking, so a
+  // failed link can never destroy the sole copy of its bytes (ruling P-7:
+  // the brief's unlink-then-link is superseded by the anti-goal "never
+  // delete a file that is the last copy of its content").
+  const backupPath = path.join(
+    path.dirname(duplicatePath),
+    `.dedup-bak-${process.pid}-${crypto.randomBytes(8).toString('hex')}`,
+  );
   try {
-    fs.unlinkSync(duplicatePath);
+    fs.renameSync(duplicatePath, backupPath);
+  } catch (error) {
+    return {linked: false, reason: `cannot back up duplicate: ${errorMessage(error)}`};
+  }
+  try {
     fs.linkSync(canonicalPath, duplicatePath);
   } catch (error) {
+    try {
+      fs.renameSync(backupPath, duplicatePath);
+    } catch (restoreError) {
+      console.error(
+        `[media-dedup] link failed for ${duplicatePath} -> ${canonicalPath} AND ` +
+          `backup restore failed: original bytes survive only at ${backupPath}: ` +
+          `${errorMessage(restoreError)}`,
+      );
+    }
     return {linked: false, reason: `link failed: ${errorMessage(error)}`};
   }
   let linkedHash: string;
   try {
     linkedHash = hashFileSync(duplicatePath);
   } catch (error) {
+    // The link exists but cannot be read: remove it and restore the backup.
+    try {
+      fs.unlinkSync(duplicatePath);
+      fs.renameSync(backupPath, duplicatePath);
+    } catch {
+      console.error(
+        `[media-dedup] cannot re-hash linked file ${duplicatePath}; ` +
+          `original bytes may survive only at ${backupPath}.`,
+      );
+    }
     return {linked: false, reason: `cannot re-hash linked file: ${errorMessage(error)}`};
   }
   if (linkedHash !== expectedHash) {
-    // Never copy bytes over the link: after unlink+link the duplicate path
-    // IS the canonical inode, so writing through it would corrupt the
-    // canonical. Unlink the bad link and leave the canonical untouched.
+    // Defensive-only now: the canonical hash was already verified before
+    // linking. Never copy bytes over the link: after link the duplicate
+    // path IS the canonical inode, so writing through it would corrupt the
+    // canonical. Unlink the bad link and restore the duplicate from backup.
     try {
       fs.unlinkSync(duplicatePath);
+      fs.renameSync(backupPath, duplicatePath);
     } catch {
-      // Best effort; the canonical bytes are intact either way.
+      console.error(
+        `[media-dedup] post-link hash mismatch for ${duplicatePath} -> ${canonicalPath}: ` +
+          `could not restore the duplicate; original bytes may survive only at ${backupPath}.`,
+      );
     }
     console.error(
       `[media-dedup] post-link hash mismatch for ${duplicatePath} -> ${canonicalPath}: ` +
         'unlinked the bad link; canonical untouched.',
     );
     return {linked: false, reason: 'hash mismatch after link'};
+  }
+  try {
+    fs.unlinkSync(backupPath);
+  } catch (error) {
+    // The link succeeded; the leftover backup is a wasted copy, not data loss.
+    console.error(`[media-dedup] could not delete backup ${backupPath}: ${errorMessage(error)}`);
   }
   return {linked: true};
 }
