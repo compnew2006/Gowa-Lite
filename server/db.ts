@@ -328,3 +328,12 @@ export {
   type IdempotencyResult,
   type IdempotencyStatus,
 } from './db/idempotency-repo.ts';
+
+export {
+  deleteDedupFileByPath,
+  findDedupFileByPath,
+  findDedupFilesByHash,
+  setDedupCanonical,
+  upsertDedupFile,
+  type DedupFileRow,
+} from './db/media-dedup-repo.ts';

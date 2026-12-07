@@ -655,6 +655,21 @@ function bootstrapSchemaTables(): void {
     ON pending_away_replies(connection_id, device_id, jid);
   CREATE INDEX IF NOT EXISTS idx_pending_away_replies_scheduled
     ON pending_away_replies(scheduled_at);
+
+  -- Task 1 (media dedup): one row per media file path, keyed by path,
+  -- with its SHA-256 so the periodic dedup job can find every file
+  -- sharing a hash. first_seen_at is set on insert and kept on
+  -- update; updated_at is set on every upsert.
+  CREATE TABLE IF NOT EXISTS media_dedup (
+    path TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    mtime_ms INTEGER NOT NULL,
+    is_canonical INTEGER NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS media_dedup_sha256_idx ON media_dedup (sha256);
 `);
 
 {
