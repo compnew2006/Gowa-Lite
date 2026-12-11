@@ -1,4 +1,4 @@
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Loader2, Plus} from 'lucide-react';
 import {toast} from 'sonner';
@@ -14,6 +14,13 @@ import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
 
+// PR16 (D1 / R-E1, R-E5): the embedded server's option value in the
+// connection picker. It is NOT a connection id — the backend treats a
+// missing connection_id as the embedded manager, so the mutation maps
+// this back to undefined. A dedicated value (not '') keeps it distinct
+// from the "choose a connection" placeholder.
+const EMBEDDED_CONNECTION_VALUE = 'embedded';
+
 export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
   const queryClient = useQueryClient();
   const {t} = useI18n();
@@ -24,28 +31,44 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
   const [connectionId, setConnectionId] = useState('');
 
   // Stage 6 (multi-gateway): the device is created on ONE connection,
-  // chosen here (enabled connections only). Exactly one enabled
-  // connection is pre-selected; otherwise the user must choose — the
-  // server rejects a create without one when several are enabled.
+  // chosen here. The embedded server is always a valid target (the
+  // backend creates the slot on it when no connection_id is sent), so
+  // it is always offered first — even when no remote connection is
+  // registered, the form never strands on an empty list (PR16, R-E5).
   const connectionsQuery = useQuery({
     queryKey: ['gowa-connections'],
     queryFn: listGowaConnections,
     enabled: open,
   });
   const enabledConnections = (connectionsQuery.data ?? []).filter((c) => c.enabled);
+  const connectionOptions = useMemo(
+    () => [
+      {id: EMBEDDED_CONNECTION_VALUE, name: t.accounts.embeddedConnection},
+      ...enabledConnections,
+    ],
+    // enabledConnections is derived from the query data; the data
+    // reference is the stable dependency.
+    [connectionsQuery.data, t.accounts.embeddedConnection],
+  );
+  // Pre-select only once the list is known and it holds exactly one
+  // choice: with more than one connection no choice is made on the
+  // user's behalf. A failed fetch leaves the choice to the user too
+  // (the embedded option is still offered).
+  const connectionsLoaded = !connectionsQuery.isLoading && !connectionsQuery.isError;
   useEffect(() => {
-    if (!open) return;
-    if (enabledConnections.length === 1) {
-      setConnectionId(enabledConnections[0].id);
+    if (!open || !connectionsLoaded) return;
+    if (connectionOptions.length === 1) {
+      setConnectionId(connectionOptions[0].id);
     }
-  }, [open, enabledConnections]);
+  }, [open, connectionsLoaded, connectionOptions]);
 
   const mutation = useMutation({
     mutationFn: () =>
       createDevice({
         device_id: deviceId.trim() || undefined,
         display_name: displayName.trim() || undefined,
-        connection_id: connectionId || undefined,
+        connection_id:
+          connectionId === EMBEDDED_CONNECTION_VALUE ? undefined : connectionId || undefined,
       }),
     onSuccess: () => {
       toastWithView(t.accounts.createdToast, {
@@ -62,7 +85,15 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
       setOpen(false);
     },
     onError: (err) => {
-      toast.error(toApiError(err).message);
+      const apiErr = toApiError(err);
+      // PR16: at the plan limit show an understandable message, not the
+      // raw QUOTA_EXCEEDED code. The dialog stays open with the inputs
+      // kept (only onSuccess clears them).
+      if (apiErr.code === 'QUOTA_EXCEEDED') {
+        toast.error(t.accounts.planLimitReached);
+        return;
+      }
+      toast.error(apiErr.message);
     },
   });
 
@@ -113,20 +144,22 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
               id="device-connection"
               data-testid="create-device-connection"
               value={connectionId}
-              disabled={connectionsQuery.isLoading || enabledConnections.length === 0}
+              disabled={connectionsQuery.isLoading}
               onChange={(event) => setConnectionId(event.target.value)}
               className="h-10 w-full cursor-pointer rounded-lg border border-input bg-card px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <option value="">{t.accounts.chooseConnection}</option>
-              {enabledConnections.map((conn) => (
+              {connectionOptions.map((conn) => (
                 <option key={conn.id} value={conn.id}>
                   {conn.name}
                 </option>
               ))}
             </select>
-            {connectionsQuery.isError ? (
+            {connectionsQuery.isError && (
               // Task 2.8 (U9): a failed fetch is not "no enabled
-              // connection" — say so and offer a retry.
+              // connection" — say so and offer a retry. The embedded
+              // option stays offered: the failure concerns the remote
+              // list, not the embedded server.
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-xs font-semibold text-destructive">
                   {t.accounts.connectionsLoadError}
@@ -140,13 +173,6 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
                   {t.retry}
                 </Button>
               </div>
-            ) : (
-              enabledConnections.length === 0 &&
-              !connectionsQuery.isLoading && (
-                <p className="text-xs text-muted-foreground">
-                  {t.accounts.noEnabledConnection}
-                </p>
-              )
             )}
           </div>
 

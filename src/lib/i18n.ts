@@ -516,11 +516,14 @@ const ar = {
     deviceIdPlaceholder: 'sales-1 (يُنشأ تلقائيًا إذا تُرك فارغًا)',
     createSubmit: 'إنشاء الحساب',
     createConnectionLabel: 'الاتصال',
+    // PR16 (D1): the embedded server is always offered in the picker.
+    embeddedConnection: 'الخادم المدمج',
     chooseConnection: 'اختر الاتصال…',
-    noEnabledConnection: 'لا يوجد اتصال مفعّل — فعّل اتصالاً من الإعدادات أولاً.',
     // Task 2.8 (U9): a failed fetch is not "no enabled connection".
     connectionsLoadError: 'تعذّر تحميل الاتصالات.',
     createdToast: 'تم إنشاء الحساب بنجاح',
+    // PR16: shown instead of the raw QUOTA_EXCEEDED code at the plan limit.
+    planLimitReached: 'وصلت إلى حد الباقة لعدد الحسابات — اطلب من مسؤول المنصة رفع الحد.',
     editAliasTitle: 'تعديل اسم عرض الحساب',
     editAliasDesc: 'يظهر هذا الاسم في قائمة المحادثات الموحدة لتمييز الحساب.',
     displayNameLabel: 'اسم العرض',

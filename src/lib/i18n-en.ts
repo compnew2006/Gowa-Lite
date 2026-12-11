@@ -513,11 +513,15 @@ const en: AppTranslations = {
     deviceIdPlaceholder: 'sales-1 (auto-generated if left blank)',
     createSubmit: 'Create Account',
     createConnectionLabel: 'Connection',
+    // PR16 (D1): the embedded server is always offered in the picker.
+    embeddedConnection: 'Embedded server',
     chooseConnection: 'Choose a connection…',
-    noEnabledConnection: 'No enabled connection — enable one in Settings first.',
     // Task 2.8 (U9): a failed fetch is not "no enabled connection".
     connectionsLoadError: 'Could not load connections.',
     createdToast: 'Account created successfully',
+    // PR16: shown instead of the raw QUOTA_EXCEEDED code at the plan limit.
+    planLimitReached:
+      'Your plan’s account limit is reached — ask the platform admin to raise it.',
     editAliasTitle: 'Edit Account Display Name',
     editAliasDesc: 'Shown in the unified chat list to distinguish this account.',
     displayNameLabel: 'Display Name',
