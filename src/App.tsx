@@ -84,9 +84,15 @@ export default function App() {
     void getAuthStatus()
       .then((res) => {
         if (!active) return;
-        if (!res.initialized) {
-          setBootState({status: 'needs_setup', gowaConfigured: res.gowaConfigured});
-        } else if (res.authenticated && res.user) {
+        // A live session wins over first-run gating: a logged-in
+        // tenant user on a platform with no super-admin yet must
+        // stay in the app, not be bounced to the setup screen.
+        // Unauthenticated boots offer setup only when the server
+        // says a bootstrap would be accepted (setup_available,
+        // gowa-unified D25) — NOT merely when no super-admin
+        // exists, which would also catch "users exist, setup
+        // refused" states.
+        if (res.authenticated && res.user) {
           if (res.user.language === 'en') {
             void loadEnglishTranslations().catch(() => undefined);
           }
@@ -104,6 +110,8 @@ export default function App() {
             gowaConfigured: res.gowaConfigured,
           });
           wsClient.sync();
+        } else if (res.setup_available) {
+          setBootState({status: 'needs_setup', gowaConfigured: res.gowaConfigured});
         } else {
           setBootState({
             status: 'unauthenticated',

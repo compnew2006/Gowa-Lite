@@ -77,6 +77,12 @@ export interface UserUpdatePayload {
 
 export interface AuthStatus {
   initialized: boolean;
+  // Whether first-admin setup would be accepted right now: no
+  // super-admin exists AND (ADMIN_PASSCODE is set OR zero users
+  // exist). The boot gate in App.tsx reads this, not initialized:
+  // a virgin DB with ADMIN_PASSCODE set offers setup instead of
+  // login (gowa-unified D25, owner defect D2).
+  setup_available: boolean;
   authenticated: boolean;
   user: User | null;
   gowaConfigured: boolean;
