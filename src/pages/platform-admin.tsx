@@ -1,6 +1,7 @@
 import {useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Building2, Loader2, Pencil, Plus, ShieldCheck, Trash2} from 'lucide-react';
+import {Building2, Loader2, LogOut, Pencil, Plus, ShieldCheck, Trash2} from 'lucide-react';
+import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {
   assignPlatformTenantPlan,
@@ -10,6 +11,7 @@ import {
   deletePlatformTenant,
   listPlatformPlans,
   listPlatformTenants,
+  logoutUser,
   setPlatformTenantExpiry,
   updatePlatformPlan,
 } from '@/api/client';
@@ -20,6 +22,8 @@ import {Label} from '@/components/ui/label';
 import {Skeleton} from '@/components/ui/skeleton';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
+import {wsClient} from '@/lib/ws';
+import {useAuthStore} from '@/stores/auth';
 
 /**
  * Platform admin area (gowa-unified D23 R-L1): tenants + plans for
@@ -66,6 +70,25 @@ const emptyPlanForm: PlanFormState = {
 export default function PlatformAdminPage() {
   const {t} = useI18n();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const clearSession = useAuthStore((state) => state.clearSession);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  // The platform admin area is the super-admin's only screen, so it gets
+  // its own visible sign-out control (same sequence as the app shell):
+  // the rail's avatar menu is easy to miss here.
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore a failed logout call — the local session is cleared anyway.
+    } finally {
+      wsClient.stop();
+      clearSession(false);
+      navigate('/login', {replace: true});
+    }
+  };
   const [planForm, setPlanForm] = useState<PlanFormState | null>(null);
   const [tenantFormOpen, setTenantFormOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
@@ -219,14 +242,20 @@ export default function PlatformAdminPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-          <ShieldCheck className="size-5" />
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+            <ShieldCheck className="size-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-foreground">{t.platformAdmin.title}</h1>
+            <p className="text-xs text-muted-foreground">{t.platformAdmin.subtitle}</p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-lg font-bold text-foreground">{t.platformAdmin.title}</h1>
-          <p className="text-xs text-muted-foreground">{t.platformAdmin.subtitle}</p>
-        </div>
+        <Button variant="outline" size="sm" onClick={handleLogout} disabled={loggingOut}>
+          <LogOut className="size-4" />
+          <span>{t.nav.logout}</span>
+        </Button>
       </div>
 
       {loadError && (
