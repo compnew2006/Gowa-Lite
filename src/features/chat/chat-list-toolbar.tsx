@@ -278,14 +278,14 @@ export function ChatListToolbar({
                   onClick={() => onTabChange(tabItem.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    'flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                    'flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                     isActive
                       ? 'bg-accent text-accent-foreground font-semibold'
                       : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
                   )}
                 >
                   <span className="truncate">{tabItem.label}</span>
-                  {typeof tabItem.count === 'number' && (
+                  {typeof tabItem.count === 'number' && tabItem.count > 0 && (
                     <span
                       className={cn(
                         'text-[11px] font-semibold tabular-nums',
