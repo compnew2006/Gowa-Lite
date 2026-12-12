@@ -59,7 +59,7 @@ export function SettingsTabs() {
   return (
     <nav
       aria-label={t.nav.settings}
-      className="flex items-center gap-1 overflow-x-auto border-b border-border"
+      className="flex flex-wrap items-center gap-1 border-b border-border"
     >
       {tabs.map(({to, label, icon: Icon}) => (
         <NavLink
