@@ -261,7 +261,7 @@ export function ChatListToolbar({
           <div
             role="tablist"
             aria-label={t.chats.tabsLabel}
-            className="flex flex-nowrap items-center gap-1 border-b border-border/80 pb-1.5"
+            className="flex flex-nowrap items-center justify-between gap-0.5 border-b border-border/80 pb-1.5"
           >
             {availableTabs.map((tabItem, idx) => {
               const isActive = activeTab === tabItem.id;
@@ -278,7 +278,7 @@ export function ChatListToolbar({
                   onClick={() => onTabChange(tabItem.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    'flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                    'flex min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                     isActive
                       ? 'bg-accent text-accent-foreground font-semibold'
                       : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
