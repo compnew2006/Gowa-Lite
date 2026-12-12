@@ -261,7 +261,7 @@ export function ChatListToolbar({
           <div
             role="tablist"
             aria-label={t.chats.tabsLabel}
-            className="flex flex-wrap items-center gap-1 border-b border-border/80 pb-1.5"
+            className="flex flex-nowrap items-center gap-1 border-b border-border/80 pb-1.5"
           >
             {availableTabs.map((tabItem, idx) => {
               const isActive = activeTab === tabItem.id;
@@ -278,13 +278,13 @@ export function ChatListToolbar({
                   onClick={() => onTabChange(tabItem.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    'flex min-w-fit flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                    'flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                     isActive
                       ? 'bg-accent text-accent-foreground font-semibold'
                       : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
                   )}
                 >
-                  <span>{tabItem.label}</span>
+                  <span className="truncate">{tabItem.label}</span>
                   {typeof tabItem.count === 'number' && (
                     <span
                       className={cn(
@@ -336,12 +336,20 @@ export function ChatListToolbar({
             type="search"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
+            aria-label={t.chats.searchChatsAria}
             placeholder={t.chats.searchChatsPlaceholder}
             className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground transition-colors hover:bg-muted focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-ring"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          role="group"
+          aria-label={t.chats.displayFiltersLabel}
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+            {t.chats.displayFiltersLabel}:
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -356,7 +364,7 @@ export function ChatListToolbar({
                 : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
             )}
           >
-            {t.scheduled.statusAll}
+            {t.chats.displayFiltersAll}
           </button>
 
           <button

@@ -200,7 +200,7 @@ export const ChatListRow = memo(function ChatListRow({
               <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                 {showAccountName && (
                   <span
-                    title={chat.device_display_name}
+                    title={t.chats.accountLabel(chat.device_display_name)}
                     className="min-w-0 max-w-[50%] truncate font-medium text-foreground/80"
                   >
                     {shortAccountWidgetLabel(chat.device_display_name)}

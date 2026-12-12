@@ -136,6 +136,9 @@ export function ChatList({
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');
   const canRevokeChats = hasUserPermission(user, 'chats:revoke');
+  // PR26 (D27): «ربط واتساب» only for the authorized (accounts:write,
+  // the same gate as the accounts page) — never widened here.
+  const canLinkAccounts = hasUserPermission(user, 'accounts:write');
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkSelectedKeys, setBulkSelectedKeys] = useState<Set<string>>(() => new Set());
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
@@ -271,9 +274,47 @@ export function ChatList({
     setBulkSelectedKeys(new Set());
   }, []);
 
+  const savedScrollTopRef = useRef(0);
+  useEffect(() => {
+    const elx = listScrollRef.current;
+    if (!elx || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (elx.clientHeight > 0 && savedScrollTopRef.current > 0 && elx.scrollTop === 0) {
+        elx.scrollTop = savedScrollTopRef.current;
+      }
+    });
+    observer.observe(elx);
+    return () => observer.disconnect();
+  }, []);
+
   const handleSelectAllVisible = useCallback(() => {
     setBulkSelectedKeys(new Set(filter.visibleChats.map((c) => chatUniqueKey(c))));
   }, [filter.visibleChats]);
+
+  // PR26 (D27): distinct empty states. Order matters: no account at
+  // all is the root cause; an active search/filter explains an empty
+  // list before "no linked account" (chats may exist in storage);
+  // archived keeps its own text; only then no-chats-yet.
+  const defaultTab = canViewAll ? 'all' : 'pending';
+  const hasSearchOrFilter =
+    Boolean(search.trim()) ||
+    hasMedia ||
+    filter.unreadOnly ||
+    filter.favouritesOnly ||
+    filter.selectedListId !== null ||
+    selectedDeviceIds.length > 0 ||
+    (activeTab !== undefined && activeTab !== defaultTab) ||
+    assignedToFilter === 'me';
+  const hasLinkedAccount = accounts.some((a) => a.state === 'logged_in');
+  const clearSearchAndFilters = useCallback(() => {
+    onSearchChange('');
+    onHasMediaChange(false);
+    filter.resetAllFilters();
+    onSelectedDeviceIdsChange([]);
+    onTabChange?.(defaultTab);
+    onAssignedToFilterChange?.('all');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultTab, filter.resetAllFilters, onAssignedToFilterChange, onHasMediaChange, onSearchChange, onSelectedDeviceIdsChange, onTabChange]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -324,7 +365,15 @@ export function ChatList({
       />
 
       {/* Chat Rows (virtualized: only the visible window is in the DOM) */}
-      <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div
+        ref={listScrollRef}
+        onScroll={(event) => {
+          if (event.currentTarget.clientHeight > 0) {
+            savedScrollTopRef.current = event.currentTarget.scrollTop;
+          }
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+      >
         {/* Phase 5: one amber bar per enabled connection whose fetch failed.
             Same pattern as the offline notice in device-selector-bar; the
             retry re-runs the whole list query via onRefresh. */}
@@ -406,12 +455,28 @@ export function ChatList({
           )}
 
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground"
+          >
             <Loader2 className="size-4 animate-spin" />
             <span>{t.chats.loadingChats}</span>
           </div>
         ) : errorMessage ? (
-          <div className="p-6 text-center text-sm text-destructive">{errorMessage}</div>
+          <div role="alert" className="p-6 text-center">
+            <p className="text-sm font-semibold text-destructive">
+              {t.chats.chatsLoadErrorTitle}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">{errorMessage}</p>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+            >
+              <RefreshCw className="size-3.5" />
+              <span>{t.retry}</span>
+            </button>
+          </div>
         ) : filter.visibleChats.length === 0 ? (
           noEnabledConnections ? (
             <div className="m-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-6 text-center">
@@ -423,14 +488,70 @@ export function ChatList({
               </p>
               <Link
                 to="/settings"
-                className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 whitespace-nowrap"
+                className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
               >
                 {t.chats.goToSettings}
               </Link>
             </div>
+          ) : accounts.length === 0 || (!hasLinkedAccount && !hasSearchOrFilter && !filter.archivedOnly) ? (
+            <div className="p-6 text-center">
+              <p className="text-sm font-semibold text-foreground">
+                {t.chats.noLinkedAccountTitle}
+              </p>
+              <p className="mx-auto mt-1 max-w-xs text-xs text-muted-foreground">
+                {canLinkAccounts
+                  ? t.chats.noLinkedAccountDesc
+                  : t.chats.noLinkedAccountDescNoPerm}
+              </p>
+              {canLinkAccounts && (
+                <Link
+                  to="/accounts"
+                  className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                >
+                  {t.chats.linkWhatsApp}
+                </Link>
+              )}
+            </div>
+          ) : filter.archivedOnly ? (
+            <div className="p-6 text-center">
+              <p className="text-sm text-muted-foreground">{t.chats.archivedEmpty}</p>
+              <button
+                type="button"
+                onClick={clearSearchAndFilters}
+                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+              >
+                {t.chats.clearSearchAndFilters}
+              </button>
+            </div>
+          ) : hasSearchOrFilter ? (
+            <div className="p-6 text-center">
+              <p className="text-sm font-semibold text-foreground">{t.chats.noResultsTitle}</p>
+              <p className="mx-auto mt-1 max-w-xs text-xs text-muted-foreground">
+                {t.chats.noResultsDesc}
+              </p>
+              <button
+                type="button"
+                onClick={clearSearchAndFilters}
+                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+              >
+                {t.chats.clearSearchAndFilters}
+              </button>
+            </div>
           ) : (
-            <div className="p-6 text-center text-sm text-muted-foreground">
-              {filter.archivedOnly ? t.chats.archivedEmpty : t.chats.noMatchingChats}
+            <div className="p-6 text-center">
+              <p className="text-sm font-semibold text-foreground">{t.chats.noChatsYetTitle}</p>
+              <p className="mx-auto mt-1 max-w-xs text-xs text-muted-foreground">
+                {t.chats.noChatsYetDesc}
+              </p>
+              {onOpenNewChat && (
+                <button
+                  type="button"
+                  onClick={onOpenNewChat}
+                  className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                >
+                  {t.chats.newChatBtn}
+                </button>
+              )}
             </div>
           )
         ) : (

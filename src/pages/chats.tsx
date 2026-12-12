@@ -425,11 +425,17 @@ export default function ChatsPage() {
           ) : null
         }
         emptyState={
-          <WorkspaceEmptyState
-            icon={MessagesSquare}
-            title={t.chats.selectChatPrompt}
-            hint={t.chats.selectChatHint}
-          />
+          // PR26 (D27): with no chats the second panel stays calm — no
+          // «اختر محادثة» instruction contradicting the list state.
+          chats.length === 0 ? (
+            <WorkspaceEmptyState icon={MessagesSquare} title={t.chats.inboxCalmTitle} />
+          ) : (
+            <WorkspaceEmptyState
+              icon={MessagesSquare}
+              title={t.chats.selectChatPrompt}
+              hint={t.chats.selectChatHint}
+            />
+          )
         }
       />
     </>

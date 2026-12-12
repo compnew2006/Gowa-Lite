@@ -224,7 +224,9 @@ export function MessageViewHeader({
               )}
             </div>
             <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-xs text-muted-foreground">
-              <span className="font-medium text-primary">{chat.device_display_name}</span>
+              <span className="font-medium text-primary">
+                {t.chats.accountLabel(chat.device_display_name)}
+              </span>
               {chat.connection_name && (
                 <>
                   <span aria-hidden="true">·</span>
