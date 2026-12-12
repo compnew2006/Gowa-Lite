@@ -113,7 +113,7 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
           onClick={() => setOpen(true)}
           title={t.accounts.addAccount}
           aria-label={t.accounts.addAccount}
-          className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex h-9 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Plus className="size-4" />
           <span>{t.accounts.addAccount}</span>

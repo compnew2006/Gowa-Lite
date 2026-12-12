@@ -102,7 +102,10 @@ export default function AccountsPage() {
         showDetailOnMobile={Boolean(mobileShowDetail && selectedDevice)}
         sidebar={
           <div className="flex h-full min-h-0 flex-col bg-card">
-            {/* 58px Sidebar Header matching ChatList & GroupsSidebar */}
+            {/* 58px Sidebar Header matching ChatList & GroupsSidebar.
+                D26 repair: the labelled add-account button gets its own
+                row under the title — beside it, the narrow sidebar
+                truncated the page title («Wh…» / «حساب…»). */}
             <div className="flex h-[58px] shrink-0 items-center justify-between gap-2 px-4">
               <div className="flex min-w-0 items-center gap-2">
                 <h1 className="truncate text-xl font-bold tracking-tight text-foreground">
@@ -113,20 +116,22 @@ export default function AccountsPage() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1">
-                {canWriteAccounts && <CreateDeviceDialog compact />}
-                <button
-                  type="button"
-                  onClick={() => void query.refetch()}
-                  disabled={query.isFetching}
-                  title={t.refresh}
-                  aria-label={t.refresh}
-                  className="flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
-                >
-                  <RefreshCw className={cn('size-4', query.isFetching && 'animate-spin')} />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => void query.refetch()}
+                disabled={query.isFetching}
+                title={t.refresh}
+                aria-label={t.refresh}
+                className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <RefreshCw className={cn('size-4', query.isFetching && 'animate-spin')} />
+              </button>
             </div>
+            {canWriteAccounts && (
+              <div className="shrink-0 px-4 pb-2.5">
+                <CreateDeviceDialog compact />
+              </div>
+            )}
 
             {/* Search & Status Filters — the bottom hairline matches the
                 account / misc sidebars (VIS-SEP-01). */}
