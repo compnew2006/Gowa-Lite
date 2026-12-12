@@ -280,8 +280,18 @@ export function ChatList({
     const elx = listScrollRef.current;
     if (!elx || typeof ResizeObserver === 'undefined') return;
     let timer: ReturnType<typeof setInterval> | undefined;
+    let wasHidden = elx.clientHeight === 0;
     const observer = new ResizeObserver(() => {
-      if (elx.clientHeight > 0 && savedScrollTopRef.current > 0 && elx.scrollTop === 0) {
+      const hidden = elx.clientHeight === 0;
+      const reshown = wasHidden && !hidden;
+      wasHidden = hidden;
+      if (hidden) {
+        // Freeze the saved position while the conversation covers
+        // the list: the virtualizer's anchoring on re-show must not
+        // overwrite it before the restore below runs.
+        restoreUntilRef.current = Number.POSITIVE_INFINITY;
+      }
+      if (reshown && savedScrollTopRef.current > 0) {
         // Re-shown after the mobile conversation: restore now and
         // again after the virtualizer re-measures (its anchoring
         // otherwise drifts the position); ignore scroll saves in
