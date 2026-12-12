@@ -12,7 +12,7 @@ import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
 import {useAuthStore} from '@/stores/auth';
 
-export default function SetupPage() {
+export default function SetupPage({passcodeRequired = false}: {passcodeRequired?: boolean}) {
   const navigate = useNavigate();
   const {t} = useI18n();
   const setSession = useAuthStore((s) => s.setSession);
@@ -21,6 +21,9 @@ export default function SetupPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  // The bootstrap passcode (ADMIN_PASSCODE), shown only when the
+  // server requires it (gowa-unified D34).
+  const [passcode, setPasscode] = useState('');
 
   const [gowaUrl, setGowaUrl] = useState('');
   const [gowaName, setGowaName] = useState('');
@@ -47,6 +50,7 @@ export default function SetupPage() {
         display_name: displayName.trim(),
         username: username.trim(),
         password,
+        ...(passcodeRequired ? {passcode} : {}),
         gowa_url: gowaUrl.trim() || undefined,
         gowa_name: gowaName.trim() || undefined,
         gowa_username: gowaUsername.trim() || undefined,
@@ -61,7 +65,12 @@ export default function SetupPage() {
       toast.success(t.setup.successToast);
       navigate('/chats', {replace: true});
     } catch (err) {
-      setError(toApiError(err).message);
+      const apiErr = toApiError(err);
+      // A wrong passcode gets a clear Arabic message (D34 R-SP3) —
+      // never the backend's English message verbatim.
+      setError(
+        apiErr.code === 'INVALID_PASSCODE' ? t.setup.invalidPasscode : apiErr.message,
+      );
     } finally {
       setSubmitting(false);
     }
@@ -160,6 +169,20 @@ export default function SetupPage() {
                 />
               </div>
             </div>
+
+            {passcodeRequired && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="setup-passcode">{t.setup.passcode}</Label>
+                <Input
+                  id="setup-passcode"
+                  type="password"
+                  dir="ltr"
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  required
+                />
+              </div>
+            )}
           </div>
 
           <div className="space-y-3 border-t border-border pt-4">

@@ -83,6 +83,10 @@ export interface AuthStatus {
   // a virgin DB with ADMIN_PASSCODE set offers setup instead of
   // login (gowa-unified D25, owner defect D2).
   setup_available: boolean;
+  // Whether Setup would demand the bootstrap passcode: no active
+  // super-admin AND ADMIN_PASSCODE is set (gowa-unified D34). The
+  // Setup page shows the «رمز الإعداد» field iff this is true.
+  passcode_required: boolean;
   authenticated: boolean;
   user: User | null;
   gowaConfigured: boolean;

@@ -14,6 +14,9 @@ export function submitInitialSetup(payload: {
   display_name: string;
   username: string;
   password: string;
+  // The bootstrap passcode (ADMIN_PASSCODE): sent only when the
+  // Setup page shows the «رمز الإعداد» field (gowa-unified D34).
+  passcode?: string;
   gowa_url?: string;
   gowa_name?: string;
   gowa_username?: string;

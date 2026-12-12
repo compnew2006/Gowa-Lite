@@ -85,6 +85,8 @@ const en: AppTranslations = {
     passwordMin: 'Password (8+ characters)',
     confirmPassword: 'Confirm Password',
     passwordMismatch: 'Passwords do not match',
+    passcode: 'Setup Passcode',
+    invalidPasscode: 'The setup passcode is incorrect. Please check it and try again.',
     gowaSection: 'gowa Server Configuration (Optional now)',
     gowaEditLater: 'Can be configured later in Settings',
     gowaUrl: 'gowa Server URL',

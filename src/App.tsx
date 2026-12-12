@@ -75,6 +75,7 @@ function AppToaster() {
 
 export default function App() {
   const status = useAuthStore((s) => s.status);
+  const passcodeRequired = useAuthStore((s) => s.passcodeRequired);
   const setBootState = useAuthStore((s) => s.setBootState);
 
   useEffect(() => {
@@ -111,7 +112,11 @@ export default function App() {
           });
           wsClient.sync();
         } else if (res.setup_available) {
-          setBootState({status: 'needs_setup', gowaConfigured: res.gowaConfigured});
+          setBootState({
+            status: 'needs_setup',
+            gowaConfigured: res.gowaConfigured,
+            passcodeRequired: res.passcode_required,
+          });
         } else {
           setBootState({
             status: 'unauthenticated',
@@ -137,7 +142,7 @@ export default function App() {
   } else if (status === 'needs_setup') {
     content = (
       <Routes>
-        <Route path="/setup" element={<SetupPage />} />
+        <Route path="/setup" element={<SetupPage passcodeRequired={passcodeRequired} />} />
         <Route path="*" element={<Navigate to="/setup" replace />} />
       </Routes>
     );

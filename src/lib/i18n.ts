@@ -88,6 +88,8 @@ const ar = {
     passwordMin: 'كلمة المرور (8 أحرف فأكثر)',
     confirmPassword: 'تأكيد كلمة المرور',
     passwordMismatch: 'كلمتا المرور غير متطابقتين',
+    passcode: 'رمز الإعداد',
+    invalidPasscode: 'رمز الإعداد غير صحيح، يرجى التحقق والمحاولة مجددًا.',
     gowaSection: 'إعداد خادم gowa (اختياري الآن)',
     gowaEditLater: 'يمكن تعديله لاحقًا من الإعدادات',
     gowaUrl: 'عنوان خادم gowa',

@@ -9,6 +9,10 @@ interface AuthState {
   token: string | null;
   user: User | null;
   gowaConfigured: boolean;
+  // Whether first-admin setup requires the bootstrap passcode
+  // (gowa-unified D34): carried from /auth/status through the
+  // needs_setup boot state into the Setup page's «رمز الإعداد» field.
+  passcodeRequired: boolean;
   theme: ThemePreference;
   language: LanguagePreference;
   setSession: (token: string, user: User, gowaConfigured?: boolean) => void;
@@ -21,6 +25,7 @@ interface AuthState {
     status: AuthBootStatus;
     user?: User | null;
     gowaConfigured?: boolean;
+    passcodeRequired?: boolean;
   }) => void;
 }
 
@@ -97,6 +102,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   token: null,
   user: null,
   gowaConfigured: false,
+  passcodeRequired: false,
   theme: 'dark',
   language: 'ar',
 
@@ -146,7 +152,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     });
   },
 
-  setBootState: ({status, user = null, gowaConfigured = false}) => {
+  setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false}) => {
     if (user) {
       applyThemeToDom(user.theme);
       applyLanguageToDom(user.language ?? 'ar');
@@ -155,6 +161,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
       status,
       user,
       gowaConfigured,
+      passcodeRequired,
       theme: user?.theme ?? state.theme,
       language: user?.language ?? state.language,
     }));
