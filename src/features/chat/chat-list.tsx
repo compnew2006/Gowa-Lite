@@ -279,24 +279,30 @@ export function ChatList({
   useEffect(() => {
     const elx = listScrollRef.current;
     if (!elx || typeof ResizeObserver === 'undefined') return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
     const observer = new ResizeObserver(() => {
       if (elx.clientHeight > 0 && savedScrollTopRef.current > 0 && elx.scrollTop === 0) {
         // Re-shown after the mobile conversation: restore now and
         // again after the virtualizer re-measures (its anchoring
         // otherwise drifts the position); ignore scroll saves in
         // that window so the drift does not overwrite the target.
-        restoreUntilRef.current = Date.now() + 450;
+        restoreUntilRef.current = Date.now() + 900;
         elx.scrollTop = savedScrollTopRef.current;
-        timer = setTimeout(() => {
+        // The virtualizer re-measures rows after re-show and its
+        // scroll anchoring drifts the position; re-assert until it
+        // settles (saves are ignored in this window, above).
+        let ticks = 0;
+        timer = setInterval(() => {
           elx.scrollTop = savedScrollTopRef.current;
-        }, 350);
+          ticks += 1;
+          if (ticks >= 7 && timer) clearInterval(timer);
+        }, 100);
       }
     });
     observer.observe(elx);
     return () => {
       observer.disconnect();
-      if (timer) clearTimeout(timer);
+      if (timer) clearInterval(timer);
     };
   }, []);
 
