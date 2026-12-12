@@ -9,7 +9,7 @@ import {Label} from '@/components/ui/label';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
-import {useAuthStore} from '@/stores/auth';
+import {landingRoute, useAuthStore} from '@/stores/auth';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -42,7 +42,7 @@ export default function LoginPage() {
         // ignore
       }
       wsClient.sync();
-      navigate('/chats', {replace: true});
+      navigate(landingRoute(session.user), {replace: true});
     } catch (err) {
       setError(toApiError(err).message);
     } finally {

@@ -531,13 +531,18 @@ describe('P2-10 toast generalisation (source wiring)', () => {
 // ---------------------------------------------------------------------------
 
 describe('P2-10 toasts left without a link (negative guards)', () => {
-  it('setup success stays bare: it already navigates to /chats right after', () => {
+  it('setup success stays bare: it already navigates to the landing route right after', () => {
     const src = readSource('src/pages/setup.tsx');
     assert.ok(
       src.includes('toast.success(t.setup.successToast)'),
       'setup toast stays bare',
     );
-    assert.ok(src.includes("navigate('/chats'"), 'setup navigates to /chats immediately');
+    // PR24 (D23): landingRoute sends the platform admin to /admin
+    // and a tenant user to /chats — either way it navigates at once.
+    assert.ok(
+      src.includes('navigate(landingRoute(session.user)'),
+      'setup navigates to the landing route immediately',
+    );
     assert.ok(!src.includes('toastWithView'), 'setup does not use the helper');
   });
 

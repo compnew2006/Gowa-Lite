@@ -14,6 +14,7 @@ import {
   firstAllowedRoute,
   hasUserAnyPermission,
   hasUserPermission,
+  isPlatformAdmin,
   useAuthStore,
 } from '@/stores/auth';
 
@@ -25,6 +26,7 @@ const DashboardPage = lazy(() => import('@/pages/dashboard'));
 const GroupsPage = lazy(() => import('@/pages/groups'));
 const LoginPage = lazy(() => import('@/pages/login'));
 const MiscPage = lazy(() => import('@/pages/misc'));
+const PlatformAdminPage = lazy(() => import('@/pages/platform-admin'));
 const RolesPage = lazy(() => import('@/pages/roles'));
 const ScheduledPage = lazy(() => import('@/pages/scheduled'));
 const SettingsPage = lazy(() => import('@/pages/settings'));
@@ -52,6 +54,17 @@ function RequirePermission({
 }) {
   const user = useAuthStore((s) => s.user);
   if (!hasUserAnyPermission(user, perms)) {
+    return <Navigate to={firstAllowedRoute(user)} replace />;
+  }
+  return <>{children}</>;
+}
+
+// Platform admin area (D23): only the super-admin (tenant_id null)
+// may open it; a tenant user direct-linking here goes to their own
+// first allowed route instead of a broken/403 screen.
+function RequirePlatformAdmin({children}: {children: React.ReactNode}) {
+  const user = useAuthStore((s) => s.user);
+  if (!isPlatformAdmin(user)) {
     return <Navigate to={firstAllowedRoute(user)} replace />;
   }
   return <>{children}</>;
@@ -157,6 +170,14 @@ export default function App() {
     content = (
       <Routes>
         <Route element={<AppShell />}>
+          <Route
+            path="/admin"
+            element={
+              <RequirePlatformAdmin>
+                <PlatformAdminPage />
+              </RequirePlatformAdmin>
+            }
+          />
           <Route
             path="/dashboard"
             element={

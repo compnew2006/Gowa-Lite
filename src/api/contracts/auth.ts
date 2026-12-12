@@ -39,6 +39,11 @@ export interface RoleRecord {
 
 export interface User {
   id: number;
+  // gowa-unified tenancy scope: null = platform super-admin
+  // (مسؤول المنصة), a tenant id = tenant user. Standalone Lite
+  // users carry no tenant_id (undefined) and are NOT platform
+  // admins — branch on `tenant_id === null`, never on absence.
+  tenant_id?: string | null;
   username: string;
   display_name: string;
   role: UserRole;

@@ -52,6 +52,20 @@ export function applyLanguageToDom(language: LanguagePreference): void {
   root.dir = language === 'ar' ? 'rtl' : 'ltr';
 }
 
+// Platform scope (gowa-unified D23): the super-admin's user carries
+// tenant_id: null. A tenant user carries its tenant id; standalone
+// Lite users carry no tenant_id at all and are not platform admins.
+export function isPlatformAdmin(user: User | null | undefined): boolean {
+  return user?.tenant_id === null;
+}
+
+// Where Setup/Login send the user (D23 R-L2): the platform admin
+// opens the platform admin area (tenants/plans); a tenant user
+// keeps today's /chats landing.
+export function landingRoute(user: User | null | undefined): string {
+  return isPlatformAdmin(user) ? '/admin' : '/chats';
+}
+
 export function isAdminUser(user: User | null | undefined): boolean {
   if (!user) return false;
   return user.role_slug === 'admin' || user.role === 'admin';
@@ -59,6 +73,12 @@ export function isAdminUser(user: User | null | undefined): boolean {
 
 export function hasUserPermission(user: User | null | undefined, key: string): boolean {
   if (!user) return false;
+  // R20/D23: the platform super-admin's session carries every tenant
+  // key, but the server denies it at the tenant gates — its
+  // authority is /api/admin only. Offer it no tenant permission, so
+  // nav, route guards and shell queries never point it at tenant
+  // screens/data that 403.
+  if (isPlatformAdmin(user)) return false;
   if (isAdminUser(user)) return true;
   if (Array.isArray(user.permissions) && user.permissions.length > 0) {
     return user.permissions.includes(key);
@@ -68,12 +88,15 @@ export function hasUserPermission(user: User | null | undefined, key: string): b
 
 export function hasUserAnyPermission(user: User | null | undefined, keys: string[]): boolean {
   if (!user) return false;
+  if (isPlatformAdmin(user)) return false;
   if (isAdminUser(user)) return true;
   return keys.some((key) => hasUserPermission(user, key));
 }
 
 export function firstAllowedRoute(user: User | null | undefined): string {
   if (!user) return '/login';
+  // Refresh / direct link / root for the platform admin (D23).
+  if (isPlatformAdmin(user)) return '/admin';
   if (hasUserPermission(user, 'analytics:read')) return '/dashboard';
   if (hasUserPermission(user, 'chats:read')) return '/chats';
   if (hasUserAnyPermission(user, ['schedules:read', 'schedules:write', 'schedules:manage'])) {

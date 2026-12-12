@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
+  Building2,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -39,7 +40,7 @@ import {useI18n} from '@/lib/i18n';
 import {formatUnreadTabTitle} from '@/lib/notifications';
 import {cn} from '@/lib/utils';
 import {wsClient} from '@/lib/ws';
-import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
+import {hasUserAnyPermission, hasUserPermission, isPlatformAdmin, useAuthStore} from '@/stores/auth';
 
 export function AppShell() {
   const navigate = useNavigate();
@@ -103,6 +104,11 @@ export function AppShell() {
   });
 
   const primaryNav = [
+    // Platform admin area (D23): the super-admin's only screen;
+    // tenant screens are gated off for it in hasUserPermission.
+    ...(isPlatformAdmin(user)
+      ? [{to: '/admin', label: t.nav.platformAdmin, icon: Building2, perms: [] as string[]}]
+      : []),
     {to: '/dashboard', label: t.nav.dashboard, icon: LayoutDashboard, perms: ['analytics:read']},
     {to: '/chats', label: t.nav.chats, icon: MessagesSquare, perms: ['chats:read']},
     {
@@ -163,11 +169,20 @@ export function AppShell() {
       : []),
   ];
 
-  const visiblePrimary = primaryNav.filter((item) => hasUserAnyPermission(user, item.perms));
+  const visiblePrimary = primaryNav.filter(
+    (item) => item.to === '/admin' || hasUserAnyPermission(user, item.perms),
+  );
   const visibleAll = [...visiblePrimary, ...mobileSettingsNav];
+  // D23 labels: مسؤول المنصة (platform, tenant_id null) vs
+  // مسؤول العميل (tenant admin) instead of one ambiguous label.
+  // Standalone Lite admins (no tenant_id) keep the system label.
   const roleDisplayName = user
-    ? (t.rbac.systemRoleNames[user.role_slug] ?? user.role_name) ||
-      (user.role === 'admin' ? t.nav.adminRole : t.nav.agentRole)
+    ? isPlatformAdmin(user)
+      ? t.nav.platformAdminRole
+      : user.tenant_id && user.role === 'admin'
+        ? t.nav.tenantAdminRole
+        : (t.rbac.systemRoleNames[user.role_slug] ?? user.role_name) ||
+          (user.role === 'admin' ? t.nav.adminRole : t.nav.agentRole)
     : '';
   const isDark =
     typeof document !== 'undefined'

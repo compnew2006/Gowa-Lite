@@ -10,7 +10,7 @@ import {Label} from '@/components/ui/label';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
-import {useAuthStore} from '@/stores/auth';
+import {landingRoute, useAuthStore} from '@/stores/auth';
 
 export default function SetupPage({passcodeRequired = false}: {passcodeRequired?: boolean}) {
   const navigate = useNavigate();
@@ -63,7 +63,7 @@ export default function SetupPage({passcodeRequired = false}: {passcodeRequired?
       setSession(session.token, session.user, Boolean(gowaUrl.trim()));
       wsClient.sync();
       toast.success(t.setup.successToast);
-      navigate('/chats', {replace: true});
+      navigate(landingRoute(session.user), {replace: true});
     } catch (err) {
       const apiErr = toApiError(err);
       // A wrong passcode gets a clear Arabic message (D34 R-SP3) —
