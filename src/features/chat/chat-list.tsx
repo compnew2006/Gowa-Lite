@@ -275,16 +275,29 @@ export function ChatList({
   }, []);
 
   const savedScrollTopRef = useRef(0);
+  const restoreUntilRef = useRef(0);
   useEffect(() => {
     const elx = listScrollRef.current;
     if (!elx || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       if (elx.clientHeight > 0 && savedScrollTopRef.current > 0 && elx.scrollTop === 0) {
+        // Re-shown after the mobile conversation: restore now and
+        // again after the virtualizer re-measures (its anchoring
+        // otherwise drifts the position); ignore scroll saves in
+        // that window so the drift does not overwrite the target.
+        restoreUntilRef.current = Date.now() + 450;
         elx.scrollTop = savedScrollTopRef.current;
+        timer = setTimeout(() => {
+          elx.scrollTop = savedScrollTopRef.current;
+        }, 350);
       }
     });
     observer.observe(elx);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   const handleSelectAllVisible = useCallback(() => {
@@ -368,7 +381,10 @@ export function ChatList({
       <div
         ref={listScrollRef}
         onScroll={(event) => {
-          if (event.currentTarget.clientHeight > 0) {
+          if (
+            event.currentTarget.clientHeight > 0 &&
+            Date.now() >= restoreUntilRef.current
+          ) {
             savedScrollTopRef.current = event.currentTarget.scrollTop;
           }
         }}
