@@ -175,6 +175,9 @@ export default function ChatsPage() {
     openChat, clearSelection, forgetChat, selectChat,
   } = controller;
   const [mobileShowMessages, setMobileShowMessages] = useState(false);
+  // D27 repair: filtered (visible) row count from the list panel;
+  // null until first report, then it drives the second panel.
+  const [visibleChatCount, setVisibleChatCount] = useState<number | null>(null);
   const [splitPanes, setSplitPanes] = useState<SplitPaneConfig[]>([]);
 
   const navigate = useNavigate();
@@ -403,6 +406,7 @@ export default function ChatsPage() {
             onStartChat={(deviceId, jid, connectionId) => {
               if (openChat(deviceId, jid, connectionId)) setMobileShowMessages(true);
             }}
+            onVisibleCountChange={setVisibleChatCount}
           />
         }
         detail={
@@ -425,9 +429,11 @@ export default function ChatsPage() {
           ) : null
         }
         emptyState={
-          // PR26 (D27): with no chats the second panel stays calm — no
-          // «اختر محادثة» instruction contradicting the list state.
-          chats.length === 0 ? (
+          // PR26 (D27) + repair: with no VISIBLE chats (empty inbox
+          // or a client filter like favourites hiding every row) the
+          // second panel stays calm — no «اختر محادثة» instruction
+          // contradicting the list state.
+          (visibleChatCount ?? chats.length) === 0 ? (
             <WorkspaceEmptyState icon={MessagesSquare} title={t.chats.inboxCalmTitle} />
           ) : (
             <WorkspaceEmptyState

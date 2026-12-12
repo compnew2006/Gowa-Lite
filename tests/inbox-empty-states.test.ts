@@ -321,4 +321,28 @@ describe('PR26 inbox empty states (D27)', () => {
     await render(el(ChatsPage), seedOne);
     assert.ok(bodyText().includes('اختر محادثة'), bodyText());
   });
+
+  it('D27 repair: favourites filter empties list -> second panel calm, no select prompt', async () => {
+    const chat = makeChat({jid: '201000000001@s.whatsapp.net', is_favourite: false});
+    const seedOne = (qc: QueryClient) => {
+      qc.setQueryData(['devices', ''], [{
+        id: 'd1', display_name: 'Sales Line', state: 'logged_in', created_at: '',
+      }]);
+      qc.setQueryData(['unified-chats', [], '', false], {
+        data: [chat], total: 1, accounts: [linkedA], device_errors: [],
+        tab_counts: {all: 1, me: 0, open: 0, pending: 1, closed: 0},
+        pagination: {limit: 100, offset: 0, total: 1, has_more: false},
+        chat_lists: [],
+      });
+    };
+    await render(el(ChatsPage), seedOne);
+    assert.ok(bodyText().includes('اختر محادثة'), bodyText());
+    const fav = buttonByText('المفضلة');
+    assert.ok(fav, 'favourites filter button');
+    await click(fav);
+    assert.ok(bodyText().includes('مفيش نتائج للبحث أو الفلاتر'), bodyText());
+    assert.ok(!bodyText().includes('اختر محادثة'),
+      'second panel must not instruct choosing from an empty filtered list');
+    assert.ok(bodyText().includes('الصندوق فاضي لسه'), bodyText());
+  });
 });

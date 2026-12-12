@@ -82,6 +82,7 @@ export function ChatList({
   onChatCleared,
   onChatDeleted,
   onSelect,
+  onVisibleCountChange,
 }: {
   headerTitle?: string;
   headerActions?: ReactNode;
@@ -131,6 +132,9 @@ export function ChatList({
   onChatCleared?: (chat: UnifiedChat) => void;
   onChatDeleted?: (chat: UnifiedChat) => void;
   onSelect: (chat: UnifiedChat) => void;
+  // D27 repair: the page's second panel keys off the FILTERED list
+  // (favourites/unread/list are client-side), not the raw chats.
+  onVisibleCountChange?: (count: number) => void;
 }) {
   const {isRtl, t} = useI18n();
   const user = useAuthStore((s) => s.user);
@@ -163,6 +167,10 @@ export function ChatList({
     selectedDeviceIds,
   });
   const rowActions = useChatRowActions({chats, onChatCleared, onChatDeleted});
+  const visibleCount = filter.visibleChats.length;
+  useEffect(() => {
+    onVisibleCountChange?.(visibleCount);
+  }, [onVisibleCountChange, visibleCount]);
 
   const resolvedJidAccountsMap = useMemo(
     () => jidAccountsMap ?? buildJidAccountsMap(chats),
@@ -276,6 +284,8 @@ export function ChatList({
 
   const savedScrollTopRef = useRef(0);
   const restoreUntilRef = useRef(0);
+  const rowVirtualizerRef = useRef(rowVirtualizer);
+  rowVirtualizerRef.current = rowVirtualizer;
   useEffect(() => {
     const elx = listScrollRef.current;
     if (!elx || typeof ResizeObserver === 'undefined') return;
@@ -290,6 +300,14 @@ export function ChatList({
         // the list: the virtualizer's anchoring on re-show must not
         // overwrite it before the restore below runs.
         restoreUntilRef.current = Number.POSITIVE_INFINITY;
+      }
+      if (reshown) {
+        // D27 repair: rows measured while the list was display:none
+        // (mobile conversation covering it) cache height 0, so the
+        // virtualizer's total size collapses and the restored
+        // scrollTop lands on a much later row (QA 06 -> QA 17).
+        // Reset measurements to estimates; visible rows re-measure.
+        rowVirtualizerRef.current.measure();
       }
       if (reshown && savedScrollTopRef.current > 0) {
         // Re-shown after the mobile conversation: restore now and

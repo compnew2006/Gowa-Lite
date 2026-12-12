@@ -31,6 +31,7 @@ export function InboxChatListPanel({
   onChatDeleted,
   onSelect,
   onStartChat,
+  onVisibleCountChange,
 }: {
   controller: ReturnType<typeof useInboxController>;
   deviceIds: string[];
@@ -44,6 +45,7 @@ export function InboxChatListPanel({
   onChatDeleted?: (chat: UnifiedChat) => void;
   onSelect: (chat: UnifiedChat) => void;
   onStartChat: (deviceId: string, jid: string, connectionId?: string) => void;
+  onVisibleCountChange?: (count: number) => void;
 }) {
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');
@@ -96,6 +98,7 @@ export function InboxChatListPanel({
         onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}
         onChatDeleted={onChatDeleted}
         onSelect={onSelect}
+        onVisibleCountChange={onVisibleCountChange}
       />
       {newChatOpen && (
         <Suspense fallback={null}>
