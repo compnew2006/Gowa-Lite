@@ -143,6 +143,103 @@ export default function UsersPage() {
       .join(' · ');
   };
 
+  // D26 repair: the wide table and the small-screen cards share the
+  // same cells/actions so both layouts stay identical in behaviour.
+  type TeamUser = (typeof users)[number];
+
+  const accountsCell = (u: TeamUser) => {
+    const accountsSummary = formatAccountsSummary(u.allowed_device_ids);
+    const fullTooltip = formatAccountsFullTooltip(u.allowed_device_ids);
+    return canWrite && canAssignDevices ? (
+      <button
+        type="button"
+        onClick={() => setDialog({kind: 'accounts', user: u})}
+        title={fullTooltip}
+        className="inline-flex max-w-full items-center gap-1.5 truncate rounded-md px-2 py-1 text-start text-xs font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-muted hover:decoration-primary focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{accountsSummary}</span>
+      </button>
+    ) : (
+      <span title={fullTooltip} className="text-muted-foreground">
+        {accountsSummary}
+      </span>
+    );
+  };
+
+  const ratingsCell = (u: TeamUser) => {
+    const ratingSummary = ratingSummaryByUserId.get(u.id);
+    return ratingSummary && ratingSummary.count > 0 && ratingSummary.average !== null ? (
+      <button
+        type="button"
+        onClick={() => setDialog({kind: 'ratings', user: u})}
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-muted hover:decoration-primary focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Star className="size-3.5 text-primary" aria-hidden />
+        <span>
+          {t.users.ratingsSummary(
+            formatNumber(ratingSummary.average, lang, {maximumFractionDigits: 1}),
+            ratingSummary.count,
+          )}
+        </span>
+      </button>
+    ) : (
+      <span className="text-muted-foreground">{t.users.noRatingsYet}</span>
+    );
+  };
+
+  const statusCell = (u: TeamUser) => (
+    <span
+      className={
+        u.is_active
+          ? 'font-medium text-emerald-700 dark:text-emerald-400'
+          : 'font-medium text-destructive'
+      }
+    >
+      {u.is_active ? t.users.active : t.users.disabled}
+    </span>
+  );
+
+  const actionsCell = (u: TeamUser) => (
+    <div className="flex items-center gap-1">
+      {canWrite && canAssignDevices && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setDialog({kind: 'accounts', user: u})}
+          title={t.users.manageAccountsAction}
+          aria-label={`${t.users.manageAccountsAction} ${u.display_name}`}
+        >
+          <Smartphone className="size-4" />
+        </Button>
+      )}
+      {canWrite && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setDialog({kind: 'edit', user: u})}
+          title={t.editAction}
+          aria-label={`${t.editAction} ${u.display_name}`}
+        >
+          <Pencil className="size-4" />
+        </Button>
+      )}
+      {canDelete && (
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={u.id === currentUser?.id || (u.role_slug === 'admin' && !isCurrentAdmin)}
+          onClick={() => setDialog({kind: 'delete', user: u})}
+          title={t.deleteAction}
+          aria-label={`${t.deleteAction} ${u.display_name}`}
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
@@ -202,7 +299,70 @@ export default function UsersPage() {
         </select>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
+      {/* D26 repair: below lg the 8-column table needed horizontal
+          scrolling (356px container vs ~718px AR / ~777px EN at
+          390px) — small screens get stacked cards instead, so there
+          is no horizontal scrolling anywhere. */}
+      <div className="flex flex-col gap-3 lg:hidden">
+        {usersQuery.isLoading ? (
+          <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-muted-foreground">
+            {t.loading}
+          </div>
+        ) : users.length === 0 ? (
+          <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-muted-foreground">
+            {t.users.empty}
+          </div>
+        ) : filteredUsers.length === 0 ? (
+          <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-muted-foreground">
+            {t.users.noFilteredUsers}
+          </div>
+        ) : (
+          filteredUsers.map((u) => (
+            <article
+              key={u.id}
+              data-testid="team-user-card"
+              className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-4 lg:hidden"
+            >
+              <div className="flex min-w-0 items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium break-words text-foreground">
+                    {u.display_name}
+                    {u.id === currentUser?.id && (
+                      <span className="ms-1.5 text-xs text-muted-foreground">{t.users.youBadge}</span>
+                    )}
+                  </p>
+                  <p dir="ltr" className="text-start font-mono text-xs break-all text-muted-foreground">
+                    {u.username}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs">{statusCell(u)}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {formatRoleLabel(u.role_slug, u.role_name)}
+                </span>
+                {' · '}
+                <span className="tabular-nums">{formatDate(u.created_at, lang)}</span>
+              </p>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-muted-foreground">{t.users.colAccounts}:</span>
+                {accountsCell(u)}
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs tabular-nums">
+                <span className="text-muted-foreground">{t.users.colRatings}:</span>
+                {ratingsCell(u)}
+              </div>
+              {(canWrite || canDelete) && (
+                <div className="flex items-center justify-end border-t border-border/60 pt-2">
+                  {actionsCell(u)}
+                </div>
+              )}
+            </article>
+          ))
+        )}
+      </div>
+
+      <div className="hidden overflow-x-auto rounded-xl border border-border bg-card lg:block">
         <table className="w-full text-start text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
@@ -238,118 +398,29 @@ export default function UsersPage() {
                 </td>
               </tr>
             ) : (
-              filteredUsers.map((u) => {
-                const accountsSummary = formatAccountsSummary(u.allowed_device_ids);
-                const fullTooltip = formatAccountsFullTooltip(u.allowed_device_ids);
-                const ratingSummary = ratingSummaryByUserId.get(u.id);
-                return (
-                  <tr key={u.id} className="hover:bg-muted/35">
-                    <td className="px-4 py-3 font-medium text-foreground">
-                      {u.display_name}
-                      {u.id === currentUser?.id && (
-                        <span className="ms-1.5 text-xs text-muted-foreground">{t.users.youBadge}</span>
-                      )}
-                    </td>
-                    <td dir="ltr" className="px-4 py-3 text-start font-mono text-xs text-muted-foreground">
-                      {u.username}
-                    </td>
-                    <td className="px-4 py-3 text-xs font-medium text-foreground">
-                      {formatRoleLabel(u.role_slug, u.role_name)}
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      {canWrite && canAssignDevices ? (
-                        <button
-                          type="button"
-                          onClick={() => setDialog({kind: 'accounts', user: u})}
-                          title={fullTooltip}
-                          className="inline-flex max-w-64 items-center gap-1.5 truncate rounded-md px-2 py-1 text-start text-xs font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-muted hover:decoration-primary focus-visible:outline-2 focus-visible:outline-ring"
-                        >
-                          <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate">{accountsSummary}</span>
-                        </button>
-                      ) : (
-                        <span title={fullTooltip} className="text-muted-foreground">
-                          {accountsSummary}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums">
-                      {ratingSummary && ratingSummary.count > 0 && ratingSummary.average !== null ? (
-                        <button
-                          type="button"
-                          onClick={() => setDialog({kind: 'ratings', user: u})}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-muted hover:decoration-primary focus-visible:outline-2 focus-visible:outline-ring"
-                        >
-                          <Star className="size-3.5 text-primary" aria-hidden />
-                          <span>
-                            {t.users.ratingsSummary(
-                              formatNumber(ratingSummary.average, lang, {maximumFractionDigits: 1}),
-                              ratingSummary.count,
-                            )}
-                          </span>
-                        </button>
-                      ) : (
-                        <span className="text-muted-foreground">{t.users.noRatingsYet}</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      <span
-                        className={
-                          u.is_active
-                            ? 'font-medium text-emerald-700 dark:text-emerald-400'
-                            : 'font-medium text-destructive'
-                        }
-                      >
-                        {u.is_active ? t.users.active : t.users.disabled}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
-                      {formatDate(u.created_at, lang)}
-                    </td>
-                    {(canWrite || canDelete) && (
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1">
-                          {canWrite && canAssignDevices && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setDialog({kind: 'accounts', user: u})}
-                              title={t.users.manageAccountsAction}
-                              aria-label={`${t.users.manageAccountsAction} ${u.display_name}`}
-                            >
-                              <Smartphone className="size-4" />
-                            </Button>
-                          )}
-                          {canWrite && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setDialog({kind: 'edit', user: u})}
-                              title={t.editAction}
-                              aria-label={`${t.editAction} ${u.display_name}`}
-                            >
-                              <Pencil className="size-4" />
-                            </Button>
-                          )}
-                          {canDelete && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              disabled={u.id === currentUser?.id || (u.role_slug === 'admin' && !isCurrentAdmin)}
-                              onClick={() => setDialog({kind: 'delete', user: u})}
-                              title={t.deleteAction}
-                              aria-label={`${t.deleteAction} ${u.display_name}`}
-                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </td>
+              filteredUsers.map((u) => (
+                <tr key={u.id} className="hover:bg-muted/35">
+                  <td className="px-4 py-3 font-medium text-foreground">
+                    {u.display_name}
+                    {u.id === currentUser?.id && (
+                      <span className="ms-1.5 text-xs text-muted-foreground">{t.users.youBadge}</span>
                     )}
-                  </tr>
-                );
-              })
+                  </td>
+                  <td dir="ltr" className="px-4 py-3 text-start font-mono text-xs text-muted-foreground">
+                    {u.username}
+                  </td>
+                  <td className="px-4 py-3 text-xs font-medium text-foreground">
+                    {formatRoleLabel(u.role_slug, u.role_name)}
+                  </td>
+                  <td className="px-4 py-3 text-xs">{accountsCell(u)}</td>
+                  <td className="px-4 py-3 text-xs tabular-nums">{ratingsCell(u)}</td>
+                  <td className="px-4 py-3 text-xs">{statusCell(u)}</td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
+                    {formatDate(u.created_at, lang)}
+                  </td>
+                  {(canWrite || canDelete) && <td className="px-4 py-3">{actionsCell(u)}</td>}
+                </tr>
+              ))
             )}
           </tbody>
         </table>

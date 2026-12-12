@@ -105,14 +105,18 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
   return (
     <>
       {compact ? (
+        // D26 repair: labelled, not icon-only — once an account exists
+        // this header button is the add-account path, and a bare "+"
+        // with a tooltip was not findable (Instinct PR25 evaluation).
         <button
           type="button"
           onClick={() => setOpen(true)}
           title={t.accounts.addAccount}
           aria-label={t.accounts.addAccount}
-          className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
+          className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Plus className="size-4" />
+          <span>{t.accounts.addAccount}</span>
         </button>
       ) : (
         <Button onClick={() => setOpen(true)}>
