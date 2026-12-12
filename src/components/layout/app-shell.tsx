@@ -52,8 +52,9 @@ export function AppShell() {
   const setThemeLocal = useAuthStore((s) => s.setThemeLocal);
   const clearSession = useAuthStore((s) => s.clearSession);
   const [mobileOpen, setMobileOpen] = useState(false);
-  // P2-3 (decision 16): the desktop rail is collapsible and defaults to
-  // collapsed (62px, icons only, as before); the choice persists.
+  // P2-3 (decision 16) + PR25 (D26): the desktop rail is collapsible
+  // and defaults to expanded with page names on wide screens; the
+  // operator's choice persists.
   const [railExpanded, setRailExpanded] = useState<boolean>(() => readNavRailExpanded());
   const isRtl = lang === 'ar';
   const ExpandRailIcon = isRtl ? ChevronLeft : ChevronRight;
@@ -62,6 +63,15 @@ export function AppShell() {
   useEffect(() => {
     writeNavRailExpanded(railExpanded);
   }, [railExpanded]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
   const canReadChats = hasUserPermission(user, 'chats:read');
   const canReadGroups = hasUserPermission(user, 'groups:read');
 
@@ -252,18 +262,29 @@ export function AppShell() {
                 aria-label={label}
                 className={({isActive}) =>
                   cn(
-                    'relative flex items-center transition-colors',
+                    'group relative flex items-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                     railExpanded
-                      ? 'h-10 w-full gap-3 rounded-lg px-3'
-                      : 'size-10 justify-center rounded-full',
+                      ? 'min-h-11 w-full gap-3 rounded-lg px-3'
+                      : 'size-11 justify-center rounded-full',
                     isActive
-                      ? 'bg-black/[0.07] text-foreground dark:bg-secondary'
-                      : 'text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-secondary/70',
+                      ? 'bg-black/[0.07] font-semibold text-foreground dark:bg-secondary'
+                      : 'font-medium text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-secondary/70',
                   )
                 }
               >
                 <Icon className="size-5 shrink-0" />
-                {railExpanded && <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>}
+                {railExpanded ? (
+                  <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+                ) : (
+                  // PR25 (D26): collapsed name shows on hover AND focus.
+                  <span
+                    data-testid="nav-tooltip"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute start-full z-50 ms-2 hidden whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground shadow-md group-hover:block group-focus-visible:block"
+                  >
+                    {label}
+                  </span>
+                )}
                 {showUnreadBadge &&
                   (railExpanded ? (
                     <span
@@ -286,7 +307,7 @@ export function AppShell() {
         </div>
 
         {/* Bottom Utility & Profile Rail Group */}
-        <div className="flex flex-col items-center gap-1.5">
+        <div className={cn('flex flex-col gap-1.5', railExpanded ? 'items-stretch' : 'items-center')}>
           <button
             type="button"
             onClick={() => setRailExpanded((prev) => !prev)}
@@ -319,18 +340,32 @@ export function AppShell() {
               title={canAccessGowaSettings ? t.nav.settings : t.nav.roles}
               aria-label={canAccessGowaSettings ? t.nav.settings : t.nav.roles}
               className={() => {
-                const active =
-                  location.pathname === '/settings' ||
-                  location.pathname.startsWith('/settings/roles');
+                const active = location.pathname.startsWith('/settings');
                 return cn(
-                  'flex size-10 items-center justify-center rounded-full transition-colors',
+                  'group relative flex items-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  railExpanded
+                    ? 'min-h-11 w-full gap-3 rounded-lg px-3'
+                    : 'size-11 justify-center rounded-full',
                   active
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
+                    ? 'bg-black/[0.07] font-semibold text-foreground dark:bg-secondary'
+                    : 'font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
                 );
               }}
             >
-              <Settings className="size-5" />
+              <Settings className="size-5 shrink-0" />
+              {railExpanded ? (
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {canAccessGowaSettings ? t.nav.settings : t.nav.roles}
+                </span>
+              ) : (
+                <span
+                  data-testid="nav-tooltip"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute start-full z-50 ms-2 hidden whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground shadow-md group-hover:block group-focus-visible:block"
+                >
+                  {canAccessGowaSettings ? t.nav.settings : t.nav.roles}
+                </span>
+              )}
             </NavLink>
           )}
 
@@ -353,6 +388,7 @@ export function AppShell() {
           onClick={() => setMobileOpen(false)}
         >
           <aside
+            id="mobile-nav-drawer"
             className="flex h-full w-64 flex-col border-e border-border bg-rail"
             onClick={(e) => e.stopPropagation()}
           >
@@ -375,10 +411,10 @@ export function AppShell() {
                   onClick={() => setMobileOpen(false)}
                   className={({isActive}) =>
                     cn(
-                      'flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+                      'flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                       isActive
-                        ? 'bg-secondary text-foreground'
-                        : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                        ? 'bg-secondary font-semibold text-foreground'
+                        : 'font-medium text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
                     )
                   }
                 >
@@ -421,6 +457,8 @@ export function AppShell() {
               variant="ghost"
               size="icon"
               aria-label={t.nav.openMenu}
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-nav-drawer"
               onClick={() => setMobileOpen(true)}
             >
               <Menu className="size-5" />

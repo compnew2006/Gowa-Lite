@@ -295,7 +295,7 @@ describe('visual-separation (VIS-SEP-01/02)', () => {
     assert.equal(list.querySelectorAll(':scope > li').length, 2, 'both groups render');
   });
 
-  it('settings orders sections connections, canned responses, then inbox policy — title above the tabs', async () => {
+  it('settings servers section stands alone; canned/policy are their own sections (PR25/D26)', async () => {
     const client = makeSeededClient();
     client.setQueryData(['devices', ''], []);
     client.setQueryData(['gowa-connections'], [
@@ -307,16 +307,13 @@ describe('visual-separation (VIS-SEP-01/02)', () => {
     await render(el(SettingsPage, {}), client);
 
     const text = document.body.textContent ?? '';
-    const pageTitleAt = text.indexOf('إعدادات الاتصال بخادم gowa');
-    const tabAt = text.indexOf('اتصال gowa');
+    const pageTitleAt = text.indexOf('اتصالات الخوادم');
     const gatewaysAt = text.indexOf('اتصالات خادم gowa');
-    const cannedAt = text.indexOf('الردود الجاهزة');
-    const policyAt = text.indexOf('سياسة الصندوق ودورة حياة المحادثات');
-    assert.ok(pageTitleAt >= 0, 'page title renders');
-    assert.ok(tabAt > pageTitleAt, 'page title comes before the tab strip');
-    assert.ok(gatewaysAt > 0 && cannedAt > 0 && policyAt > 0, 'all three sections render');
-    assert.ok(gatewaysAt < cannedAt, 'connections come before canned responses');
-    assert.ok(cannedAt < policyAt, 'canned responses come before inbox policy');
+    assert.ok(pageTitleAt >= 0, 'section title renders');
+    assert.ok(gatewaysAt > pageTitleAt, 'section title comes before the connections form');
+    assert.ok(text.includes('الردود الجاهزة'), 'canned replies are a task tab');
+    assert.ok(!text.includes('سياسة الصندوق ودورة حياة المحادثات'), 'inbox policy is not inside servers');
+    assert.ok(!text.includes('إضافة رد جاهز'), 'canned form is not inside servers');
 
     // The connections section header and each gateway card footer are divided.
     const section = document.querySelector('section[aria-label="اتصالات خادم gowa"]');

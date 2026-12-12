@@ -253,11 +253,37 @@ export default function App() {
               </RequirePermission>
             }
           />
+          {/* PR25 (D26): settings sections by task, each its own route
+              so back/refresh keep the open section. Gates unchanged. */}
           <Route
             path="/settings"
             element={
               <RequirePermission perms={['settings:read', 'settings:write']}>
-                <SettingsPage />
+                <SettingsPage section="servers" />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/settings/canned"
+            element={
+              <RequirePermission perms={['settings:read', 'settings:write']}>
+                <SettingsPage section="canned" />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/settings/business-hours"
+            element={
+              <RequirePermission perms={['accounts:write']}>
+                <SettingsPage section="business-hours" />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/settings/inbox"
+            element={
+              <RequirePermission perms={['settings:read', 'settings:write']}>
+                <SettingsPage section="inbox" />
               </RequirePermission>
             }
           />

@@ -793,14 +793,28 @@ const en: AppTranslations = {
   },
 
   settingsTabs: {
-    connection: 'gowa Connection',
-    users: 'Users',
+    // PR25 (D26): settings arranged by task, not by gateway.
+    servers: 'Server Connections',
+    canned: 'Canned Replies',
+    businessHours: 'Business Hours & Auto-Reply',
+    inbox: 'Inbox',
+    team: 'Team & Permissions',
     roles: 'Roles & Permissions',
   },
 
   settings: {
-    pageTitle: 'gowa Server Connection Settings',
+    pageTitle: 'Settings',
     pageSubtitle: 'gowa credentials stay strictly on the server and are never sent to agent browsers.',
+    // PR25 (D26): one clear section title + subtitle per settings screen.
+    sections: {
+      servers: {title: 'Server Connections', subtitle: 'Connected gowa servers and their accounts. Credentials stay on the server and are never sent to agent browsers.'},
+      canned: {title: 'Canned Replies', subtitle: 'Shared replies for the whole team, shown in the composer.'},
+      businessHours: {title: 'Business Hours & Auto-Reply', subtitle: 'Business hours and the out-of-hours auto-reply are set per WhatsApp account — pick the account first.'},
+      inbox: {title: 'Inbox', subtitle: 'Conversation claiming policy and how closed conversations are handled.'},
+    },
+    businessHoursAccountLabel: 'WhatsApp account',
+    businessHoursNoAccounts: 'No WhatsApp accounts yet — add an account first, then set its business hours.',
+    businessHoursAddAccount: 'Add account',
     readOnlyNotice: 'You have read-only access to settings; saving requires settings write permission.',
     gowaUrl: 'gowa Server URL',
     basicUser: 'Basic Auth Username',
@@ -873,7 +887,7 @@ const en: AppTranslations = {
     cannedResponseTitlePlaceholder: 'e.g. Morning greeting',
     cannedResponseBodyLabel: 'Response text',
     cannedResponseBodyPlaceholder: 'Write the canned reply…',
-    cannedResponseAddBtn: 'Add response',
+    cannedResponseAddBtn: 'Add canned reply',
     cannedResponseSaveEditBtn: 'Save changes',
     cannedResponseCancelEditBtn: 'Cancel editing',
     cannedResponseEditBtn: 'Edit',

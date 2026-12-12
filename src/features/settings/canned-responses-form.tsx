@@ -92,7 +92,7 @@ export function CannedResponsesForm({canWrite}: {canWrite: boolean}) {
   return (
     <section
       data-testid="canned-responses-form"
-      className="flex max-w-2xl flex-col gap-5 rounded-xl border border-border bg-card p-6"
+      className="flex w-full flex-col gap-5 rounded-xl border border-border bg-card p-6"
     >
       <div>
         <h2 className="text-base font-bold text-foreground">{t.settings.cannedResponsesTitle}</h2>

@@ -155,7 +155,7 @@ export function GowaConnectionForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex max-w-2xl flex-col gap-4 rounded-xl border border-border bg-card p-6"
+      className="flex w-full flex-col gap-4 rounded-xl border border-border bg-card p-6"
     >
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="gateway-connection-name">{t.settings.gateways.nameLabel}</Label>

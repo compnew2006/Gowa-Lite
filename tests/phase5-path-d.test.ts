@@ -78,9 +78,9 @@ describe('P2-4: parseFreeTextDateTimeLocal', () => {
 });
 
 describe('P2-3: nav-rail persisted state', () => {
-  it('uses a stable storage key and defaults to collapsed', () => {
+  it('uses a stable storage key and defaults to expanded (PR25/D26)', () => {
     assert.equal(NAV_RAIL_STORAGE_KEY, 'gowa-lite:nav-rail-expanded');
-    assert.equal(readNavRailExpanded(memoryStorage()), false);
+    assert.equal(readNavRailExpanded(memoryStorage()), true);
     assert.equal(readNavRailExpanded(null), false);
   });
 

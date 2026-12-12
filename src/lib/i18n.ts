@@ -794,14 +794,28 @@ const ar = {
   },
 
   settingsTabs: {
-    connection: 'اتصال gowa',
-    users: 'المستخدمون',
+    // PR25 (D26): settings arranged by task, not by gateway.
+    servers: 'اتصالات الخوادم',
+    canned: 'الردود الجاهزة',
+    businessHours: 'ساعات العمل والرد التلقائي',
+    inbox: 'الصندوق',
+    team: 'الفريق والصلاحيات',
     roles: 'الأدوار والصلاحيات',
   },
 
   settings: {
-    pageTitle: 'إعدادات الاتصال بخادم gowa',
+    pageTitle: 'الإعدادات',
     pageSubtitle: 'تُحفظ بيانات دخول gowa على الخادم فقط ولا تُرسل إلى متصفح أي وكيل.',
+    // PR25 (D26): one clear section title + subtitle per settings screen.
+    sections: {
+      servers: {title: 'اتصالات الخوادم', subtitle: 'خوادم gowa المتصلة وحساباتها. تُحفظ بيانات الدخول على الخادم فقط ولا تُرسل إلى متصفح أي وكيل.'},
+      canned: {title: 'الردود الجاهزة', subtitle: 'ردود عامة لكل الفريق تظهر في مربع الكتابة.'},
+      businessHours: {title: 'ساعات العمل والرد التلقائي', subtitle: 'ساعات العمل والرد التلقائي خارجها تُضبط لكل حساب واتساب على حدة — اختر الحساب أولًا.'},
+      inbox: {title: 'الصندوق', subtitle: 'سياسة استلام المحادثات والتعامل مع المحادثات المغلقة.'},
+    },
+    businessHoursAccountLabel: 'حساب واتساب',
+    businessHoursNoAccounts: 'لا توجد حسابات واتساب بعد — أضف حسابًا أولًا ثم اضبط ساعات عمله.',
+    businessHoursAddAccount: 'إضافة حساب',
     readOnlyNotice: 'لديك صلاحية قراءة الإعدادات فقط؛ التعديل محصور بمن يملك صلاحية تعديل الإعدادات.',
     gowaUrl: 'عنوان خادم gowa',
     basicUser: 'اسم مستخدم Basic Auth',
@@ -874,7 +888,7 @@ const ar = {
     cannedResponseTitlePlaceholder: 'مثال: تحية صباحية',
     cannedResponseBodyLabel: 'نص الرد',
     cannedResponseBodyPlaceholder: 'اكتب نص الرد الجاهز…',
-    cannedResponseAddBtn: 'إضافة رد',
+    cannedResponseAddBtn: 'إضافة رد جاهز',
     cannedResponseSaveEditBtn: 'حفظ التعديل',
     cannedResponseCancelEditBtn: 'إلغاء التعديل',
     cannedResponseEditBtn: 'تعديل',

@@ -1,9 +1,10 @@
 /**
  * Persistence for the desktop nav rail's expanded/collapsed state.
  *
- * P2-3 (decision 16): the rail is collapsible and defaults to collapsed
- * (62px, icons only, as today); the operator's choice is saved in
- * localStorage and restored on the next visit.
+ * P2-3 (decision 16): the rail is collapsible; PR25 (D26) makes it
+ * default to EXPANDED on wide screens (Arabic page names visible, no
+ * icon guessing) until the operator collapses it — the choice is
+ * saved in localStorage and restored on the next visit.
  *
  * All helpers are safe to call without a DOM (SSR / plain node tests):
  * storage access is guarded and any failure degrades to "collapsed".
@@ -27,7 +28,9 @@ function readStorage(): NavRailStorage | null {
 export function readNavRailExpanded(storage: NavRailStorage | null = readStorage()): boolean {
   if (!storage) return false;
   try {
-    return storage.getItem(NAV_RAIL_STORAGE_KEY) === '1';
+    const saved = storage.getItem(NAV_RAIL_STORAGE_KEY);
+    // No choice yet -> expanded (D26); garbage stays collapsed.
+    return saved === null || saved === '1';
   } catch {
     return false;
   }

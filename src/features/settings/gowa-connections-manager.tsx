@@ -117,7 +117,7 @@ export function GowaConnectionsManager({canWrite}: {canWrite: boolean}) {
   const formActive = adding || editing !== null;
 
   return (
-    <section className="flex max-w-2xl flex-col gap-4" aria-label={t.settings.gateways.title}>
+    <section className="flex w-full flex-col gap-4" aria-label={t.settings.gateways.title}>
       {/* VIS-SEP-01: the uncarded section gets a header hairline, like the
           card headers of the policy / canned sections below. */}
       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-4">

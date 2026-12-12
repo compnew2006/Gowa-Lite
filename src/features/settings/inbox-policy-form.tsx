@@ -95,7 +95,7 @@ export function InboxPolicyForm({canWrite}: {canWrite: boolean}) {
   return (
     <form
       onSubmit={handlePolicySubmit}
-      className="flex max-w-2xl flex-col gap-5 rounded-xl border border-border bg-card p-6"
+      className="flex w-full flex-col gap-5 rounded-xl border border-border bg-card p-6"
     >
       <div>
         <h2 className="text-base font-bold text-foreground">{t.settings.inboxPolicyTitle}</h2>

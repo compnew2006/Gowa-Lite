@@ -391,7 +391,7 @@ describe('P2-3: collapsible nav rail (decision 16)', () => {
     return document.querySelector('button[aria-label="توسيع الشريط الجانبي"], button[aria-label="طيّ الشريط الجانبي"]');
   }
 
-  it('defaults to collapsed (62px), hides labels, and expands on toggle', async () => {
+  it('defaults to expanded with labels (PR25/D26), collapses on toggle', async () => {
     setAuthUser(adminUser);
     const client = makeQueryClient();
     await renderWithProviders(el(AppShell, {}), client);
@@ -399,24 +399,23 @@ describe('P2-3: collapsible nav rail (decision 16)', () => {
 
     const aside = railAside();
     assert.ok(aside, 'desktop rail renders');
-    assert.ok(aside.className.includes('w-[62px]'), `rail starts collapsed, got: ${aside.className}`);
-    assert.ok(!bodyText().includes('المحادثات'), 'labels are hidden while collapsed');
+    assert.ok(aside.className.includes('w-60'), `rail starts expanded, got: ${aside.className}`);
+    assert.ok(bodyText().includes('المحادثات'), 'page names are visible by default');
 
     const toggle = toggleButton();
-    assert.ok(toggle, 'expand toggle renders');
-    assert.ok(toggle.getAttribute('aria-label') === 'توسيع الشريط الجانبي', 'toggle offers expanding');
+    assert.ok(toggle, 'collapse toggle renders');
+    assert.ok(toggle.getAttribute('aria-label') === 'طيّ الشريط الجانبي', 'toggle offers collapsing');
     clickButton(toggle);
     await flushTimers();
 
-    assert.ok(railAside()?.className.includes('w-60'), 'rail expands to w-60');
-    assert.ok(bodyText().includes('المحادثات'), 'labels appear when expanded');
+    assert.ok(railAside()?.className.includes('w-[62px]'), 'rail collapses to 62px');
     assert.ok(
-      window.localStorage.getItem('gowa-lite:nav-rail-expanded') === '1',
-      'expanded state is persisted',
+      window.localStorage.getItem('gowa-lite:nav-rail-expanded') === '0',
+      'collapsed state is persisted',
     );
     assert.ok(
-      toggleButton()?.getAttribute('aria-label') === 'طيّ الشريط الجانبي',
-      'toggle now offers collapsing',
+      toggleButton()?.getAttribute('aria-label') === 'توسيع الشريط الجانبي',
+      'toggle now offers expanding',
     );
   });
 
@@ -437,7 +436,10 @@ describe('P2-3: collapsible nav rail (decision 16)', () => {
       window.localStorage.getItem('gowa-lite:nav-rail-expanded') === '0',
       'collapsed state is persisted',
     );
-    assert.ok(!bodyText().includes('المحادثات'), 'labels hide again after collapsing');
+    assert.ok(
+      document.querySelector('[data-testid="nav-tooltip"]'),
+      'collapsed names move to hover/focus tooltips (PR25/D26)',
+    );
   });
 });
 
