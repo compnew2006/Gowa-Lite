@@ -781,7 +781,9 @@ const en: AppTranslations = {
     deviceAccessCachedTag: 'Cached',
     deviceAccessNoPermissionHint:
       'Assigning allowed WhatsApp accounts requires the accounts:assign permission.',
-    manageAccountsAction: 'Message Accounts',
+    manageAccountsAction: 'Allowed WhatsApp Accounts',
+    editUserAction: 'Edit User',
+    deleteUserAction: 'Delete User',
     manageAccountsTitle: (name: string) => `Allowed Message Accounts — ${name}`,
     manageAccountsDesc:
       'Choose which WhatsApp accounts this user can view chats and messages for.',
@@ -803,8 +805,8 @@ const en: AppTranslations = {
     keepCurrentPasswordPlaceholder: 'Leave empty to keep current password',
     updatedToast: 'User updated successfully',
     deleteTitle: 'Confirm User Deletion',
-    deleteDesc: (name: string) =>
-      `Are you sure you want to delete "${name}"? All active sessions will end immediately.`,
+    deleteDesc: (name: string, username: string) =>
+      `Are you sure you want to delete "${name}" (${username})? All active sessions will end immediately.`,
     deletedToast: 'User deleted',
   },
 
@@ -922,15 +924,15 @@ const en: AppTranslations = {
     pageTitle: 'Roles & Permissions',
     pageSubtitle: 'Create custom roles and configure fine-grained permissions across workspace modules.',
     newRole: 'New Role',
-    systemBadge: 'System',
+    systemBadge: 'System role • Read-only',
     defaultBadge: 'Default',
     usersCount: (count: number) => `${count} user${count === 1 ? '' : 's'}`,
     permsCount: (count: number) => `${count} perm${count === 1 ? '' : 's'}`,
     emptyList: 'No roles configured.',
     selectPrompt: 'Select a role to view or edit permissions',
     systemReadOnlyBanner:
-      'Built-in system roles (Admin / Manager / Agent) are read-only — clone this role into a custom role to customize it.',
-    cloneToCustom: 'Clone to Custom Role',
+      'System role • Read-only — built-in roles (Admin / Manager / Agent) cannot be edited; copy this role to a custom role to customize it.',
+    cloneToCustom: 'Copy to Custom Role',
     cloneSuffix: 'Copy',
     readOnlyHint: 'Read-only — you do not have permission to edit roles.',
     escalationHint: 'Some permissions are locked because your own account does not hold them.',

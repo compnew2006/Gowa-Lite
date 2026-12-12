@@ -200,41 +200,44 @@ export default function UsersPage() {
     </span>
   );
 
+  // D28 (PR27): actions are named visible buttons, not icon-only —
+  // the label says what happens («تعديل المستخدم» / «حسابات واتساب
+  // المسموحة» / «حذف المستخدم»); icons stay as a secondary cue.
   const actionsCell = (u: TeamUser) => (
-    <div className="flex items-center gap-1">
-      {canWrite && canAssignDevices && (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setDialog({kind: 'accounts', user: u})}
-          title={t.users.manageAccountsAction}
-          aria-label={`${t.users.manageAccountsAction} ${u.display_name}`}
-        >
-          <Smartphone className="size-4" />
-        </Button>
-      )}
+    <div className="flex flex-wrap items-center gap-1.5">
       {canWrite && (
         <Button
-          variant="ghost"
-          size="icon"
+          variant="outline"
+          size="sm"
           onClick={() => setDialog({kind: 'edit', user: u})}
-          title={t.editAction}
-          aria-label={`${t.editAction} ${u.display_name}`}
+          aria-label={`${t.users.editUserAction} ${u.display_name}`}
         >
-          <Pencil className="size-4" />
+          <Pencil className="size-3.5" />
+          <span>{t.users.editUserAction}</span>
+        </Button>
+      )}
+      {canWrite && canAssignDevices && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setDialog({kind: 'accounts', user: u})}
+          aria-label={`${t.users.manageAccountsAction} ${u.display_name}`}
+        >
+          <Smartphone className="size-3.5" />
+          <span>{t.users.manageAccountsAction}</span>
         </Button>
       )}
       {canDelete && (
         <Button
-          variant="ghost"
-          size="icon"
+          variant="outline"
+          size="sm"
           disabled={u.id === currentUser?.id || (u.role_slug === 'admin' && !isCurrentAdmin)}
           onClick={() => setDialog({kind: 'delete', user: u})}
-          title={t.deleteAction}
-          aria-label={`${t.deleteAction} ${u.display_name}`}
+          aria-label={`${t.users.deleteUserAction} ${u.display_name}`}
           className="text-destructive hover:bg-destructive/10 hover:text-destructive"
         >
-          <Trash2 className="size-4" />
+          <Trash2 className="size-3.5" />
+          <span>{t.users.deleteUserAction}</span>
         </Button>
       )}
     </div>

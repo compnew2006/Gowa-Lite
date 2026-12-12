@@ -230,7 +230,10 @@ export function PermissionMatrix({
                             className="mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                            {/* D28: the Arabic/English description is the
+                                prominent label; the permission key below
+                                stays a small secondary detail. */}
+                            <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                               <span>{label}</span>
                               {isLocked && !readOnly && (
                                 <Lock className="size-3 shrink-0 text-muted-foreground" />

@@ -34,7 +34,7 @@ export function DeleteUserDialog({deletingUser, onClose}: {deletingUser: User; o
       open
       onOpenChange={(open) => { if (!open) onClose(); }}
       title={t.users.deleteTitle}
-      description={t.users.deleteDesc(deletingUser.display_name)}
+      description={t.users.deleteDesc(deletingUser.display_name, deletingUser.username)}
       className="sm:max-w-sm"
     >
       <div className="flex justify-end gap-2 pt-2">

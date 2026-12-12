@@ -783,7 +783,9 @@ const ar = {
     deviceAccessCachedTag: 'محفوظ محليًا',
     deviceAccessNoPermissionHint:
       'عرض/تعديل الحسابات المسموحة للمستخدم يتطلب صلاحية تعيين الحسابات (accounts:assign).',
-    manageAccountsAction: 'حسابات الرسائل',
+    manageAccountsAction: 'حسابات واتساب المسموحة',
+    editUserAction: 'تعديل المستخدم',
+    deleteUserAction: 'حذف المستخدم',
     manageAccountsTitle: (name: string) => `حسابات الرسائل المسموحة — ${name}`,
     manageAccountsDesc:
       'حدّد حسابات واتساب التي يمكن لهذا المستخدم مشاهدة محادثاتها ورسائلها والرد عليها.',
@@ -805,7 +807,8 @@ const ar = {
     keepCurrentPasswordPlaceholder: 'اتركها فارغة للإبقاء على الحالية',
     updatedToast: 'تم تحديث بيانات المستخدم',
     deleteTitle: 'تأكيد حذف المستخدم',
-    deleteDesc: (name: string) => `هل أنت متأكد من حذف «${name}»؟ سيتم إنهاء جلساته فورًا.`,
+    deleteDesc: (name: string, username: string) =>
+      `هل أنت متأكد من حذف «${name}» (${username})؟ سيتم إنهاء جلساته فورًا.`,
     deletedToast: 'تم حذف المستخدم',
   },
 
@@ -923,15 +926,15 @@ const ar = {
     pageTitle: 'الأدوار والصلاحيات',
     pageSubtitle: 'أنشئ أدوارًا مخصصة وتحكم في مصفوفة الصلاحيات بدقة لكل وحدة في النظام.',
     newRole: 'دور جديد',
-    systemBadge: 'دور نظام',
+    systemBadge: 'دور نظامي • للقراءة فقط',
     defaultBadge: 'افتراضي',
     usersCount: (count: number) => `${count} مستخدم`,
     permsCount: (count: number) => `${count} صلاحية`,
     emptyList: 'لا توجد أدوار مسجلة.',
     selectPrompt: 'اختر دورًا لعرض أو تعديل صلاحياته',
     systemReadOnlyBanner:
-      'الأدوار النظامية (Admin / Manager / Agent) للقراءة فقط لحماية النظام — يمكنك استنساخ هذا الدور لتعديله بحرية.',
-    cloneToCustom: 'استنساخ لدور مخصص',
+      'دور نظامي • للقراءة فقط — الأدوار النظامية (Admin / Manager / Agent) لا تُعدَّل لحماية النظام؛ انسخ هذا الدور إلى دور مخصص لتعديله بحرية.',
+    cloneToCustom: 'نسخ لدور مخصص',
     cloneSuffix: 'نسخة مخصصة',
     readOnlyHint: 'عرض فقط — ليس لديك صلاحية تعديل الأدوار.',
     escalationHint: 'بعض الصلاحيات معطّلة لأنها تتجاوز صلاحيات حسابك الحالي.',

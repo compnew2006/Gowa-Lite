@@ -2,7 +2,7 @@ import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Copy, Loader2, Lock, Plus, Save, ShieldCheck, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
-import {useNavigate} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router-dom';
 import {
   createRole,
   deleteRole,
@@ -34,6 +34,7 @@ export default function RolesPage() {
   const queryClient = useQueryClient();
   const {t} = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
   const currentUser = useAuthStore((s) => s.user);
   const canWrite = hasUserPermission(currentUser, 'roles:write');
   const canDelete = hasUserPermission(currentUser, 'roles:delete');
@@ -46,6 +47,7 @@ export default function RolesPage() {
   const [draftPermissions, setDraftPermissions] = useState<string[]>([]);
 
   const [pendingRoleId, setPendingRoleId] = useState<number | null>(null);
+  const [pendingLeavePath, setPendingLeavePath] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -113,6 +115,36 @@ export default function RolesPage() {
       !sameStringSet(draftPermissions, activeRole.permissions)
     );
   }, [activeRole, canWrite, draftDefault, draftDesc, draftName, draftPermissions]);
+
+  // D28 (PR27): leaving the editor with unsaved changes warns first.
+  // HashRouter is not a data router, so useBlocker is unavailable —
+  // intercept in-app link clicks (settings tabs, sidebar) in the
+  // capture phase and rely on beforeunload for tab close/reload.
+  // Browser-back over the hash cannot be intercepted this way.
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.('a[href]');
+      if (!anchor || anchor.getAttribute('target') === '_blank') return;
+      const href = anchor.getAttribute('href') ?? '';
+      const path = href.startsWith('#/') ? href.slice(1) : href;
+      if (!path.startsWith('/') || path === location.pathname) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingLeavePath(path);
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [isDirty, location.pathname]);
 
   const formatRoleTitle = (role: RoleRecord) =>
     role.is_system ? t.rbac.systemRoleNames[role.slug] ?? role.name : role.name;
@@ -281,6 +313,12 @@ export default function RolesPage() {
                         <>
                           <span>·</span>
                           <span className="font-medium text-primary">{t.roles.defaultBadge}</span>
+                        </>
+                      )}
+                      {role.is_system && (
+                        <>
+                          <span>·</span>
+                          <span>{t.roles.systemBadge}</span>
                         </>
                       )}
                     </div>
@@ -549,14 +587,26 @@ export default function RolesPage() {
 
       {/* Unsaved Changes Guard Dialog */}
       <Dialog
-        open={pendingRoleId !== null}
-        onOpenChange={(open) => !open && setPendingRoleId(null)}
+        open={pendingRoleId !== null || pendingLeavePath !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingRoleId(null);
+            setPendingLeavePath(null);
+          }
+        }}
         title={t.roles.leaveConfirmTitle}
         description={t.roles.leaveConfirmDesc}
         className="sm:max-w-sm"
       >
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={() => setPendingRoleId(null)}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setPendingRoleId(null);
+              setPendingLeavePath(null);
+            }}
+          >
             {t.cancel}
           </Button>
           <Button
@@ -566,6 +616,11 @@ export default function RolesPage() {
                 setSelectedId(pendingRoleId);
               }
               setPendingRoleId(null);
+              if (pendingLeavePath !== null) {
+                const target = pendingLeavePath;
+                setPendingLeavePath(null);
+                navigate(target);
+              }
             }}
           >
             {t.roles.leaveDiscardBtn}
