@@ -242,5 +242,15 @@ describe('PR21 misc Statuses & Channels unavailable (D33)', () => {
       'call auto-reject panel renders',
     );
     assert.ok(unimplemented().length === 0, `no unimplemented request fired: ${unimplemented()}`);
+    // Refresh on Calls must not fire them either: manual refetch()
+    // bypasses enabled:false, so the handler must not refetch the
+    // newsletters/statuses queries on any tab (review round 1).
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="تحديث"]')!);
+    await flushTimers();
+    await flushTimers();
+    assert.ok(
+      unimplemented().length === 0,
+      `refresh on Calls fired no unimplemented request: ${unimplemented()}`,
+    );
   });
 });

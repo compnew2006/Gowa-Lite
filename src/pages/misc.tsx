@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {TRANSITIONAL_CONNECTION_ID, scopedDeviceKey} from '../../shared/gateway-identity.ts';
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useMutation, useQuery} from '@tanstack/react-query';
 import {
   CircleDashed,
   Compass,
@@ -50,7 +50,6 @@ export default function MiscPage() {
   const canManageChannels = hasUserPermission(user, 'misc:channels.manage');
   const canRejectCalls = hasUserPermission(user, 'misc:calls.reject');
   const canViewSettings = hasUserAnyPermission(user, ['settings:read', 'settings:write']);
-  const queryClient = useQueryClient();
 
   const deviceState = useActiveDevice();
   const deviceId = deviceState.selectedDeviceId;
@@ -119,7 +118,6 @@ export default function MiscPage() {
     refetchInterval: 60_000,
   });
 
-  const isChannelTab = mode === 'following' || mode === 'discover' || mode === 'lookup';
   // D33 (R-M1): Statuses + Channels render «غير متاح في الإصدار ده»;
   // only Calls (implemented) loads anything.
   const isUnavailableTab = mode !== 'calls';
@@ -290,13 +288,10 @@ export default function MiscPage() {
             <button
               type="button"
               onClick={() => {
+                // D33: only the device list refreshes — the
+                // statuses/newsletters queries must never fire on any
+                // tab (manual refetch() bypasses enabled: false).
                 void deviceState.refetch();
-                // D33: unavailable tabs have nothing to refresh; their
-                // queries must never fire.
-                if (!isUnavailableTab && deviceId) {
-                  void followingQuery.refetch();
-                  void liveUpdatesQuery.refetch();
-                }
               }}
               disabled={
                 deviceState.isFetching ||
