@@ -80,7 +80,12 @@ describe('misc status tab: single active account (MISC-SINGLE-ACCOUNT)', () => {
     // the wrong gateway's statuses for a duplicated device.
     assert.ok(misc.includes("queryKey: ['misc-statuses', statusesKey]"));
     assert.ok(misc.includes('listMiscStatuses(deviceId ? [statusesKey] : [])'));
-    assert.ok(misc.includes("enabled: canViewStatuses && mode === 'status' && Boolean(deviceId)"));
+    // PR21 (D33): the statuses backend is unimplemented in this
+    // version, so the query must never fire (it 403s "super-admin
+    // only" for the tenant admin). The key/scoping above stays for
+    // the future backend PR that re-enables it.
+    assert.ok(!misc.includes("enabled: canViewStatuses && mode === 'status'"));
+    assert.ok(misc.includes('enabled: false,'));
     // The client-side guard passes the active device, never 'all' by default.
     assert.ok(misc.includes("filterStatusGroups(statusGroups, deviceId || 'all', statusSearch)"));
   });
@@ -101,11 +106,13 @@ describe('misc status tab: single active account (MISC-SINGLE-ACCOUNT)', () => {
     assert.ok(!misc.includes("rounded-full px-2.5 text-xs font-medium"));
   });
 
-  it('the status header counter is always visible, even at zero', () => {
+  it('the header counter is hidden on unavailable tabs (D33)', () => {
     const misc = readSource('src/pages/misc.tsx');
 
-    assert.ok(misc.includes('{statusesQuery.data?.data.length ?? 0}'));
-    assert.ok(!misc.includes("(statusesQuery.data?.data.length ?? 0) > 0 &&"));
+    // PR21 (D33): Statuses + Channels show «غير متاح في الإصدار ده»
+    // with no counter; only the implemented Calls tab keeps one.
+    assert.ok(misc.includes('{!isUnavailableTab && ('));
+    assert.ok(!misc.includes('{statusesQuery.data?.data.length ?? 0}'));
   });
 
   it('misc i18n no longer has the multi-account keys (ar + en)', async () => {

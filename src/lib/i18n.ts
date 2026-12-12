@@ -1204,6 +1204,8 @@ const ar = {
     tabDiscover: 'استكشاف الدليل',
     tabLookup: 'فحص قناة',
     tabCalls: 'المكالمات',
+    unavailableTitle: 'غير متاح في الإصدار ده',
+    unavailableHint: 'الحالات والقنوات لسه مش منفّذة في الإصدار ده، وتبويب المكالمات شغال عادي.',
     statusSearchPlaceholder: 'ابحث بالاسم أو الرقم أو نص الحالة...',
     statusesCount: (count: number) => `${count} حالة`,
     noStatuses: 'لا توجد حالات واتساب واردة حاليًا للحساب النشط.',

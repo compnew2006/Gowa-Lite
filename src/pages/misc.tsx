@@ -112,24 +112,30 @@ export default function MiscPage() {
   const statusesQuery = useQuery({
     queryKey: ['misc-statuses', statusesKey],
     queryFn: () => listMiscStatuses(deviceId ? [statusesKey] : []),
-    enabled: canViewStatuses && mode === 'status' && Boolean(deviceId),
+    // D33: statuses backend is not implemented in this version —
+    // never fire the request (it 403s "super-admin only").
+    enabled: false,
     retry: 1,
     refetchInterval: 60_000,
   });
 
   const isChannelTab = mode === 'following' || mode === 'discover' || mode === 'lookup';
+  // D33 (R-M1): Statuses + Channels render «غير متاح في الإصدار ده»;
+  // only Calls (implemented) loads anything.
+  const isUnavailableTab = mode !== 'calls';
 
   const followingQuery = useQuery({
     queryKey: ['newsletters', statusesKey],
     queryFn: () => listDeviceNewsletters(deviceId, connectionId),
-    enabled: Boolean(deviceId) && canManageChannels && isChannelTab,
+    // D33: newsletters backend is not implemented — see above.
+    enabled: false,
     retry: 1,
   });
 
   const liveUpdatesQuery = useQuery({
     queryKey: ['newsletter-live-updates', statusesKey],
     queryFn: () => listNewsletterLiveUpdates(deviceId, connectionId),
-    enabled: Boolean(deviceId) && canManageChannels && isChannelTab,
+    enabled: false,
     retry: false,
   });
 
@@ -251,42 +257,14 @@ export default function MiscPage() {
     );
   }
 
-  const showDetailOnMobile =
-    mobileShowDetail &&
-    (mode === 'calls' ||
-      (mode === 'status' ? Boolean(selectedStatusGroup) : Boolean(workspaceItem)));
+  const showDetailOnMobile = mobileShowDetail && mode === 'calls';
 
   const detailNode =
-    mode === 'status' ? (
-      selectedStatusGroup ? (
-        <StatusDetailPanel
-          key={selectedStatusGroup.key}
-          group={selectedStatusGroup}
-          onBack={() => setMobileShowDetail(false)}
-        />
-      ) : null
-    ) : mode === 'calls' && deviceId ? (
+    mode === 'calls' && deviceId ? (
       <MiscCallsDetail
         deviceId={deviceId}
         deviceName={activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
         onBack={() => setMobileShowDetail(false)}
-      />
-    ) : workspaceItem ? (
-      <NewsletterWorkspacePanel
-        key={`${workspaceItem.device_id}::${workspaceItem.jid}`}
-        item={workspaceItem}
-        isFollowed={followedIds.has(workspaceItem.jid)}
-        onBack={() => {
-          setMobileShowDetail(false);
-          if (mode === 'following' && !followedIds.has(workspaceItem.jid)) {
-            setSelectedChannel(null);
-          }
-        }}
-        onChanged={() => {
-          void queryClient.invalidateQueries({queryKey: ['newsletters', statusesKey]});
-          void queryClient.invalidateQueries({queryKey: ['newsletter-live-updates', statusesKey]});
-          void queryClient.invalidateQueries({queryKey: ['unified-groups']});
-        }}
       />
     ) : null;
 
@@ -302,11 +280,7 @@ export default function MiscPage() {
               <h1 className="truncate text-xl font-bold tracking-tight text-foreground">
                 {t.misc.pageTitle}
               </h1>
-              {mode === 'status' ? (
-                <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                  {statusesQuery.data?.data.length ?? 0}
-                </span>
-              ) : (
+              {!isUnavailableTab && (
                 <span className="text-xs font-medium text-muted-foreground tabular-nums">
                   {followedNewsletters.length}
                 </span>
@@ -317,9 +291,9 @@ export default function MiscPage() {
               type="button"
               onClick={() => {
                 void deviceState.refetch();
-                if (mode === 'status') {
-                  void statusesQuery.refetch();
-                } else if (deviceId) {
+                // D33: unavailable tabs have nothing to refresh; their
+                // queries must never fire.
+                if (!isUnavailableTab && deviceId) {
                   void followingQuery.refetch();
                   void liveUpdatesQuery.refetch();
                 }
@@ -410,6 +384,7 @@ export default function MiscPage() {
               })}
             </div>
 
+            {!isUnavailableTab && (
             <MiscSidebarForms
               mode={mode}
               statusSearch={statusSearch}
@@ -423,7 +398,8 @@ export default function MiscPage() {
               deviceId={deviceId}
             />
 
-            {mode === 'discover' && (
+            )}
+            {mode === 'discover' && !isUnavailableTab && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -484,6 +460,12 @@ export default function MiscPage() {
 
           </div>
 
+          {isUnavailableTab ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-10 text-center">
+              <p className="text-sm font-semibold text-foreground">{t.misc.unavailableTitle}</p>
+              <p className="mt-1.5 text-xs text-muted-foreground">{t.misc.unavailableHint}</p>
+            </div>
+          ) : (
           <MiscSidebarList
             mode={mode}
             deviceId={deviceId}
@@ -518,15 +500,16 @@ export default function MiscPage() {
             activeDeviceName={activeDevice?.resolved_name || activeDevice?.display_name || deviceId}
             onShowCallsDetail={() => setMobileShowDetail(true)}
           />
+          )}
         </div>
       }
       detail={detailNode}
       emptyState={
-        mode === 'status' ? (
+        isUnavailableTab ? (
           <WorkspaceEmptyState
-            icon={CircleDashed}
-            title={t.misc.selectStatusPrompt}
-            hint={t.misc.selectStatusHint}
+            icon={mode === 'status' ? CircleDashed : Radio}
+            title={t.misc.unavailableTitle}
+            hint={t.misc.unavailableHint}
           />
         ) : (
           <WorkspaceEmptyState

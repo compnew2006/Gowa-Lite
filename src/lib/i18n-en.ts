@@ -1205,6 +1205,8 @@ const en: AppTranslations = {
     tabDiscover: 'Discover',
     tabLookup: 'Inspect Channel',
     tabCalls: 'Calls',
+    unavailableTitle: 'Not available in this version',
+    unavailableHint: 'Status and Channels are not implemented in this version yet; the Calls tab works as usual.',
     statusSearchPlaceholder: 'Search by contact, phone, or status text...',
     statusesCount: (count: number) => `${count} status${count === 1 ? '' : 'es'}`,
     noStatuses: 'No WhatsApp Status updates available for the active account.',
