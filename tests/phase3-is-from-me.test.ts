@@ -607,4 +607,42 @@ describe('Phase 3 Path E — no regression in "أنت" (reply preview + reply ba
       `reply bar must show "الرد على أنت", got: ${container.textContent}`,
     );
   });
+
+  it('reply bar bidi-isolates a phone-number group sender (wasla #103 retest)', async () => {
+    const replyingTo = messageFixture({
+      id: 'm-group-phone',
+      sender_jid: '966501000001@s.whatsapp.net',
+      sender_display_name: '966501000001@s.whatsapp.net',
+      content: 'group words',
+      is_from_me: false,
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        el(MessageComposer, {
+          inputRef: createRef<HTMLInputElement>(),
+          deviceDisplayName: 'Main Desk',
+          isDeviceReady: true,
+          draft: '',
+          attachment: null,
+          replyingTo,
+          isSending: false,
+          onDraftChange: () => {},
+          onAttachmentChange: () => {},
+          onCancelReply: () => {},
+          onOpenSchedule: () => {},
+          onSubmit: () => {},
+        }),
+      );
+    });
+    assert.ok(
+      container.textContent?.includes('الرد على'),
+      `reply bar keeps the Arabic prefix, got: ${container.textContent}`,
+    );
+    const isolated = container.querySelector('bdi[dir="ltr"]');
+    assert.ok(isolated instanceof HTMLElement, 'phone sender is bidi-isolated LTR in the reply bar');
+    assert.equal(isolated.textContent, '+966 50 100 0001');
+  });
 });

@@ -5,6 +5,7 @@ import {
   chatDisplayName,
   displayPhoneFromJid,
   formatJidPhone,
+  isPhoneLikeDisplayName,
   phoneFromJid,
 } from '@/features/chat/display-name';
 import {formatDate} from '@/lib/format';
@@ -40,6 +41,16 @@ export function ChatContactPanelBody({
   const phone = phoneFromJid(chat.jid);
   const identifier = displayPhoneFromJid(chat.jid) || formatJidPhone(chat.jid);
   const identifierLabel = phone ? t.chats.contactPhoneLabel : t.chats.contactJidLabel;
+  // A phone-JID (or number-as-name) chat's title IS the normalized
+  // number — repeating it in the labelled phone row shows it twice
+  // (wasla PR #103 retest). The identifier appears once: in the title
+  // when the title is the number, in its labelled row otherwise
+  // (named contact, unnamed @lid/group).
+  const titleIsIdentifier =
+    name === identifier ||
+    (Boolean(phone) &&
+      isPhoneLikeDisplayName(name) &&
+      name.replace(/\D/g, '') === phone);
 
   // Same status wording as the chat header, so the panel can never disagree
   // with it.
@@ -99,18 +110,20 @@ export function ChatContactPanelBody({
         />
         <div className="min-w-0">
           <h3 className="truncate text-[15px] font-semibold text-foreground">
-            <bdi>{name}</bdi>
+            {isPhoneLikeDisplayName(name) ? <bdi dir="ltr">{name}</bdi> : <bdi>{name}</bdi>}
           </h3>
         </div>
       </div>
 
       <dl className="divide-y divide-border/70 px-4 py-1 text-[13px]">
-        <div className="flex items-start justify-between gap-3 py-2.5">
-          <dt className="shrink-0 text-muted-foreground">{identifierLabel}</dt>
-          <dd dir="ltr" className="min-w-0 truncate font-mono text-foreground tabular-nums">
-            {identifier}
-          </dd>
-        </div>
+        {!titleIsIdentifier && (
+          <div className="flex items-start justify-between gap-3 py-2.5">
+            <dt className="shrink-0 text-muted-foreground">{identifierLabel}</dt>
+            <dd dir="ltr" className="min-w-0 truncate font-mono text-foreground tabular-nums">
+              {identifier}
+            </dd>
+          </div>
+        )}
 
         <div className="flex items-start justify-between gap-3 py-2.5">
           <dt className="shrink-0 text-muted-foreground">{t.chats.contactAccountLabel}</dt>

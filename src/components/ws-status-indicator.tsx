@@ -16,7 +16,13 @@ const DOT_STYLES = {
   disconnected: 'bg-destructive',
 } as const;
 
-export function WsStatusIndicator({className}: {className?: string}) {
+export function WsStatusIndicator({
+  className,
+  compact = false,
+}: {
+  className?: string;
+  compact?: boolean;
+}) {
   const {t} = useI18n();
   const status = useWsStore((state) => state.status);
   const label =
@@ -25,6 +31,17 @@ export function WsStatusIndicator({className}: {className?: string}) {
       : status === 'connecting'
         ? t.nav.wsConnecting
         : t.nav.wsDisconnected;
+  // The compact mobile header has no room for the full label — it
+  // ellipsis-truncated to «Live Stream…» at 390px (wasla PR #101
+  // note). Short text label there; the full wording stays in
+  // title/aria-label so the state is never colour alone.
+  const visibleLabel = compact
+    ? status === 'connected'
+      ? t.nav.wsConnectedShort
+      : status === 'connecting'
+        ? t.nav.wsConnectingShort
+        : t.nav.wsDisconnectedShort
+    : label;
   return (
     <span
       className={cn('inline-flex items-center gap-1.5 text-xs text-muted-foreground', className)}
@@ -32,7 +49,7 @@ export function WsStatusIndicator({className}: {className?: string}) {
       aria-label={label}
     >
       <span aria-hidden className={cn('size-2 shrink-0 rounded-full', DOT_STYLES[status])} />
-      <span className="truncate">{label}</span>
+      <span className="truncate">{visibleLabel}</span>
     </span>
   );
 }

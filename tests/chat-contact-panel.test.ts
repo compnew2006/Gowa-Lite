@@ -130,6 +130,30 @@ describe('chat contact panel body', () => {
     assert.ok(panel instanceof HTMLDivElement, 'panel root renders');
   });
 
+  it('shows a phone-JID name once, not again in the phone row (wasla #103 retest)', async () => {
+    await renderPanel({
+      chat: makeChat({name: '201000000001@s.whatsapp.net'}),
+      displayName: undefined,
+    });
+    const body = text();
+    assert.equal(
+      body.split('+20 100 000 0001').length - 1,
+      1,
+      'normalized number appears once (panel title), not duplicated in the phone row',
+    );
+    assert.ok(body.includes('رقم الهاتف') === false, 'no duplicate labelled phone row');
+  });
+
+  it('still shows the labelled identifier once for an unnamed @lid chat', async () => {
+    await renderPanel({
+      chat: makeChat({jid: '123456789012345@lid', name: '123456789012345@lid'}),
+      displayName: undefined,
+    });
+    const body = text();
+    assert.ok(body.includes('عميل بدون اسم'), 'unnamed label as panel title');
+    assert.equal(body.split('123456789012345').length - 1, 1, 'identifier once, labelled');
+  });
+
   it('shows the closed-by name and time for a closed chat', async () => {
     await renderPanel({
       lifecycle: makeLifecycle({

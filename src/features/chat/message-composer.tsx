@@ -26,7 +26,7 @@ import {
 import {toast} from 'sonner';
 import type {CannedResponse, MessageInfo} from '@/api/types';
 import {Button} from '@/components/ui/button';
-import {senderDisplayName} from '@/features/chat/display-name';
+import {isPhoneLikeDisplayName, senderDisplayName} from '@/features/chat/display-name';
 import {CannedResponsesPicker} from '@/features/chat/canned-responses-picker';
 import {EmojiPicker} from '@/features/chat/emoji-picker';
 import {isCallMessage} from '@/lib/chat-preview';
@@ -291,6 +291,11 @@ export function MessageComposer({
   const isVideoAttachment = Boolean(attachment?.type.startsWith('video/'));
   const canSend =
     canWrite && isDeviceReady && !isSending && (Boolean(draft.trim()) || Boolean(attachment));
+  const replySender = replyingTo
+    ? replyingTo.is_from_me
+      ? t.you
+      : senderDisplayName(replyingTo, t.chats.unknownContact)
+    : '';
 
   return (
     <div className="wa-wallpaper shrink-0 px-3 pb-3 pt-1.5">
@@ -312,8 +317,15 @@ export function MessageComposer({
         <div className="mx-auto mb-2 flex max-w-4xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xs">
           <div className="min-w-0 flex-1 border-s-3 border-primary ps-2.5">
             <p className="truncate text-xs font-semibold text-primary">
-              {t.chats.replyingTo(
-                replyingTo.is_from_me ? t.you : senderDisplayName(replyingTo, t.chats.unknownContact),
+              {/* Sender isolated like the group/quoted sender: embedded
+                  bare in the Arabic «الرد على …» string, a phone
+                  number's digit groups render visually reversed
+                  (wasla PR #103 retest). */}
+              {t.chats.replyingTo}{' '}
+              {isPhoneLikeDisplayName(replySender) ? (
+                <bdi dir="ltr">{replySender}</bdi>
+              ) : (
+                <bdi>{replySender}</bdi>
               )}
             </p>
             <p className="truncate text-xs text-muted-foreground">

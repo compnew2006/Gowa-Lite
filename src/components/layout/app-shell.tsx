@@ -503,7 +503,7 @@ export function AppShell() {
 
           <div className="flex items-center gap-1.5">
             {/* Task 2.4 (U5): the WS state, in the compact header. */}
-            <WsStatusIndicator className="max-w-24" />
+            <WsStatusIndicator compact />
             <NotificationControls compactMobile />
             <LanguageToggle compact />
             <Button

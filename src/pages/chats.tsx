@@ -330,9 +330,18 @@ export default function ChatsPage() {
           </div>
           <div className="flex items-center gap-2">
             {splitPanes.length < 3 && (
-              <Button type="button" variant="outline" size="sm" onClick={handleAddPane}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddPane}
+                title={t.chats.addColumn}
+                aria-label={t.chats.addColumn}
+              >
                 <Plus className="size-3.5" />
-                <span>{t.chats.addColumn}</span>
+                {/* Icon-only at 390px: «Add column» + «Unified View»
+                    beside the title overflowed/clipped the header. */}
+                <span className="hidden sm:inline">{t.chats.addColumn}</span>
               </Button>
             )}
             <Button
@@ -340,9 +349,11 @@ export default function ChatsPage() {
               variant="secondary"
               size="sm"
               onClick={() => handleSwitchMode('unified')}
+              title={t.chats.unifiedView}
+              aria-label={t.chats.unifiedView}
             >
               <PanelLeft className="size-3.5" />
-              <span>{t.chats.unifiedView}</span>
+              <span className="hidden sm:inline">{t.chats.unifiedView}</span>
             </Button>
           </div>
         </div>

@@ -233,3 +233,26 @@ describe('gowa-connections-manager live status (U5)', () => {
     );
   });
 });
+
+describe('ws status indicator compact label (390px header, wasla #101 note)', () => {
+  it('compact shows a short label that cannot ellipsis-truncate, full text in title/aria', async () => {
+    const {WsStatusIndicator} = await import('../src/components/ws-status-indicator.tsx');
+    useAuthStore.setState({language: 'en', user: null, status: 'unauthenticated'});
+    useWsStore.setState({status: 'connected'});
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(el(WsStatusIndicator, {compact: true}));
+    });
+    assert.equal(container.textContent?.trim(), 'Live', 'short label fits the 390px header');
+    const indicator = container.querySelector('[aria-label]');
+    assert.equal(indicator?.getAttribute('aria-label'), 'Live Stream Connected');
+    assert.equal(indicator?.getAttribute('title'), 'Live Stream Connected');
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    useWsStore.setState({status: 'disconnected'});
+  });
+});
