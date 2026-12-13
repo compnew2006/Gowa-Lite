@@ -228,7 +228,7 @@ export function MessageView({
   const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const total = firstPage?.pagination.total ?? 0;
   const resolvedChat = firstPage?.chat_info?.jid === chat.jid ? firstPage.chat_info : chat;
-  const displayName = chatDisplayName(resolvedChat);
+  const displayName = chatDisplayName(resolvedChat, t.chats.unknownContact);
   const {hasNextPage, isFetchingNextPage, fetchNextPage} = query;
 
   const lifecycleEvents = useMemo(() => {

@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {Ban, Check, CheckCheck, Copy, Forward, PhoneIncoming, Reply, SmilePlus, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import type {MessageInfo} from '@/api/types';
-import {senderDisplayName} from '@/features/chat/display-name';
+import {isPhoneLikeDisplayName, senderDisplayName} from '@/features/chat/display-name';
 import {FormattedText} from '@/features/chat/formatted-text';
 import {MessageMedia} from '@/features/chat/message-media';
 import {
@@ -73,8 +73,8 @@ function QuotedMessagePreview({
     >
       {quoted ? (
         <>
-          <p className="font-medium text-accent-foreground">
-            {quoted.is_from_me ? t.you : senderDisplayName(quoted)}
+          <p className="text-start font-medium text-accent-foreground">
+            <bdi>{quoted.is_from_me ? t.you : senderDisplayName(quoted, t.chats.unknownContact)}</bdi>
           </p>
           <p className="truncate text-muted-foreground">
             {quotedCallLabel
@@ -469,7 +469,13 @@ export const MessageBubble = memo(function MessageBubble({
           )}
         >
           {!isOut && message.chat_jid.endsWith('@g.us') && (
-            <p className="mb-1 text-xs font-medium text-primary">{senderDisplayName(message)}</p>
+            <p className="mb-1 text-start text-xs font-medium text-primary">
+              {isPhoneLikeDisplayName(senderDisplayName(message)) ? (
+                <bdi dir="ltr">{senderDisplayName(message, t.chats.unknownContact)}</bdi>
+              ) : (
+                <bdi>{senderDisplayName(message, t.chats.unknownContact)}</bdi>
+              )}
+            </p>
           )}
 
           {quoted !== undefined && (

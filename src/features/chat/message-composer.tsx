@@ -313,7 +313,7 @@ export function MessageComposer({
           <div className="min-w-0 flex-1 border-s-3 border-primary ps-2.5">
             <p className="truncate text-xs font-semibold text-primary">
               {t.chats.replyingTo(
-                replyingTo.is_from_me ? t.you : senderDisplayName(replyingTo),
+                replyingTo.is_from_me ? t.you : senderDisplayName(replyingTo, t.chats.unknownContact),
               )}
             </p>
             <p className="truncate text-xs text-muted-foreground">

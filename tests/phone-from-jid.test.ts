@@ -113,4 +113,33 @@ describe('chatDisplayName identity fallback (chats-list audit P1-4)', () => {
       '',
     );
   });
+
+  it('shows the localized unnamed label on every @lid surface (PR #96 retest)', () => {
+    for (const unnamed of ['عميل بدون اسم', 'Unnamed contact']) {
+      assert.equal(
+        chatDisplayName({jid: '123456789012345@lid', name: ''}, unnamed),
+        unnamed,
+      );
+      assert.equal(
+        chatDisplayName({jid: '123456789012345@lid', name: '123456789012345'}, unnamed),
+        unnamed,
+      );
+      assert.equal(
+        senderDisplayName(
+          {sender_jid: '123456789012345@lid', sender_display_name: '1'},
+          unnamed,
+        ),
+        unnamed,
+      );
+    }
+    // A real name or phone still wins over the unnamed label.
+    assert.equal(
+      chatDisplayName({jid: '123456789012345@lid', name: 'أحمد محمد'}, 'Unnamed contact'),
+      'أحمد محمد',
+    );
+    assert.equal(
+      chatDisplayName({jid: '966500000001@s.whatsapp.net', name: '1'}, 'Unnamed contact'),
+      '+966 50 000 0001',
+    );
+  });
 });

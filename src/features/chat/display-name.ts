@@ -93,13 +93,22 @@ function plausibleDisplayName(
   return trimmed;
 }
 
-export function chatDisplayName(chat: ChatIdentity): string {
-  return plausibleDisplayName(chat.name, chat.jid) || displayPhoneFromJid(chat.jid);
+// `unnamed` is the localized label for an identity with no plausible
+// name and no phone (an @lid chat/sender): every surface passes it so
+// the fallback reads the same in the row, header, panel and forward
+// dialog instead of blank or the raw linked-identity id.
+export function chatDisplayName(chat: ChatIdentity, unnamed = ''): string {
+  return (
+    plausibleDisplayName(chat.name, chat.jid) ||
+    displayPhoneFromJid(chat.jid) ||
+    unnamed
+  );
 }
 
-export function senderDisplayName(message: SenderIdentity): string {
+export function senderDisplayName(message: SenderIdentity, unnamed = ''): string {
   return (
     plausibleDisplayName(message.sender_display_name, message.sender_jid) ||
-    displayPhoneFromJid(message.sender_jid)
+    displayPhoneFromJid(message.sender_jid) ||
+    unnamed
   );
 }
