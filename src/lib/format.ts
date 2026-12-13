@@ -30,11 +30,17 @@ const formatters = {
     dateTime: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {dateStyle: 'long', timeStyle: 'short'}),
     day: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {dateStyle: 'long'}),
     timeOnly: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {timeStyle: 'short'}),
+    weekday: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {weekday: 'long'}),
+    dayMonth: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {day: 'numeric', month: 'long'}),
+    yesterday: new Intl.RelativeTimeFormat(LATIN_AR_LOCALE, {numeric: 'auto'}),
   },
   en: {
     dateTime: new Intl.DateTimeFormat('en-US', {dateStyle: 'medium', timeStyle: 'short'}),
     day: new Intl.DateTimeFormat('en-US', {dateStyle: 'medium'}),
     timeOnly: new Intl.DateTimeFormat('en-US', {timeStyle: 'short'}),
+    weekday: new Intl.DateTimeFormat('en-US', {weekday: 'long'}),
+    dayMonth: new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric'}),
+    yesterday: new Intl.RelativeTimeFormat('en-US', {numeric: 'auto'}),
   },
 };
 
@@ -88,17 +94,31 @@ export function formatDay(iso: string, lang?: LanguagePreference): string {
   return Number.isNaN(date.getTime()) ? iso : formatters[activeLang].day.format(date);
 }
 
-export function formatShortTime(iso: string, lang?: LanguagePreference): string {
+/**
+ * WhatsApp-style relative label for chat-list rows (chats-list audit
+ * P1-5): today = time only, yesterday = أمس/Yesterday, within the
+ * past week = weekday name, earlier this year = day + month with no
+ * year, older = full date. Calendar-day distance in local time, so
+ * "yesterday" is the previous calendar day however many hours ago.
+ * `now` is injectable for tests.
+ */
+export function formatShortTime(iso: string, lang?: LanguagePreference, now: Date = new Date()): string {
   if (isZeroTime(iso)) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const now = new Date();
-  const isSameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
   const activeLang = resolveLang(lang);
-  return isSameDay ? formatters[activeLang].timeOnly.format(date) : formatters[activeLang].day.format(date);
+  const f = formatters[activeLang];
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  // Rounded: local midnights are 23/25h apart across a DST switch.
+  const daysAgo = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  if (daysAgo === 0) return f.timeOnly.format(date);
+  if (daysAgo === 1) {
+    const label = f.yesterday.format(-1, 'day');
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  if (daysAgo >= 2 && daysAgo <= 6) return f.weekday.format(date);
+  if (date.getFullYear() === now.getFullYear()) return f.dayMonth.format(date);
+  return f.day.format(date);
 }
 
 /** A local date without its time — the date picker's trigger label. */
