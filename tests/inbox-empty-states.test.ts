@@ -6,6 +6,7 @@ import {createRoot, type Root} from 'react-dom/client';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter} from 'react-router-dom';
 import {ChatList} from '../src/features/chat/chat-list.tsx';
+import {unifiedChatsQueryKey} from '../src/features/chat/inbox-query-keys.ts';
 import {MessageViewHeader} from '../src/features/chat/message-view-header.tsx';
 import ChatsPage from '../src/pages/chats.tsx';
 import type {AccountSummary, UnifiedChat, User} from '../src/api/types.ts';
@@ -109,13 +110,15 @@ function chatList(props: ListProps = {}) {
   return el(ChatList, {
     headerTitle: 'الصندوق الموحد',
     chats: [], accounts: [linkedA], selectedKey: null, selectedDeviceIds: [],
-    search: '', hasMedia: false, activeTab: 'all', canViewAll: true,
+    search: '', hasMedia: false, unreadOnly: false, favouritesOnly: false,
+    activeTab: 'all', canViewAll: true,
     canAssign: true, canClose: true, assignedToFilter: 'all',
     tabCounts: {all: 0, me: 0, open: 0, pending: 0, closed: 0},
     isLoading: false, isFetching: false, errorMessage: null,
     onTabChange: () => {}, onAssignedToFilterChange: () => {},
     onSelectedDeviceIdsChange: () => {}, onSearchChange: () => {},
-    onHasMediaChange: () => {}, onRefresh: () => {}, onSelect: () => {},
+    onHasMediaChange: () => {}, onUnreadOnlyChange: () => {},
+    onFavouritesOnlyChange: () => {}, onRefresh: () => {}, onSelect: () => {},
     onOpenNewChat: () => {}, onBulkLifecycle: async () => {},
     ...props,
   } as React.ComponentProps<typeof ChatList>);
@@ -183,6 +186,8 @@ describe('PR26 inbox empty states (D27)', () => {
       selectedDeviceIds: ['::d1'],
       onSearchChange: (v: string) => calls.push(`search:${v}`),
       onHasMediaChange: (v: boolean) => calls.push(`media:${v}`),
+      onUnreadOnlyChange: (v: boolean | ((prev: boolean) => boolean)) => calls.push(`unread:${v}`),
+      onFavouritesOnlyChange: (v: boolean | ((prev: boolean) => boolean)) => calls.push(`fav:${v}`),
       onTabChange: (v: string) => calls.push(`tab:${v}`),
       onAssignedToFilterChange: (v: string) => calls.push(`assigned:${v}`),
       onSelectedDeviceIdsChange: (v: string[]) => calls.push(`devices:${v.length}`),
@@ -193,7 +198,8 @@ describe('PR26 inbox empty states (D27)', () => {
     assert.ok(clear, 'clear action present');
     await click(clear);
     assert.deepEqual(calls.sort(), [
-      'assigned:all', 'devices:0', 'media:false', 'search:', 'tab:all',
+      'assigned:all', 'devices:0', 'fav:false', 'media:false', 'search:',
+      'tab:all', 'unread:false',
     ]);
   });
 
@@ -206,16 +212,30 @@ describe('PR26 inbox empty states (D27)', () => {
   });
 
   it('display filter alone (unread) with chats present: no-results + clear resets it', async () => {
+    // Audit P1-6: the chip is a server filter — clicking it only
+    // flips the controller state (unread_only), and the empty state
+    // renders from the server's empty page, not a client filter.
     const chat = makeChat({jid: '201000000001@s.whatsapp.net', unread_count: 0});
-    await render(chatList({chats: [chat]}));
+    let toggled: unknown = null;
+    await render(chatList({
+      chats: [chat],
+      onUnreadOnlyChange: (v: unknown) => { toggled = v; },
+    }));
     const unread = buttonByText('غير مقروءة');
     assert.ok(unread);
     await click(unread);
+    assert.equal(typeof toggled, 'function', 'chip toggles controller state');
+    assert.equal((toggled as (prev: boolean) => boolean)(false), true);
+    const calls: string[] = [];
+    await render(chatList({
+      chats: [], unreadOnly: true,
+      onUnreadOnlyChange: (v: boolean | ((prev: boolean) => boolean)) => calls.push(`unread:${v}`),
+    }));
     assert.ok(bodyText().includes('مفيش نتائج للبحث أو الفلاتر'), bodyText());
     const clear = buttonByText('مسح البحث والفلاتر');
     assert.ok(clear);
     await click(clear);
-    assert.ok(bodyText().includes('عميل وهمي'), 'chat visible again after clear');
+    assert.deepEqual(calls, ['unread:false'], 'clear resets the server chip');
   });
 
   it('loading and error are distinguished; error offers retry', async () => {
@@ -337,6 +357,21 @@ describe('PR26 inbox empty states (D27)', () => {
     };
     await render(el(ChatsPage), seedOne);
     assert.ok(bodyText().includes('اختر محادثة'), bodyText());
+    // Audit P1-6: favourites is a server filter, so the chip query
+    // is its own cache entry — seed its empty page (after render:
+    // gcTime 0 collects unobserved seeds).
+    queryClient!.setQueryData(
+      unifiedChatsQueryKey({
+        deviceIds: [], search: '', hasMedia: false, unreadOnly: false,
+        favouritesOnly: true, tab: 'all', assignedTo: '',
+      }),
+      {
+        data: [], total: 0, accounts: [linkedA], device_errors: [],
+        tab_counts: {all: 1, me: 0, open: 0, pending: 1, closed: 0},
+        pagination: {limit: 100, offset: 0, total: 0, has_more: false},
+        chat_lists: [],
+      },
+    );
     const fav = buttonByText('المفضلة');
     assert.ok(fav, 'favourites filter button');
     await click(fav);

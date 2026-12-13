@@ -18,12 +18,15 @@ export interface UnifiedChatsKeyFilters {
   deviceIds: UnifiedDeviceFilter[];
   search: string;
   hasMedia: boolean;
+  unreadOnly: boolean;
+  favouritesOnly: boolean;
   tab: string;
   assignedTo: string;
 }
 
 export function isDefaultUnifiedChatsQuery(filters: UnifiedChatsKeyFilters): boolean {
   return filters.deviceIds.length === 0 && !filters.search && !filters.hasMedia &&
+    !filters.unreadOnly && !filters.favouritesOnly &&
     (!filters.tab || filters.tab === 'all') && !filters.assignedTo;
 }
 
@@ -37,6 +40,8 @@ export function unifiedChatsQueryKey(filters: UnifiedChatsKeyFilters) {
     filters.deviceIds,
     filters.search,
     filters.hasMedia,
+    filters.unreadOnly,
+    filters.favouritesOnly,
     filters.tab,
     filters.assignedTo,
   ] as const;

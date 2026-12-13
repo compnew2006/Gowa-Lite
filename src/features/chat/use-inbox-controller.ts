@@ -82,6 +82,8 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   const allowedDeviceIds = useAuthStore((s) => s.user?.allowed_device_ids);
   const [search, setSearch] = useState('');
   const [hasMedia, setHasMedia] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [favouritesOnly, setFavouritesOnly] = useState(false);
   const [activeTab, setActiveTab] = useState<UnifiedChatTab>(() =>
     canViewAll ? 'all' : 'pending',
   );
@@ -113,6 +115,8 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
     deviceIds,
     search,
     hasMedia,
+    unreadOnly,
+    favouritesOnly,
     tab: activeTab,
     assignedTo: effectiveAssignedTo,
   });
@@ -249,7 +253,8 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   }
 
   return {
-    search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
+    search, setSearch, hasMedia, setHasMedia, unreadOnly, setUnreadOnly,
+    favouritesOnly, setFavouritesOnly, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey, chatOpenNonce,
     paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr, selectedChat,
     handleBulkLifecycle, selectChat, openChat, clearSelection, forgetChat,

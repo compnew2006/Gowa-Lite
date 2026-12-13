@@ -19,6 +19,8 @@ export function listUnifiedChats(params: {
   deviceIds?: string[];
   search?: string;
   has_media?: boolean;
+  unread_only?: boolean;
+  favourites_only?: boolean;
   tab?: UnifiedChatTab;
   assignedTo?: string | number;
   limit?: number;
@@ -30,6 +32,8 @@ export function listUnifiedChats(params: {
         deviceIds: params.deviceIds && params.deviceIds.length > 0 ? params.deviceIds.join(',') : undefined,
         search: params.search || undefined,
         has_media: params.has_media ? 'true' : undefined,
+        unread_only: params.unread_only ? 'true' : undefined,
+        favourites_only: params.favourites_only ? 'true' : undefined,
         tab: params.tab || undefined,
         assignedTo:
           params.assignedTo !== undefined && params.assignedTo !== ''

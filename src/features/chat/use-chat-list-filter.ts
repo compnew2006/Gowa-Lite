@@ -4,19 +4,23 @@ import {
   shouldShowAccountFilter,
   shouldShowRowAccountName,
 } from '@/features/chat/chat-ui-helpers';
-import {chatDisplayName, formatJidPhone} from '@/features/chat/display-name';
-import {matchesNormalizedQuery} from '@/lib/phone';
 
 /**
- * The client-side list filters of ChatList (unread / favourites / list /
- * archived). The server-side filtering (search / media / tab / assignee)
- * stays in useInboxController via usePaginatedChats; this hook only owns
- * the local state and the visible-rows derivation.
+ * The remaining client-side list filters of ChatList (list membership /
+ * archived). Search (name + phone), media, tab, assignee and — since
+ * the chats-list audit P1-6 — unread/favourites are server-side via
+ * useInboxController/usePaginatedChats, so their results and the
+ * total cover every chat, not just the loaded pages. unreadOnly /
+ * favouritesOnly arrive as inputs only for the archived-folder and
+ * reset-state rules below; this hook never re-filters by them (or by
+ * search), or it could hide rows the server matched.
  */
 export function useChatListFilter({
   chats,
   search,
   hasMedia,
+  unreadOnly,
+  favouritesOnly,
   chatLists,
   accounts,
   selectedDeviceIds,
@@ -24,12 +28,12 @@ export function useChatListFilter({
   chats: UnifiedChat[];
   search: string;
   hasMedia: boolean;
+  unreadOnly: boolean;
+  favouritesOnly: boolean;
   chatLists: ChatListSummary[];
   accounts: AccountSummary[];
   selectedDeviceIds: string[];
 }) {
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [favouritesOnly, setFavouritesOnly] = useState(false);
   const [selectedListId, setSelectedListId] = useState<number | null>(null);
   const [archivedOnly, setArchivedOnly] = useState(false);
 
@@ -61,35 +65,19 @@ export function useChatListFilter({
     } else if (!search.trim() && !favouritesOnly && selectedListId === null && !unreadOnly) {
       filtered = filtered.filter((chat) => !chat.archived);
     }
-    if (unreadOnly) {
-      filtered = filtered.filter((chat) => (chat.unread_count ?? 0) > 0);
-    }
-    if (favouritesOnly) {
-      filtered = filtered.filter((chat) => Boolean(chat.is_favourite));
-    }
     if (selectedListId !== null) {
       filtered = filtered.filter((chat) => chat.list_ids?.includes(selectedListId));
     }
-    if (!search.trim()) return filtered;
-    return filtered.filter((chat) =>
-      matchesNormalizedQuery(
-        [chatDisplayName(chat), formatJidPhone(chat.jid), chat.jid, chat.device_display_name],
-        search,
-      ),
-    );
+    return filtered;
   }, [archivedOnly, chats, favouritesOnly, search, selectedListId, unreadOnly]);
+  // Server-filter chips (unread/favourites) reset through their own
+  // setters in ChatList's clear/reset paths, not here.
   const resetAllFilters = useCallback(() => {
-    setUnreadOnly(false);
-    setFavouritesOnly(false);
     setSelectedListId(null);
     setArchivedOnly(false);
   }, []);
 
   return {
-    unreadOnly,
-    setUnreadOnly,
-    favouritesOnly,
-    setFavouritesOnly,
     selectedListId,
     setSelectedListId,
     archivedOnly,

@@ -51,7 +51,8 @@ export function InboxChatListPanel({
   const canWriteChats = hasUserPermission(user, 'chats:write');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const {
-    search, setSearch, hasMedia, setHasMedia, activeTab, setActiveTab,
+    search, setSearch, hasMedia, setHasMedia, unreadOnly, setUnreadOnly,
+    favouritesOnly, setFavouritesOnly, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey,
     paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr,
     handleBulkLifecycle,
@@ -74,6 +75,8 @@ export function InboxChatListPanel({
         selectedDeviceIds={deviceIds}
         search={search}
         hasMedia={hasMedia}
+        unreadOnly={unreadOnly}
+        favouritesOnly={favouritesOnly}
         activeTab={activeTab}
         tabCounts={paginated.tabCounts}
         canViewAll={canViewAll}
@@ -93,6 +96,8 @@ export function InboxChatListPanel({
         onSelectedDeviceIdsChange={onSelectedDeviceIdsChange}
         onSearchChange={setSearch}
         onHasMediaChange={setHasMedia}
+        onUnreadOnlyChange={setUnreadOnly}
+        onFavouritesOnlyChange={setFavouritesOnly}
         onRefresh={() => void paginated.refresh()}
         onLoadMore={() => void paginated.loadMore()}
         onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}
