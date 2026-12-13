@@ -239,8 +239,9 @@ export function AppShell() {
           railExpanded ? 'w-60 items-stretch px-2' : 'w-[62px] items-center',
         )}
       >
-        {/* Top Icon Group */}
-        <div className={cn('flex flex-col gap-1.5', railExpanded ? 'items-stretch' : 'items-center')}>
+        {/* Top Icon Group — scrolls when the window is short, so the
+            bottom utility group (sign-out included) stays visible. */}
+        <div className={cn('flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto', railExpanded ? 'items-stretch' : 'items-center')}>
           {visiblePrimary.map(({to, label, icon: Icon}) => {
             const isChats = to === '/chats';
             const isGroups = to === '/groups';
@@ -307,7 +308,7 @@ export function AppShell() {
         </div>
 
         {/* Bottom Utility & Profile Rail Group */}
-        <div className={cn('flex flex-col gap-1.5', railExpanded ? 'items-stretch' : 'items-center')}>
+        <div className={cn('flex shrink-0 flex-col gap-1.5', railExpanded ? 'items-stretch' : 'items-center')}>
           <button
             type="button"
             onClick={() => setRailExpanded((prev) => !prev)}
@@ -378,6 +379,28 @@ export function AppShell() {
               onLogout={handleLogout}
             />
           )}
+
+          {/* A visible sign-out control: the avatar menu alone is easy to
+              miss (same reason the platform-admin page carries its own
+              logout button), and this rail is on every screen. */}
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={t.nav.logout}
+            aria-label={t.nav.logout}
+            data-testid="rail-logout"
+            className={cn(
+              'flex cursor-pointer items-center text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+              railExpanded
+                ? 'min-h-11 w-full gap-3 rounded-lg px-3'
+                : 'size-11 justify-center rounded-full',
+            )}
+          >
+            <LogOut className="size-5 shrink-0" />
+            {railExpanded && (
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.nav.logout}</span>
+            )}
+          </button>
         </div>
       </aside>
 
@@ -442,6 +465,18 @@ export function AppShell() {
                 <WsStatusIndicator className="mb-2" />
                 <p className="truncate font-semibold text-foreground">{user.display_name}</p>
                 <p className="mt-0.5 text-muted-foreground">{roleDisplayName}</p>
+                {/* The drawer covers the compact header, so the sign-out
+                    control has to be reachable from here too. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLogout}
+                  className="mt-2 w-full"
+                  data-testid="drawer-logout"
+                >
+                  <LogOut className="size-4" />
+                  <span>{t.nav.logout}</span>
+                </Button>
               </div>
             )}
           </aside>
