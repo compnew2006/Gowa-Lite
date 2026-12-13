@@ -202,10 +202,10 @@ export function ChatListToolbar({
       {/* Top Sidebar Header */}
       {headerTitle && (
         <div className="flex h-[58px] shrink-0 items-center justify-between gap-2 px-4">
-          <h1 className="min-w-0 truncate text-xl font-bold tracking-tight text-foreground">
+          <h1 className="min-w-0 truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
             {headerTitle}
           </h1>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {canBulk && (
               <button
                 type="button"
