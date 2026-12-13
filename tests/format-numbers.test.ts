@@ -36,9 +36,11 @@ describe('P1-7 unified number/date formatting (Latin digits everywhere)', () => 
     assert.equal(formatDay(local.toISOString(), 'ar'), '5 ديسمبر 2026');
   });
 
-  it('formatShortTime falls back to the long day form with Latin digits for other days', () => {
+  it('formatShortTime falls back to the long day form with Latin digits for other years', () => {
+    // P1-5 relative labels: same-year dates drop the year, so pin
+    // `now` in the next year to keep asserting the full-date form.
     const past = new Date(2026, 10, 20, 8, 30, 0);
-    const out = formatShortTime(past.toISOString(), 'ar');
+    const out = formatShortTime(past.toISOString(), 'ar', new Date(2027, 0, 15));
     assert.equal(out, '20 نوفمبر 2026');
     assert.ok(!EASTERN_ARABIC_DIGITS.test(out));
   });
