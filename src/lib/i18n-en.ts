@@ -602,6 +602,8 @@ const en: AppTranslations = {
     pinnedBadge: 'Pinned',
     mutedBadge: 'Muted',
     blockedBadge: 'Blocked',
+    favouriteBadge: 'Favourite',
+    archivedBadge: 'Archived',
   },
 
   accounts: {

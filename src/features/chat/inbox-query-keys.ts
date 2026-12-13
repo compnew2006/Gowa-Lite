@@ -22,12 +22,15 @@ export interface UnifiedChatsKeyFilters {
   favouritesOnly: boolean;
   tab: string;
   assignedTo: string;
+  // P2-7 archived scope; absent reads as the legacy 'include'.
+  archivedMode?: 'exclude' | 'only' | 'include';
 }
 
 export function isDefaultUnifiedChatsQuery(filters: UnifiedChatsKeyFilters): boolean {
   return filters.deviceIds.length === 0 && !filters.search && !filters.hasMedia &&
     !filters.unreadOnly && !filters.favouritesOnly &&
-    (!filters.tab || filters.tab === 'all') && !filters.assignedTo;
+    (!filters.tab || filters.tab === 'all') && !filters.assignedTo &&
+    (!filters.archivedMode || filters.archivedMode === 'include');
 }
 
 export function unifiedChatsQueryKey(filters: UnifiedChatsKeyFilters) {
@@ -44,5 +47,6 @@ export function unifiedChatsQueryKey(filters: UnifiedChatsKeyFilters) {
     filters.favouritesOnly,
     filters.tab,
     filters.assignedTo,
+    filters.archivedMode ?? 'include',
   ] as const;
 }

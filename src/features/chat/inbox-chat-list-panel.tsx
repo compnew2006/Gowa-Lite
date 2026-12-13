@@ -52,7 +52,8 @@ export function InboxChatListPanel({
   const [newChatOpen, setNewChatOpen] = useState(false);
   const {
     search, setSearch, hasMedia, setHasMedia, unreadOnly, setUnreadOnly,
-    favouritesOnly, setFavouritesOnly, activeTab, setActiveTab,
+    favouritesOnly, setFavouritesOnly, archivedOnly, setArchivedOnly,
+    selectedListId, setSelectedListId, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey,
     paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr,
     handleBulkLifecycle,
@@ -77,6 +78,9 @@ export function InboxChatListPanel({
         hasMedia={hasMedia}
         unreadOnly={unreadOnly}
         favouritesOnly={favouritesOnly}
+        archivedOnly={archivedOnly}
+        selectedListId={selectedListId}
+        archivedCount={paginated.archivedCount}
         activeTab={activeTab}
         tabCounts={paginated.tabCounts}
         canViewAll={canViewAll}
@@ -98,6 +102,8 @@ export function InboxChatListPanel({
         onHasMediaChange={setHasMedia}
         onUnreadOnlyChange={setUnreadOnly}
         onFavouritesOnlyChange={setFavouritesOnly}
+        onArchivedOnlyChange={setArchivedOnly}
+        onSelectedListIdChange={setSelectedListId}
         onRefresh={() => void paginated.refresh()}
         onLoadMore={() => void paginated.loadMore()}
         onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}

@@ -315,7 +315,10 @@ describe('PR26 inbox empty states (D27)', () => {
   it('second panel calm when there are no chats; select prompt only when chats exist', async () => {
     const seedEmpty = (qc: QueryClient) => {
       qc.setQueryData(['devices', ''], []);
-      qc.setQueryData(['unified-chats', [], '', false], {
+      qc.setQueryData(unifiedChatsQueryKey({
+        deviceIds: [], search: '', hasMedia: false, unreadOnly: false,
+        favouritesOnly: false, tab: 'all', assignedTo: '', archivedMode: 'exclude',
+      }), {
         data: [], total: 0, accounts: [], device_errors: [],
         tab_counts: {all: 0, me: 0, open: 0, pending: 0, closed: 0},
         pagination: {limit: 100, offset: 0, total: 0, has_more: false},
@@ -331,7 +334,10 @@ describe('PR26 inbox empty states (D27)', () => {
       qc.setQueryData(['devices', ''], [{
         id: 'd1', display_name: 'Sales Line', state: 'logged_in', created_at: '',
       }]);
-      qc.setQueryData(['unified-chats', [], '', false], {
+      qc.setQueryData(unifiedChatsQueryKey({
+        deviceIds: [], search: '', hasMedia: false, unreadOnly: false,
+        favouritesOnly: false, tab: 'all', assignedTo: '', archivedMode: 'exclude',
+      }), {
         data: [chat], total: 1, accounts: [linkedA], device_errors: [],
         tab_counts: {all: 1, me: 0, open: 0, pending: 1, closed: 0},
         pagination: {limit: 100, offset: 0, total: 1, has_more: false},
@@ -348,7 +354,10 @@ describe('PR26 inbox empty states (D27)', () => {
       qc.setQueryData(['devices', ''], [{
         id: 'd1', display_name: 'Sales Line', state: 'logged_in', created_at: '',
       }]);
-      qc.setQueryData(['unified-chats', [], '', false], {
+      qc.setQueryData(unifiedChatsQueryKey({
+        deviceIds: [], search: '', hasMedia: false, unreadOnly: false,
+        favouritesOnly: false, tab: 'all', assignedTo: '', archivedMode: 'exclude',
+      }), {
         data: [chat], total: 1, accounts: [linkedA], device_errors: [],
         tab_counts: {all: 1, me: 0, open: 0, pending: 1, closed: 0},
         pagination: {limit: 100, offset: 0, total: 1, has_more: false},

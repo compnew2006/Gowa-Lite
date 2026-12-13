@@ -25,7 +25,12 @@ import {ChatListRow, EMPTY_OTHER_ACCOUNTS} from '@/features/chat/chat-list-row';
 import {ChatListToolbar} from '@/features/chat/chat-list-toolbar';
 import {ChatRowMenu} from '@/features/chat/chat-row-menu';
 import {shouldAutoLoadMore} from '@/features/chat/scroll-behavior';
-import {chatDisplayName} from '@/features/chat/display-name';
+import {
+  estimateChatRowHeight,
+  formatSecondaryChatPhone,
+  shouldShowRowLifecycle,
+} from '@/features/chat/chat-ui-helpers';
+import {chatDisplayName, displayPhoneFromJid} from '@/features/chat/display-name';
 import {
   buildJidAccountsMap,
   getOtherAccountsForChat,
@@ -35,6 +40,7 @@ import {chatUniqueKey} from '@/features/chat/selected-chat';
 import {useChatListFilter} from '@/features/chat/use-chat-list-filter';
 import type {BulkLifecycleAction} from '@/features/chat/use-inbox-controller';
 import {useChatRowActions} from '@/features/chat/use-chat-row-actions';
+import {formatNumber} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
 import {hasUserPermission, useAuthStore} from '@/stores/auth';
 
@@ -59,6 +65,9 @@ export function ChatList({
   hasMedia,
   unreadOnly,
   favouritesOnly,
+  archivedOnly = false,
+  selectedListId = null,
+  archivedCount,
   activeTab,
   tabCounts,
   canViewAll = false,
@@ -80,6 +89,8 @@ export function ChatList({
   onHasMediaChange,
   onUnreadOnlyChange,
   onFavouritesOnlyChange,
+  onArchivedOnlyChange = () => {},
+  onSelectedListIdChange = () => {},
   onRefresh,
   onLoadMore,
   onOpenNewChat,
@@ -108,6 +119,10 @@ export function ChatList({
   hasMedia: boolean;
   unreadOnly: boolean;
   favouritesOnly: boolean;
+  // P2-7: controller-owned (they decide the server archived scope).
+  archivedOnly?: boolean;
+  selectedListId?: number | null;
+  archivedCount?: number;
   activeTab?: UnifiedChatTab;
   tabCounts?: UnifiedTabCounts;
   canViewAll?: boolean;
@@ -134,6 +149,8 @@ export function ChatList({
   onHasMediaChange: (value: boolean) => void;
   onUnreadOnlyChange: (value: boolean | ((prev: boolean) => boolean)) => void;
   onFavouritesOnlyChange: (value: boolean | ((prev: boolean) => boolean)) => void;
+  onArchivedOnlyChange?: (value: boolean) => void;
+  onSelectedListIdChange?: (value: number | null) => void;
   onRefresh: () => void;
   onLoadMore?: () => void;
   onOpenNewChat?: () => void;
@@ -144,7 +161,7 @@ export function ChatList({
   // (list/archived are client-side), not the raw chats.
   onVisibleCountChange?: (count: number) => void;
 }) {
-  const {isRtl, t} = useI18n();
+  const {isRtl, lang, t} = useI18n();
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');
   const canRevokeChats = hasUserPermission(user, 'chats:revoke');
@@ -172,6 +189,11 @@ export function ChatList({
     hasMedia,
     unreadOnly,
     favouritesOnly,
+    archivedOnly,
+    setArchivedOnly: onArchivedOnlyChange,
+    selectedListId,
+    setSelectedListId: onSelectedListIdChange,
+    archivedCount,
     chatLists,
     accounts,
     selectedDeviceIds,
@@ -209,7 +231,38 @@ export function ChatList({
   const rowVirtualizer = useVirtualizer<HTMLDivElement, HTMLLIElement>({
     count: filter.visibleChats.length,
     getScrollElement: () => listScrollRef.current,
-    estimateSize: () => 72,
+    // P2-7: per-row estimate from the fixed line design (name /
+    // preview / secondary phone / marker line / other-account
+    // line). The old flat 72px undershot the common 80–98px row,
+    // so unmeasured rows re-measured taller while scrolling and
+    // after load-more, jumping the list.
+    estimateSize: (index) => {
+      const chat = filter.visibleChats[index];
+      if (!chat) return 80;
+      const name = chatDisplayName(chat, t.chats.unknownContact);
+      const hasUnread = (chat.unread_count ?? 0) > 0;
+      const isMuted = Boolean(
+        chat.muted_until_ms && (chat.muted_until_ms === -1 || chat.muted_until_ms > Date.now()),
+      );
+      return estimateChatRowHeight({
+        hasPreview: Boolean(chat.last_message_text?.trim() || chat.last_message_type?.trim()),
+        hasSecondaryPhone: Boolean(
+          formatSecondaryChatPhone(name, displayPhoneFromJid(chat.jid)),
+        ),
+        hasMarkerLine: Boolean(
+          filter.showRowAccountName ||
+            shouldShowRowLifecycle(activeTab, chat.lifecycle?.status ?? 'pending') ||
+            hasUnread ||
+            chat.is_pinned ||
+            isMuted ||
+            chat.is_blocked ||
+            chat.is_favourite ||
+            chat.archived,
+        ),
+        hasUnreadBadge: hasUnread,
+        hasOtherAccountsLine: (otherAccountsByKey.get(chatUniqueKey(chat))?.length ?? 0) > 0,
+      });
+    },
     overscan: 8,
     gap: 2,
     getItemKey: (index) => chatUniqueKey(filter.visibleChats[index]),
@@ -493,7 +546,7 @@ export function ChatList({
             </span>
             <span className="flex-1 truncate">{t.chats.archivedFolderTitle}</span>
             <span className="text-xs font-medium text-muted-foreground tabular-nums">
-              {filter.archivedCount}
+              {formatNumber(totalChatsCount ?? filter.archivedCount, lang)}
             </span>
           </button>
         )}
@@ -516,7 +569,7 @@ export function ChatList({
                 {t.chats.archivedFolderTitle}
               </span>
               <span className="shrink-0 text-xs font-semibold text-primary tabular-nums">
-                {filter.archivedCount}
+                {formatNumber(filter.archivedCount, lang)}
               </span>
             </button>
           )}

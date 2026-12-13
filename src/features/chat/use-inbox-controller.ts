@@ -12,6 +12,7 @@ import {markPrivateChatReadInInboxCache} from '@/features/chat/inbox-queries';
 import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
 import {messageHistoryOptions} from '@/features/chat/message-history-query';
 import {chatUniqueKey, resolveSelectedUnifiedChat} from '@/features/chat/selected-chat';
+import {resolveArchivedListMode} from '@/features/chat/chat-ui-helpers';
 import {usePaginatedChats} from '@/features/chat/use-paginated-chats';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
@@ -84,6 +85,11 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
   const [hasMedia, setHasMedia] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [favouritesOnly, setFavouritesOnly] = useState(false);
+  // P2-7: archived-folder + list selection live here (not inside
+  // ChatList) because they decide the server archived scope of the
+  // paginated query above the list.
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const [selectedListId, setSelectedListId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<UnifiedChatTab>(() =>
     canViewAll ? 'all' : 'pending',
   );
@@ -117,6 +123,13 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
     hasMedia,
     unreadOnly,
     favouritesOnly,
+    archivedMode: resolveArchivedListMode({
+      archivedOnly,
+      search,
+      favouritesOnly,
+      unreadOnly,
+      selectedListId,
+    }),
     tab: activeTab,
     assignedTo: effectiveAssignedTo,
   });
@@ -254,7 +267,8 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
 
   return {
     search, setSearch, hasMedia, setHasMedia, unreadOnly, setUnreadOnly,
-    favouritesOnly, setFavouritesOnly, activeTab, setActiveTab,
+    favouritesOnly, setFavouritesOnly, archivedOnly, setArchivedOnly,
+    selectedListId, setSelectedListId, activeTab, setActiveTab,
     assignedToFilter, setAssignedToFilter, isBulkPending, selectedKey, chatOpenNonce,
     paginated, query, chats, accounts, deviceErrors, connectionErrors, noEnabledConnections, partialResults, apiErr, selectedChat,
     handleBulkLifecycle, selectChat, openChat, clearSelection, forgetChat,

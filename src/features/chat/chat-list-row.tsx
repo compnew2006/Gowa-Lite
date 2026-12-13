@@ -1,10 +1,12 @@
 import {memo, useMemo, type CSSProperties} from 'react';
 import {
+  Archive,
   ArrowLeftRight,
   Ban,
   BellOff,
   Check,
   ChevronDown,
+  Heart,
   Pin,
 } from 'lucide-react';
 import type {UnifiedChat, UnifiedChatTab} from '@/api/types';
@@ -92,6 +94,10 @@ export const ChatListRow = memo(function ChatListRow({
   const hasUnread = unreadCount > 0;
   const isPinned = Boolean(chat.is_pinned);
   const isBlocked = Boolean(chat.is_blocked);
+  // P2-7 row markers: favourite/archived were only visible in the
+  // row menu/filter, never on the row itself.
+  const isFavourite = Boolean(chat.is_favourite);
+  const isArchived = Boolean(chat.archived);
   const isMuted = Boolean(
     chat.muted_until_ms && (chat.muted_until_ms === -1 || chat.muted_until_ms > Date.now()),
   );
@@ -206,7 +212,9 @@ export const ChatListRow = memo(function ChatListRow({
               hasUnread ||
               isPinned ||
               isMuted ||
-              isBlocked) && (
+              isBlocked ||
+              isFavourite ||
+              isArchived) && (
               <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                 {showAccountName && (
                   <span
@@ -227,6 +235,16 @@ export const ChatListRow = memo(function ChatListRow({
                 )}
 
                 <span className="ms-auto flex shrink-0 items-center gap-1.5">
+                  {isFavourite && (
+                    <span title={t.chats.favouriteBadge} aria-label={t.chats.favouriteBadge}>
+                      <Heart className="size-3.5 fill-current text-rose-500" />
+                    </span>
+                  )}
+                  {isArchived && (
+                    <span title={t.chats.archivedBadge} aria-label={t.chats.archivedBadge}>
+                      <Archive className="size-3.5 text-muted-foreground" />
+                    </span>
+                  )}
                   {isBlocked && (
                     <span title={t.chats.blockedBadge} aria-label={t.chats.blockedBadge}>
                       <Ban className="size-3.5 text-destructive/80" />

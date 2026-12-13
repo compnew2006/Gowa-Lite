@@ -26,6 +26,7 @@ export interface UnifiedChatsQueryFilters {
   hasMedia?: boolean;
   unreadOnly?: boolean;
   favouritesOnly?: boolean;
+  archivedMode?: 'exclude' | 'only' | 'include';
   tab?: UnifiedChatTab;
   assignedTo?: string | number;
 }
@@ -42,6 +43,7 @@ export function createUnifiedChatsQueryOptions({
   const hasMedia = filters.hasMedia ?? false;
   const unreadOnly = filters.unreadOnly ?? false;
   const favouritesOnly = filters.favouritesOnly ?? false;
+  const archivedMode = filters.archivedMode ?? 'include';
   const resolvedTab = filters.tab ?? '';
   const resolvedAssignedTo =
     filters.assignedTo !== undefined && filters.assignedTo !== ''
@@ -61,6 +63,7 @@ export function createUnifiedChatsQueryOptions({
     favouritesOnly,
     tab: resolvedTab,
     assignedTo: resolvedAssignedTo,
+    archivedMode,
   };
   const isDefaultPage = isDefaultUnifiedChatsQuery(keyFilters);
   const queryKey = isDefaultPage
@@ -74,6 +77,7 @@ export function createUnifiedChatsQueryOptions({
         has_media: hasMedia || undefined,
         unread_only: unreadOnly || undefined,
         favourites_only: favouritesOnly || undefined,
+        archived: archivedMode,
         tab: filters.tab,
         assignedTo: resolvedAssignedTo || undefined,
         limit: UNIFIED_CHATS_PAGE_SIZE,
