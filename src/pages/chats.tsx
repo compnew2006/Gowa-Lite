@@ -311,7 +311,7 @@ export default function ChatsPage() {
       title={mode === 'unified' ? t.chats.splitView : t.chats.unifiedView}
       aria-label={mode === 'unified' ? t.chats.splitView : t.chats.unifiedView}
       className={cn(
-        'flex size-9 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+        'flex size-9 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring @max-[340px]:size-8',
         mode === 'split'
           ? 'bg-accent text-accent-foreground'
           : 'text-muted-foreground hover:bg-secondary hover:text-foreground',

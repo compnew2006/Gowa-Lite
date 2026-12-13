@@ -201,8 +201,8 @@ export function ChatListToolbar({
     <>
       {/* Top Sidebar Header */}
       {headerTitle && (
-        <div className="flex h-[58px] shrink-0 items-center justify-between gap-2 px-4">
-          <h1 className="min-w-0 truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
+        <div className="@container flex h-[58px] shrink-0 items-center justify-between gap-2 px-3">
+          <h1 className="min-w-0 truncate text-lg font-bold tracking-tight text-foreground sm:text-xl @max-[340px]:text-[15px]">
             {headerTitle}
           </h1>
           <div className="flex shrink-0 items-center gap-1">
@@ -214,7 +214,7 @@ export function ChatListToolbar({
                 title={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                 aria-label={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                 className={cn(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  'flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                   bulkMode
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -229,7 +229,7 @@ export function ChatListToolbar({
                 onClick={onOpenNewChat}
                 title={t.chats.newChatBtn}
                 aria-label={t.chats.newChatBtn}
-                className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <MessageSquarePlus className="size-4" />
               </button>
@@ -241,7 +241,7 @@ export function ChatListToolbar({
               disabled={isFetching}
               title={t.chats.refreshChatsTitle}
               aria-label={t.chats.refreshChatsTitle}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+              className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
             </button>
