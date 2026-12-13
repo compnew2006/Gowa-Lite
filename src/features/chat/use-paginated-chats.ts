@@ -45,19 +45,25 @@ export function usePaginatedChats({
   deviceIds,
   search,
   hasMedia,
+  unreadOnly,
+  favouritesOnly,
   tab,
   assignedTo,
 }: {
   deviceIds: string[];
   search: string;
   hasMedia: boolean;
+  // Chats-list audit P1-6: unread/favourites are server filters
+  // (unread_only/favourites_only), not loaded-page client filters.
+  unreadOnly: boolean;
+  favouritesOnly: boolean;
   tab?: UnifiedChatTab;
   assignedTo?: string | number;
 }) {
   const normalizedSearch = normalizeSearchInput(search);
   const resolvedTab = tab ?? '';
   const resolvedAssignedTo = assignedTo !== undefined && assignedTo !== '' ? String(assignedTo) : '';
-  const filterSignature = `${deviceIds.join(',')}::${normalizedSearch}::${hasMedia ? '1' : '0'}::${resolvedTab}::${resolvedAssignedTo}`;
+  const filterSignature = `${deviceIds.join(',')}::${normalizedSearch}::${hasMedia ? '1' : '0'}::${unreadOnly ? '1' : '0'}::${favouritesOnly ? '1' : '0'}::${resolvedTab}::${resolvedAssignedTo}`;
 
   const [extraState, setExtraState] = useState<{
     signature: string;
@@ -79,7 +85,7 @@ export function usePaginatedChats({
   }, [filterSignature]);
 
   const query = useQuery(createUnifiedChatsQueryOptions({
-    filters: {deviceIds, search, hasMedia, tab, assignedTo: resolvedAssignedTo},
+    filters: {deviceIds, search, hasMedia, unreadOnly, favouritesOnly, tab, assignedTo: resolvedAssignedTo},
   }));
 
   const activeExtra = extraState.signature === filterSignature ? extraState : null;
@@ -114,6 +120,8 @@ export function usePaginatedChats({
         deviceIds: deviceIds.length > 0 ? deviceIds : undefined,
         search: normalizedSearch || undefined,
         has_media: hasMedia || undefined,
+        unread_only: unreadOnly || undefined,
+        favourites_only: favouritesOnly || undefined,
         tab,
         assignedTo: resolvedAssignedTo || undefined,
         limit: CHATS_PAGE_SIZE,
@@ -144,7 +152,7 @@ export function usePaginatedChats({
         setIsLoadingMore(false);
       }
     }
-  }, [deviceIds, filterSignature, hasMedia, hasMore, nextOffset, normalizedSearch, resolvedAssignedTo, tab]);
+  }, [deviceIds, favouritesOnly, filterSignature, hasMedia, hasMore, nextOffset, normalizedSearch, resolvedAssignedTo, tab, unreadOnly]);
 
   const refresh = useCallback(() => {
     loadingMoreRef.current = null;

@@ -406,7 +406,8 @@ const en: AppTranslations = {
     newChatOpenBtn: 'Open Chat',
     loadMoreChats: 'Load older chats',
     loadingMoreChats: 'Loading older chats...',
-    showingChatsProgress: (loaded: number, total: number) => `Showing ${loaded} of ${total}`,
+    showingChatsProgress: (loaded: number, total: number) =>
+      `Showing ${formatNumber(loaded, 'en')} of ${formatNumber(total, 'en')}`,
     revokeMessage: 'Delete for everyone',
     revokeConfirmTitle: 'Delete Message for Everyone',
     revokeConfirmDesc: 'This will revoke the message for all participants on WhatsApp while preserving an internal archive marker.',

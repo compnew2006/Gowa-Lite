@@ -408,7 +408,8 @@ const ar = {
     newChatOpenBtn: 'فتح المحادثة',
     loadMoreChats: 'تحميل المزيد من المحادثات',
     loadingMoreChats: 'جاري تحميل محادثات أقدم...',
-    showingChatsProgress: (loaded: number, total: number) => `عرض ${loaded} من ${total}`,
+    showingChatsProgress: (loaded: number, total: number) =>
+      `عرض ${formatNumber(loaded, 'ar')} من ${formatNumber(total, 'ar')}`,
     revokeMessage: 'حذف لدى الجميع',
     revokeConfirmTitle: 'تأكيد حذف الرسالة لدى الجميع',
     revokeConfirmDesc: 'سيتم إرسال طلب سحب هذه الرسالة من المحادثة لدى الطرفين مع حفظ نسخة للأرشفة الداخلية.',

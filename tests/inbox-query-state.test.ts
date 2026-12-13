@@ -45,6 +45,8 @@ describe('inbox query state', () => {
         deviceIds: [],
         search: '',
         hasMedia: false,
+        unreadOnly: false,
+        favouritesOnly: false,
         tab: 'all',
         assignedTo: '',
       }),
@@ -55,10 +57,12 @@ describe('inbox query state', () => {
         deviceIds: [{connectionId: '', deviceId: 'device-1'}],
         search: 'Alice',
         hasMedia: true,
+        unreadOnly: true,
+        favouritesOnly: false,
         tab: 'open',
         assignedTo: 'me',
       }),
-      ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, 'open', 'me'],
+      ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me'],
     );
   });
 
@@ -78,12 +82,14 @@ describe('inbox query state', () => {
         deviceIds: ['device-1'],
         search: '  Alice  ',
         hasMedia: true,
+        unreadOnly: true,
+        favouritesOnly: false,
         tab: 'open',
         assignedTo: 'me',
       },
     });
     assert.deepEqual(filteredOptions.queryKey, [
-      'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, 'open', 'me',
+      'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me',
     ]);
     assert.equal(Object.hasOwn(filteredOptions, 'staleTime'), true);
     assert.equal(filteredOptions.staleTime, undefined);

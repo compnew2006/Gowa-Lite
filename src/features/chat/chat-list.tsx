@@ -57,6 +57,8 @@ export function ChatList({
   selectedDeviceIds,
   search,
   hasMedia,
+  unreadOnly,
+  favouritesOnly,
   activeTab,
   tabCounts,
   canViewAll = false,
@@ -76,6 +78,8 @@ export function ChatList({
   onSelectedDeviceIdsChange,
   onSearchChange,
   onHasMediaChange,
+  onUnreadOnlyChange,
+  onFavouritesOnlyChange,
   onRefresh,
   onLoadMore,
   onOpenNewChat,
@@ -102,6 +106,8 @@ export function ChatList({
   selectedDeviceIds: string[];
   search: string;
   hasMedia: boolean;
+  unreadOnly: boolean;
+  favouritesOnly: boolean;
   activeTab?: UnifiedChatTab;
   tabCounts?: UnifiedTabCounts;
   canViewAll?: boolean;
@@ -126,6 +132,8 @@ export function ChatList({
   onSelectedDeviceIdsChange: (deviceIds: string[]) => void;
   onSearchChange: (value: string) => void;
   onHasMediaChange: (value: boolean) => void;
+  onUnreadOnlyChange: (value: boolean | ((prev: boolean) => boolean)) => void;
+  onFavouritesOnlyChange: (value: boolean | ((prev: boolean) => boolean)) => void;
   onRefresh: () => void;
   onLoadMore?: () => void;
   onOpenNewChat?: () => void;
@@ -133,7 +141,7 @@ export function ChatList({
   onChatDeleted?: (chat: UnifiedChat) => void;
   onSelect: (chat: UnifiedChat) => void;
   // D27 repair: the page's second panel keys off the FILTERED list
-  // (favourites/unread/list are client-side), not the raw chats.
+  // (list/archived are client-side), not the raw chats.
   onVisibleCountChange?: (count: number) => void;
 }) {
   const {isRtl, t} = useI18n();
@@ -162,10 +170,19 @@ export function ChatList({
     chats,
     search,
     hasMedia,
+    unreadOnly,
+    favouritesOnly,
     chatLists,
     accounts,
     selectedDeviceIds,
   });
+  // The toolbar "all" chip and clear-filters reset the server chips
+  // too, not just the client list/archived state in the hook.
+  const resetAllFilters = useCallback(() => {
+    filter.resetAllFilters();
+    onUnreadOnlyChange(false);
+    onFavouritesOnlyChange(false);
+  }, [filter.resetAllFilters, onFavouritesOnlyChange, onUnreadOnlyChange]);
   const rowActions = useChatRowActions({chats, onChatCleared, onChatDeleted});
   const visibleCount = filter.visibleChats.length;
   useEffect(() => {
@@ -346,8 +363,8 @@ export function ChatList({
   const hasSearchOrFilter =
     Boolean(search.trim()) ||
     hasMedia ||
-    filter.unreadOnly ||
-    filter.favouritesOnly ||
+    unreadOnly ||
+    favouritesOnly ||
     filter.selectedListId !== null ||
     selectedDeviceIds.length > 0 ||
     (activeTab !== undefined && activeTab !== defaultTab) ||
@@ -356,12 +373,12 @@ export function ChatList({
   const clearSearchAndFilters = useCallback(() => {
     onSearchChange('');
     onHasMediaChange(false);
-    filter.resetAllFilters();
+    resetAllFilters();
     onSelectedDeviceIdsChange([]);
     onTabChange?.(defaultTab);
     onAssignedToFilterChange?.('all');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [defaultTab, filter.resetAllFilters, onAssignedToFilterChange, onHasMediaChange, onSearchChange, onSelectedDeviceIdsChange, onTabChange]);
+  }, [defaultTab, onAssignedToFilterChange, onHasMediaChange, onSearchChange, onSelectedDeviceIdsChange, onTabChange, resetAllFilters]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -388,15 +405,15 @@ export function ChatList({
         accounts={accounts}
         selectedDeviceIds={selectedDeviceIds}
         onSelectedDeviceIdsChange={onSelectedDeviceIdsChange}
-        unreadOnly={filter.unreadOnly}
-        setUnreadOnly={filter.setUnreadOnly}
-        favouritesOnly={filter.favouritesOnly}
-        setFavouritesOnly={filter.setFavouritesOnly}
+        unreadOnly={unreadOnly}
+        setUnreadOnly={onUnreadOnlyChange}
+        favouritesOnly={favouritesOnly}
+        setFavouritesOnly={onFavouritesOnlyChange}
         selectedListId={filter.selectedListId}
         setSelectedListId={filter.setSelectedListId}
         isAllFilterReset={filter.isAllFilterReset}
         showAccountFilter={filter.showAccountFilter}
-        resetAllFilters={filter.resetAllFilters}
+        resetAllFilters={resetAllFilters}
         selectedBulkCount={selectedBulkChats.length}
         canAssign={canAssign}
         canClose={canClose}
@@ -483,9 +500,9 @@ export function ChatList({
 
         {!filter.archivedOnly &&
           !search.trim() &&
-          !filter.favouritesOnly &&
+          !favouritesOnly &&
           filter.selectedListId === null &&
-          !filter.unreadOnly &&
+          !unreadOnly &&
           filter.archivedCount > 0 && (
             <button
               type="button"
