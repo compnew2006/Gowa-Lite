@@ -17,6 +17,7 @@ import {
 } from '@/api/client';
 import type {PlatformPlan, PlatformTenant} from '@/api/types';
 import {Button} from '@/components/ui/button';
+import {DatePicker} from '@/components/ui/date-picker';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Skeleton} from '@/components/ui/skeleton';
@@ -320,12 +321,10 @@ export default function PlatformAdminPage() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="tenant-expiry">{t.platformAdmin.expiresAt}</Label>
-                <Input
+                <DatePicker
                   id="tenant-expiry"
-                  type="date"
-                  dir="ltr"
                   value={tenantExpiry}
-                  onChange={(e) => setTenantExpiry(e.target.value)}
+                  onChange={setTenantExpiry}
                 />
               </div>
             </div>
@@ -406,19 +405,20 @@ export default function PlatformAdminPage() {
                     ))}
                   </select>
                 </label>
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                {/* Not a <label>: the picker trigger is a button, and a
+                    wrapping label would forward a second click to it and
+                    toggle the calendar straight back off. */}
+                <span className="flex items-center gap-2 text-xs text-muted-foreground">
                   {t.platformAdmin.expiresAt}
-                  <Input
-                    type="date"
-                    dir="ltr"
+                  <DatePicker
                     className="h-9 w-auto"
-                    aria-label={`${t.platformAdmin.expiresAt} — ${tenant.name}`}
+                    ariaLabel={`${t.platformAdmin.expiresAt} — ${tenant.name}`}
                     value={expiryDrafts[tenant.id] ?? tenant.expires_at?.slice(0, 10) ?? ''}
-                    onChange={(e) =>
-                      setExpiryDrafts((drafts) => ({...drafts, [tenant.id]: e.target.value}))
+                    onChange={(next) =>
+                      setExpiryDrafts((drafts) => ({...drafts, [tenant.id]: next}))
                     }
                   />
-                </label>
+                </span>
                 {!tenant.expires_at && (
                   <span className="text-xs text-muted-foreground">
                     {t.platformAdmin.noExpiry}

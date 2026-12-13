@@ -38,6 +38,21 @@ const formatters = {
   },
 };
 
+// Calendar-part formatters for the date picker: the month/weekday names of
+// the grid, and the long date used as the day buttons' accessible name.
+const calendarFormatters = {
+  ar: {
+    month: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {month: 'long'}),
+    weekday: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {weekday: 'short'}),
+    full: new Intl.DateTimeFormat(LATIN_AR_LOCALE, {dateStyle: 'full'}),
+  },
+  en: {
+    month: new Intl.DateTimeFormat('en-US', {month: 'long'}),
+    weekday: new Intl.DateTimeFormat('en-US', {weekday: 'short'}),
+    full: new Intl.DateTimeFormat('en-US', {dateStyle: 'full'}),
+  },
+};
+
 // Decision 1: Latin digits everywhere. The single home for number formatting;
 // every display site must go through this instead of building its own
 // Intl.NumberFormat or calling toLocaleString() without a locale.
@@ -84,4 +99,28 @@ export function formatShortTime(iso: string, lang?: LanguagePreference): string 
     date.getDate() === now.getDate();
   const activeLang = resolveLang(lang);
   return isSameDay ? formatters[activeLang].timeOnly.format(date) : formatters[activeLang].day.format(date);
+}
+
+/** A local date without its time — the date picker's trigger label. */
+export function formatLocalDay(date: Date, lang?: LanguagePreference): string {
+  const activeLang = resolveLang(lang);
+  return formatters[activeLang].day.format(date);
+}
+
+/** The month name of a local date, e.g. "ديسمبر" / "December". */
+export function formatMonthName(date: Date, lang?: LanguagePreference): string {
+  const activeLang = resolveLang(lang);
+  return calendarFormatters[activeLang].month.format(date);
+}
+
+/** The short weekday name of a local date, e.g. "السبت" / "Sat". */
+export function formatWeekdayName(date: Date, lang?: LanguagePreference): string {
+  const activeLang = resolveLang(lang);
+  return calendarFormatters[activeLang].weekday.format(date);
+}
+
+/** The full date of a local date — the day buttons' accessible name. */
+export function formatFullDate(date: Date, lang?: LanguagePreference): string {
+  const activeLang = resolveLang(lang);
+  return calendarFormatters[activeLang].full.format(date);
 }

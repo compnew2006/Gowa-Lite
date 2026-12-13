@@ -25,6 +25,15 @@ const en: AppTranslations = {
   switchLanguageLabel: 'العربية',
   switchLanguageTitle: 'التبديل إلى العربية',
 
+  datePicker: {
+    title: 'Pick a date',
+    pickDate: 'Pick a date',
+    today: 'Today',
+    clear: 'Clear',
+    previousMonth: 'Previous month',
+    nextMonth: 'Next month',
+  },
+
   nav: {
     ariaLabel: 'Main Navigation',
     dashboard: 'Dashboard',

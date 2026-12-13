@@ -28,6 +28,15 @@ const ar = {
   switchLanguageLabel: 'EN',
   switchLanguageTitle: 'Switch to English',
 
+  datePicker: {
+    title: 'اختيار التاريخ',
+    pickDate: 'اختر التاريخ',
+    today: 'اليوم',
+    clear: 'مسح',
+    previousMonth: 'الشهر السابق',
+    nextMonth: 'الشهر التالي',
+  },
+
   nav: {
     ariaLabel: 'التنقل الرئيسي',
     dashboard: 'لوحة التحكم',
