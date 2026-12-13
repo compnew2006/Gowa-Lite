@@ -35,6 +35,8 @@ export interface LandingCopy {
   devices: (n: string) => string;
   users: (n: string) => string;
   storage: (n: string) => string;
+  disk: (n: string) => string;
+  planDuration: (n: number) => string;
   planCta: string;
   signupTitle: string;
   signupSub: string;
@@ -46,6 +48,7 @@ export interface LandingCopy {
   usernameHint: string;
   password: string;
   passwordHint: string;
+  passwordTooShort: string;
   email: string;
   emailOptional: string;
   submit: string;
@@ -74,7 +77,7 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     seePricing: 'شوف الأسعار',
     heroTitle: 'رقم واتساب واحد. فريقك كله بيرد — من غير لخبطة.',
     heroSub:
-      `${PRODUCT.nameAr} بيحوّل رقم الواتساب بتاع شركتك لصندوق وارد واحد للفريق: كل محادثة ليها مسؤول، ومتابَعة لحد ما تتقفل، وكل عميل بيوصله رد في وقته — بالعربي أو بالإنجليزي.`,
+      `${PRODUCT.nameAr} بيحوّل رقم الواتساب بتاع شركتك لصندوق وارد واحد للفريق: المحادثات بتستنى في طابور واضح، والزملاء يستلموها أو المدير يعيّنها، وكل محادثة متابَعة لحد ما تتقفل. النظام بيساعد فريقك يرد وينظّم الشغل — بالعربي أو بالإنجليزي.`,
     heroNote: 'عميلك مش محتاج تطبيق جديد ولا رقم جديد — بيكلم نفس الرقم اللي يعرفه.',
     painTitle: 'المشكلة: رقم واحد، وموبايل كل واحد، ومسؤولية ولا واحد',
     pains: [
@@ -86,10 +89,10 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     ],
     solutionTitle: 'الحل: صندوق وارد واحد للفريق على واتساب',
     solutionSub:
-      'كل محادثة بتوصل مكان واحد، وتتعيّن لزميل، وتفضل متابَعة — منتظرة، شغالة، أو مقفولة — لحد ما العميل ياخد رده. المدير شايف الطابور كله، وكل وكيل شايف شغله.',
+      'كل محادثة بتوصل مكان واحد وتفضل باينة في الطابور لحد ما حد يستلمها أو تتعيّن لزميل، ومتابَعة — منتظرة، شغالة، أو مقفولة. المدير شايف الطابور كله، وكل وكيل شايف شغله. النظام بيساعد الفريق يرد، من غير ما يضمن الرد أو توقيته.',
     features: [
       {title: 'صندوق واحد لكل الأرقام', body: 'كل حسابات الواتساب المرتبطة في صندوق واحد مع فلتر لكل حساب وتحديث مباشر، والرد بيطلع دايمًا من الرقم الصح.'},
-      {title: 'تعيين ومتابعة', body: 'تبويبات: منتظرة / بتاعتي / مفتوحة / مقفولة. استلم، عيّن، اقفل، افتح تاني — كل شات ليه صاحب أو باين إنه مستني صاحب.'},
+      {title: 'تعيين ومتابعة', body: 'تبويبات: منتظرة / بتاعتي / مفتوحة / مقفولة. استلم، عيّن، اقفل، افتح تاني — كل شات ليه صاحب أو باين إنه مستني صاحب. والرد على محادثة منتظرة ممكن يستلمها تلقائيًا للي رد، بس لو عنده صلاحية التعيين وقيود حساباته (لو موجودة) بتغطي الحساب ده.'},
       {title: 'رد أسرع بكتابة أقل', body: 'ردود جاهزة للأسئلة اليومية بضغطة، ورسائل مجدولة بمتابعة ملكية لكل فريق.'},
       {title: 'ساعات عمل ورد غياب', body: 'نوافذ ساعات عمل لكل رقم، ورد غياب مؤجل بره المواعيد — اللي يكتب نص الليل يلاقي رد.'},
       {title: 'ملاحظات وسجل وتقييم', body: 'ملاحظات داخلية بسجل تعديل، وطلب تقييم ١–٥ على واتساب بعد قفل المحادثة بيتسجل تلقائيًا.'},
@@ -113,6 +116,8 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     devices: (n) => `أرقام واتساب: ${n}`,
     users: (n) => `مستخدمين: ${n}`,
     storage: (n) => `مساحة وسائط: ${n}`,
+    disk: (n) => `مساحة قرص: ${n}`,
+    planDuration: (n) => `مدة الخطة: ${n} يوم`,
     planCta: 'ابدأ بالتجربة',
     signupTitle: 'ابدأ تجربتك المجانية',
     signupSub: 'اعمل حساب شركتك في دقيقة، وادخل على الصندوق على طول.',
@@ -124,6 +129,7 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     usernameHint: '٣–٣٢ حرف: حروف إنجليزية وأرقام و . _ -',
     password: 'كلمة المرور',
     passwordHint: '٨ أحرف على الأقل',
+    passwordTooShort: 'كلمة المرور قصيرة: لازم ٨ أحرف على الأقل.',
     email: 'البريد الإلكتروني',
     emailOptional: 'اختياري',
     submit: 'إنشاء الحساب والدخول',
@@ -167,7 +173,7 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     seePricing: 'See pricing',
     heroTitle: 'One WhatsApp number. Your whole team answering — without the chaos.',
     heroSub:
-      `${PRODUCT.nameEn} turns your company WhatsApp number into one shared team inbox: every customer chat assigned to someone, tracked until it is closed, and answered on time — in Arabic or English.`,
+      `${PRODUCT.nameEn} turns your company WhatsApp number into one shared team inbox: chats wait in a clear pending queue, teammates claim them or a manager assigns them, and each chat stays tracked until it is closed. The system helps your team reply and stay organized — in Arabic or English.`,
     heroNote: 'Your customers need no new app and no new number — they keep messaging the number they already know.',
     painTitle: "The problem: one number, everybody's phone, nobody's responsibility",
     pains: [
@@ -179,10 +185,10 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     ],
     solutionTitle: 'The solution: one team inbox for WhatsApp',
     solutionSub:
-      'Every incoming chat lands in one place, gets assigned to a teammate, and stays tracked — pending, in progress, or closed — until the customer is answered. Managers see the whole queue; agents see their work.',
+      'Every incoming chat lands in one place and stays visible in the queue until someone claims it or it is assigned to a teammate, tracked — pending, in progress, or closed. Managers see the whole queue; agents see their work. The system helps the team reply; it does not guarantee a reply or its timing.',
     features: [
       {title: 'One inbox for every number', body: 'All linked WhatsApp accounts in a single inbox with a per-account filter and live updates — replies always leave from the right number.'},
-      {title: 'Assignment & lifecycle', body: 'Pending / Mine / Open / Closed tabs. Claim, assign, close, reopen — a chat always has an owner, or is visibly waiting for one.'},
+      {title: 'Assignment & lifecycle', body: 'Pending / Mine / Open / Closed tabs. Claim, assign, close, reopen — a chat always has an owner, or is visibly waiting for one. Replying to a pending chat can auto-claim it for the sender, only when they have the assign permission and any per-user account restriction covers that account.'},
       {title: 'Answer faster, type less', body: 'Canned responses for everyday questions in one click, and scheduled messages with ownership tracked per team.'},
       {title: 'Business hours & away replies', body: 'Working-hour windows per number, with a delayed away reply outside them — midnight writers still hear back.'},
       {title: 'Notes, history & ratings', body: 'Internal notes with edit history, and a post-close 1–5 rating request on WhatsApp recorded automatically.'},
@@ -206,6 +212,8 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     devices: (n) => `WhatsApp numbers: ${n}`,
     users: (n) => `Users: ${n}`,
     storage: (n) => `Media storage: ${n}`,
+    disk: (n) => `Disk space: ${n}`,
+    planDuration: (n) => `Plan duration: ${n} days`,
     planCta: 'Start with the trial',
     signupTitle: 'Start your free trial',
     signupSub: 'Create your company account in a minute and land straight in the inbox.',
@@ -217,6 +225,7 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     usernameHint: '3–32 characters: letters, digits, . _ -',
     password: 'Password',
     passwordHint: 'At least 8 characters',
+    passwordTooShort: 'Password is too short: at least 8 characters.',
     email: 'Email',
     emailOptional: 'optional',
     submit: 'Create account & enter',
@@ -306,6 +315,7 @@ export function trialLimitLines(trial: PublicTrial, lang: LandingLang): string[]
     copy.devices(limitLabel(trial.max_devices, lang)),
     copy.users(limitLabel(trial.max_users, lang)),
     copy.storage(storageLabel(trial.storage_quota_bytes, lang)),
+    copy.disk(storageLabel(trial.disk_quota_bytes, lang)),
   ];
 }
 
@@ -315,6 +325,9 @@ export function planLimitLines(plan: PublicPlan, lang: LandingLang): string[] {
     copy.devices(limitLabel(plan.max_devices, lang)),
     copy.users(limitLabel(plan.max_users, lang)),
     copy.storage(storageLabel(plan.storage_quota_bytes, lang)),
+    copy.disk(storageLabel(plan.disk_quota_bytes, lang)),
+    // Duration 0 = not set on the plan; only claim a duration that exists.
+    ...(plan.duration_days > 0 ? [copy.planDuration(plan.duration_days)] : []),
   ];
 }
 
