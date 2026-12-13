@@ -21,6 +21,10 @@ export function listUnifiedChats(params: {
   has_media?: boolean;
   unread_only?: boolean;
   favourites_only?: boolean;
+  // P2-7: 'exclude' = plain inbox, 'only' = archived folder;
+  // omitted/'include' = legacy all-chats response (forward picker,
+  // nav badge, search/chips surfacing archived with a row marker).
+  archived?: 'exclude' | 'only' | 'include';
   tab?: UnifiedChatTab;
   assignedTo?: string | number;
   limit?: number;
@@ -34,6 +38,10 @@ export function listUnifiedChats(params: {
         has_media: params.has_media ? 'true' : undefined,
         unread_only: params.unread_only ? 'true' : undefined,
         favourites_only: params.favourites_only ? 'true' : undefined,
+        archived:
+          params.archived === 'exclude' || params.archived === 'only'
+            ? params.archived
+            : undefined,
         tab: params.tab || undefined,
         assignedTo:
           params.assignedTo !== undefined && params.assignedTo !== ''

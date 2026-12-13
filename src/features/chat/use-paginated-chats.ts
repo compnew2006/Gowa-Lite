@@ -55,6 +55,7 @@ export function usePaginatedChats({
   hasMedia,
   unreadOnly,
   favouritesOnly,
+  archivedMode = 'include',
   tab,
   assignedTo,
 }: {
@@ -65,13 +66,15 @@ export function usePaginatedChats({
   // (unread_only/favourites_only), not loaded-page client filters.
   unreadOnly: boolean;
   favouritesOnly: boolean;
+  // P2-7: server archived scope (exclude/only/include).
+  archivedMode?: 'exclude' | 'only' | 'include';
   tab?: UnifiedChatTab;
   assignedTo?: string | number;
 }) {
   const normalizedSearch = normalizeSearchInput(search);
   const resolvedTab = tab ?? '';
   const resolvedAssignedTo = assignedTo !== undefined && assignedTo !== '' ? String(assignedTo) : '';
-  const filterSignature = `${deviceIds.join(',')}::${normalizedSearch}::${hasMedia ? '1' : '0'}::${unreadOnly ? '1' : '0'}::${favouritesOnly ? '1' : '0'}::${resolvedTab}::${resolvedAssignedTo}`;
+  const filterSignature = `${deviceIds.join(',')}::${normalizedSearch}::${hasMedia ? '1' : '0'}::${unreadOnly ? '1' : '0'}::${favouritesOnly ? '1' : '0'}::${resolvedTab}::${resolvedAssignedTo}::${archivedMode}`;
 
   const [extraState, setExtraState] = useState<{
     signature: string;
@@ -93,7 +96,7 @@ export function usePaginatedChats({
   }, [filterSignature]);
 
   const query = useQuery(createUnifiedChatsQueryOptions({
-    filters: {deviceIds, search, hasMedia, unreadOnly, favouritesOnly, tab, assignedTo: resolvedAssignedTo},
+    filters: {deviceIds, search, hasMedia, unreadOnly, favouritesOnly, archivedMode, tab, assignedTo: resolvedAssignedTo},
   }));
 
   const activeExtra = extraState.signature === filterSignature ? extraState : null;
@@ -130,6 +133,7 @@ export function usePaginatedChats({
         has_media: hasMedia || undefined,
         unread_only: unreadOnly || undefined,
         favourites_only: favouritesOnly || undefined,
+        archived: archivedMode,
         tab,
         assignedTo: resolvedAssignedTo || undefined,
         limit: CHATS_PAGE_SIZE,
@@ -162,7 +166,7 @@ export function usePaginatedChats({
         setIsLoadingMore(false);
       }
     }
-  }, [deviceIds, favouritesOnly, filterSignature, hasMedia, hasMore, nextOffset, normalizedSearch, resolvedAssignedTo, tab, unreadOnly]);
+  }, [archivedMode, deviceIds, favouritesOnly, filterSignature, hasMedia, hasMore, nextOffset, normalizedSearch, resolvedAssignedTo, tab, unreadOnly]);
 
   const refresh = useCallback(() => {
     loadingMoreRef.current = null;
@@ -200,6 +204,7 @@ export function usePaginatedChats({
     noEnabledConnections: query.data?.no_enabled_connections ?? false,
     partialResults: query.data?.partial_results ?? false,
     tabCounts: query.data?.tab_counts,
+    archivedCount: query.data?.archived_count,
     totalUnread: query.data?.total_unread,
     chatLists: query.data?.chat_lists ?? [],
     totalCount,

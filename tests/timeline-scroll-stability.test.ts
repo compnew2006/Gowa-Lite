@@ -96,7 +96,7 @@ describe('Timeline Scroll Stability & Zero-CLS Media (Superpowers TDD)', () => {
 
   it('keeps content-visibility off variable-height .message-row while preserving .chat-list-row memory', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
-    assert.match(css, /\.chat-list-row\s*\{[\s\S]*contain-intrinsic-size:\s*auto\s+72px/);
+    assert.match(css, /\.chat-list-row\s*\{[\s\S]*contain-intrinsic-size:\s*auto\s+80px/);
     assert.doesNotMatch(css, /\.message-row\s*\{[^}]*content-visibility:\s*auto/);
   });
 

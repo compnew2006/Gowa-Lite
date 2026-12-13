@@ -17,10 +17,35 @@ export function formatBytes(bytes: number, lang?: LanguagePreference): string {
   return `${value % 1 === 0 ? value : value.toFixed(1)} ${units[power]}`;
 }
 
+/**
+ * Parse a chat timestamp from the gateway/store. Remote gateways can
+ * hand back whitespace-padded RFC3339Nano values
+ * (`' 2026-12-13T08:00:00.000000001Z '`), which `new Date()` rejects
+ * outright — the row then showed no date beside the name (Instinct
+ * PR #101 display note). Trim, and truncate fractional seconds past
+ * milliseconds (JS Date resolution) instead of relying on the
+ * engine accepting 9-digit fractions. Null for empty/zero/garbage.
+ */
+export function parseChatTimestamp(
+  iso: string | number | null | undefined,
+): Date | null {
+  if (!iso) return null;
+  // Defensive: a numeric epoch still parses (raw `new Date(n)` did).
+  if (typeof iso === 'number') {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) || iso <= 0 ? null : date;
+  }
+  const cleaned = iso
+    .trim()
+    .replace(/(\.\d{3})\d+(?=(?:[zZ]|[+-]\d{2}:?\d{2})?$)/, '$1');
+  if (!cleaned) return null;
+  const date = new Date(cleaned);
+  const millis = date.getTime();
+  return Number.isNaN(millis) || millis <= 0 ? null : date;
+}
+
 export function isZeroTime(iso: string | null | undefined): boolean {
-  if (!iso) return true;
-  const millis = new Date(iso).getTime();
-  return Number.isNaN(millis) || millis <= 0;
+  return parseChatTimestamp(iso) === null;
 }
 
 const LATIN_AR_LOCALE = 'ar-EG-u-nu-latn';
@@ -81,17 +106,15 @@ export function formatNumber(
 }
 
 export function formatDate(iso: string, lang?: LanguagePreference): string {
-  if (isZeroTime(iso)) return '—';
-  const date = new Date(iso);
-  const activeLang = resolveLang(lang);
-  return Number.isNaN(date.getTime()) ? iso : formatters[activeLang].dateTime.format(date);
+  const date = parseChatTimestamp(iso);
+  if (!date) return '—';
+  return formatters[resolveLang(lang)].dateTime.format(date);
 }
 
 export function formatDay(iso: string, lang?: LanguagePreference): string {
-  if (isZeroTime(iso)) return '—';
-  const date = new Date(iso);
-  const activeLang = resolveLang(lang);
-  return Number.isNaN(date.getTime()) ? iso : formatters[activeLang].day.format(date);
+  const date = parseChatTimestamp(iso);
+  if (!date) return '—';
+  return formatters[resolveLang(lang)].day.format(date);
 }
 
 /**
@@ -103,9 +126,8 @@ export function formatDay(iso: string, lang?: LanguagePreference): string {
  * `now` is injectable for tests.
  */
 export function formatShortTime(iso: string, lang?: LanguagePreference, now: Date = new Date()): string {
-  if (isZeroTime(iso)) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
+  const date = parseChatTimestamp(iso);
+  if (!date) return '';
   const activeLang = resolveLang(lang);
   const f = formatters[activeLang];
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

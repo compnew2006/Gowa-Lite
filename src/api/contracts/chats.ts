@@ -79,6 +79,10 @@ export interface UnifiedChatsResponse {
   pagination?: UnifiedChatsPagination;
   tab_counts?: UnifiedTabCounts;
   total_unread?: number;
+  // P2-7: archived chats matching the query scope (tab/assigned/
+  // search), counted server-side over every chat — the archived
+  // folder badge, exact even when no archived row is loaded yet.
+  archived_count?: number;
   muted_keys?: string[];
   chat_lists?: ChatListSummary[];
   accounts: AccountSummary[];

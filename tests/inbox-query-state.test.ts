@@ -62,8 +62,21 @@ describe('inbox query state', () => {
         tab: 'open',
         assignedTo: 'me',
       }),
-      ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me'],
+      ['unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me', 'include'],
     );
+  });
+
+  it('keys the P2-7 archived scope apart from the default query', () => {
+    const base = {
+      deviceIds: [], search: '', hasMedia: false, unreadOnly: false,
+      favouritesOnly: false, tab: 'all', assignedTo: '',
+    };
+    assert.deepEqual(unifiedChatsQueryKey({...base, archivedMode: 'include'}),
+      ['unified-chats', [], '', false]);
+    assert.deepEqual(unifiedChatsQueryKey({...base, archivedMode: 'exclude'}),
+      ['unified-chats', [], '', false, false, false, 'all', '', 'exclude']);
+    assert.notDeepEqual(unifiedChatsQueryKey({...base, archivedMode: 'only'}),
+      unifiedChatsQueryKey({...base, archivedMode: 'exclude'}));
   });
 
   it('shares default query options while retaining caller overrides and filtered request settings', () => {
@@ -89,7 +102,7 @@ describe('inbox query state', () => {
       },
     });
     assert.deepEqual(filteredOptions.queryKey, [
-      'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me',
+      'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me', 'include',
     ]);
     assert.equal(Object.hasOwn(filteredOptions, 'staleTime'), true);
     assert.equal(filteredOptions.staleTime, undefined);

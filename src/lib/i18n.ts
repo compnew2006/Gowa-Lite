@@ -605,6 +605,8 @@ const ar = {
     pinnedBadge: 'مثبتة',
     mutedBadge: 'مكتومة',
     blockedBadge: 'محظورة',
+    favouriteBadge: 'مفضلة',
+    archivedBadge: 'مؤرشفة',
   },
 
   accounts: {
