@@ -1280,6 +1280,7 @@ const ar = {
     uploadAvatar: 'تغيير الصورة',
     avatarUpdatedToast: 'تم تحديث الصورة الشخصية',
     loadMyAvatar: 'عرض صورتي الحالية',
+    privacyLoadError: 'تعذّر تحميل إعدادات الخصوصية.',
     privacyTitle: 'إعدادات الخصوصية',
     privacyKeys: {
       group_add: 'إضافة إلى المجموعات',

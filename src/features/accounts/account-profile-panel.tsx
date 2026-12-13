@@ -219,7 +219,20 @@ export function AccountProfilePanel({
             <Skeleton className="h-8 w-full" />
           </div>
         ) : privacyQuery.error ? (
-          <p className="p-4 text-xs text-destructive">{toApiError(privacyQuery.error).message}</p>
+          <div className="flex flex-wrap items-center gap-2 p-4">
+            <p role="alert" className="text-xs text-destructive">
+              {t.account.privacyLoadError}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={privacyQuery.isFetching}
+              onClick={() => void privacyQuery.refetch()}
+            >
+              {t.refresh}
+            </Button>
+          </div>
         ) : privacyEntries.length === 0 ? (
           <p className="p-4 text-xs text-muted-foreground">—</p>
         ) : (

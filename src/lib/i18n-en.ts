@@ -1280,6 +1280,7 @@ const en: AppTranslations = {
     uploadAvatar: 'Change Picture',
     avatarUpdatedToast: 'Profile picture updated',
     loadMyAvatar: 'Load Current Picture',
+    privacyLoadError: 'Privacy settings could not be loaded.',
     privacyTitle: 'Privacy Settings',
     privacyKeys: {
       group_add: 'Who can add to groups',
