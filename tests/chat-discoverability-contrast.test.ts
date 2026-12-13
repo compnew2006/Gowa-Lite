@@ -113,3 +113,32 @@ describe('P2-8 composer placeholder at 390px', () => {
     assert.match(read('src/lib/i18n-en.ts'), /accountCurrentlyOffline: 'Account offline',/);
   });
 });
+
+describe('390px crowded row + reply placeholder clipping (PR #109 retest)', () => {
+  it('row meta line wraps so status/account labels keep natural width', () => {
+    const row = read('src/features/chat/chat-list-row.tsx');
+    // Markers wrap to a second line instead of squeezing the labels.
+    assert.match(row, /flex flex-wrap items-center gap-x-1\.5 gap-y-0\.5/);
+    // Account + lifecycle labels no longer shrink below their text.
+    assert.match(row, /max-w-\[50%\] shrink-0 truncate font-medium text-foreground\/80/);
+    assert.match(row, /'max-w-full shrink-0 truncate font-medium'/);
+    // Other-account line wraps instead of truncating the account name.
+    assert.doesNotMatch(row, /gap-1\.5 truncate text-\[11px\]/);
+    // Touch chevron from P2-8 is untouched.
+    assert.match(row, /pointer-coarse:w-6/);
+  });
+
+  it('narrow composer uses the short reply placeholder, full text in title', () => {
+    const composer = read('src/features/chat/message-composer.tsx');
+    assert.match(composer, /matchMedia\?\.\('\(max-width: 639px\)'\)/);
+    assert.match(composer, /isNarrow\s*\?\s*t\.chats\.replyPlaceholderShort/);
+    assert.match(composer, /title=\{isNarrow \? t\.chats\.replyPlaceholder\(deviceDisplayName\)/);
+    // Short forms fit the ~130px input at 390px for any account name;
+    // the account name itself stays in the chat header + title.
+    assert.match(read('src/lib/i18n.ts'), /replyPlaceholderShort: 'اكتب ردك\.\.\.',/);
+    assert.match(read('src/lib/i18n-en.ts'), /replyPlaceholderShort: 'Write your reply\.\.\.',/);
+    // Offline placeholder from PR #16 is unchanged.
+    assert.match(read('src/lib/i18n.ts'), /accountCurrentlyOffline: 'الحساب غير متصل',/);
+    assert.match(read('src/lib/i18n-en.ts'), /accountCurrentlyOffline: 'Account offline',/);
+  });
+});
