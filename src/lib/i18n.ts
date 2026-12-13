@@ -2,12 +2,13 @@ import {use} from 'react';
 import type {DeviceState} from '@/api/types';
 import {formatNumber} from './format';
 import {useAuthStore} from '@/stores/auth';
+import {PRODUCT} from './product';
 
 export const bootingLabels = {ar: 'جاري تهيئة النظام...', en: 'Initializing system...'};
 
 const ar = {
-  appName: 'gowa-lite',
-  appSubtitle: 'صندوق واتساب الموحد',
+  appName: PRODUCT.nameAr,
+  appSubtitle: PRODUCT.taglineAr,
   booting: bootingLabels.ar,
   close: 'إغلاق',
   cancel: 'إلغاء',
@@ -87,11 +88,13 @@ const ar = {
     username: 'اسم الدخول',
     password: 'كلمة المرور',
     submit: 'دخول',
+    noAccount: 'لسه معندكش حساب؟',
+    startTrial: 'ابدأ التجربة المجانية',
     incompleteSession: 'تعذر إتمام تسجيل الدخول بسبب استجابة غير مكتملة من الخادم، يرجى تحديث الصفحة والمحاولة مجددًا.',
   },
 
   setup: {
-    title: 'إعداد التشغيل الأول — gowa-lite',
+    title: `إعداد التشغيل الأول — ${PRODUCT.nameAr}`,
     subtitle: 'أنشئ حساب المسؤول الأول واضبط اتصال خادم gowa لبدء العمل.',
     adminSection: 'بيانات المسؤول الأول',
     fullName: 'الاسم الكامل',
@@ -575,13 +578,13 @@ const ar = {
     listCreatedToast: 'تم إنشاء القائمة',
     listDeletedToast: 'تم حذف القائمة',
     blockConfirmTitle: (name: string) => `حظر ${name}؟`,
-    blockConfirmDesc: 'سيتم منع إرسال أي رسائل أو وسائط لهذه المحادثة داخل Gowa-Lite. يمكنك إلغاء الحظر لاحقًا من نفس القائمة أو من شريط الكتابة.',
+    blockConfirmDesc: `سيتم منع إرسال أي رسائل أو وسائط لهذه المحادثة داخل ${PRODUCT.nameAr}. يمكنك إلغاء الحظر لاحقًا من نفس القائمة أو من شريط الكتابة.`,
     unblockConfirmTitle: (name: string) => `إلغاء حظر ${name}؟`,
-    unblockConfirmDesc: 'سيتم السماح بإرسال الرسائل لهذه المحادثة داخل Gowa-Lite مرة أخرى.',
+    unblockConfirmDesc: `سيتم السماح بإرسال الرسائل لهذه المحادثة داخل ${PRODUCT.nameAr} مرة أخرى.`,
     clearConfirmTitle: (name: string) => `مسح سجل محادثة ${name}؟`,
-    clearConfirmDesc: 'سيتم مسح الرسائل المخزنة محليًا داخل Gowa-Lite حتى هذه اللحظة دون حذفها من هاتف واتساب. ستظهر أي رسائل جديدة تصل لاحقًا.',
+    clearConfirmDesc: `سيتم مسح الرسائل المخزنة محليًا داخل ${PRODUCT.nameAr} حتى هذه اللحظة دون حذفها من هاتف واتساب. ستظهر أي رسائل جديدة تصل لاحقًا.`,
     deleteConfirmTitle: (name: string) => `حذف محادثة ${name}؟`,
-    deleteConfirmDesc: 'سيتم إزالة المحادثة وسجلها من Gowa-Lite دون حذفها من هاتف واتساب، ولن تظهر مجددًا إلا عند وصول رسالة جديدة.',
+    deleteConfirmDesc: `سيتم إزالة المحادثة وسجلها من ${PRODUCT.nameAr} دون حذفها من هاتف واتساب، ولن تظهر مجددًا إلا عند وصول رسالة جديدة.`,
     archivedToast: 'تمت أرشفة المحادثة',
     unarchivedToast: 'تم إلغاء أرشفة المحادثة',
     pinnedToast: 'تم تثبيت المحادثة',
@@ -596,7 +599,7 @@ const ar = {
     unblockedToast: 'تم إلغاء حظر المحادثة',
     clearedToast: 'تم مسح سجل المحادثة داخل النظام',
     deletedToast: 'تم حذف المحادثة من النظام',
-    composerBlockedBanner: 'هذه المحادثة محظورة داخل Gowa-Lite؛ ألغِ الحظر للتمكن من إرسال الردود.',
+    composerBlockedBanner: `هذه المحادثة محظورة داخل ${PRODUCT.nameAr}؛ ألغِ الحظر للتمكن من إرسال الردود.`,
     unblockAction: 'إلغاء الحظر',
     pinnedBadge: 'مثبتة',
     mutedBadge: 'مكتومة',

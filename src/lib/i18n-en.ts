@@ -1,10 +1,11 @@
 import type {DeviceState} from '@/api/types';
 import {formatNumber} from '@/lib/format';
 import {bootingLabels, type AppTranslations} from '@/lib/i18n';
+import {PRODUCT} from '@/lib/product';
 
 const en: AppTranslations = {
-  appName: 'gowa-lite',
-  appSubtitle: 'Unified WhatsApp Inbox',
+  appName: PRODUCT.nameEn,
+  appSubtitle: PRODUCT.taglineEn,
   booting: bootingLabels.en,
   close: 'Close',
   cancel: 'Cancel',
@@ -84,11 +85,13 @@ const en: AppTranslations = {
     username: 'Username',
     password: 'Password',
     submit: 'Sign In',
+    noAccount: 'No account yet?',
+    startTrial: 'Start free trial',
     incompleteSession: 'Could not complete sign-in due to an incomplete server response. Please refresh the page and try again.',
   },
 
   setup: {
-    title: 'Initial Setup — gowa-lite',
+    title: `Initial Setup — ${PRODUCT.nameEn}`,
     subtitle: 'Create the first administrator account and configure your gowa server connection.',
     adminSection: 'First Administrator Account',
     fullName: 'Full Name',
@@ -572,13 +575,13 @@ const en: AppTranslations = {
     listCreatedToast: 'List created',
     listDeletedToast: 'List deleted',
     blockConfirmTitle: (name: string) => `Block ${name}?`,
-    blockConfirmDesc: 'Sending replies or media to this conversation will be blocked inside Gowa-Lite. You can unblock later from the menu or composer.',
+    blockConfirmDesc: `Sending replies or media to this conversation will be blocked inside ${PRODUCT.nameEn}. You can unblock later from the menu or composer.`,
     unblockConfirmTitle: (name: string) => `Unblock ${name}?`,
-    unblockConfirmDesc: 'Replies to this conversation will be allowed inside Gowa-Lite again.',
+    unblockConfirmDesc: `Replies to this conversation will be allowed inside ${PRODUCT.nameEn} again.`,
     clearConfirmTitle: (name: string) => `Clear chat with ${name}?`,
-    clearConfirmDesc: 'Messages cached in Gowa-Lite up to now will be cleared without deleting them from the WhatsApp phone. New messages will still appear.',
+    clearConfirmDesc: `Messages cached in ${PRODUCT.nameEn} up to now will be cleared without deleting them from the WhatsApp phone. New messages will still appear.`,
     deleteConfirmTitle: (name: string) => `Delete chat with ${name}?`,
-    deleteConfirmDesc: 'This conversation and its local cache will be removed from Gowa-Lite without deleting it on the phone. It will only reappear if a new message arrives.',
+    deleteConfirmDesc: `This conversation and its local cache will be removed from ${PRODUCT.nameEn} without deleting it on the phone. It will only reappear if a new message arrives.`,
     archivedToast: 'Chat archived',
     unarchivedToast: 'Chat unarchived',
     pinnedToast: 'Chat pinned',
@@ -589,11 +592,11 @@ const en: AppTranslations = {
     markedReadToast: 'Marked as read',
     favouriteAddedToast: 'Added to favourites',
     favouriteRemovedToast: 'Removed from favourites',
-    blockedToast: 'Chat blocked in Gowa-Lite',
+    blockedToast: `Chat blocked in ${PRODUCT.nameEn}`,
     unblockedToast: 'Chat unblocked',
-    clearedToast: 'Chat history cleared in Gowa-Lite',
-    deletedToast: 'Chat deleted from Gowa-Lite',
-    composerBlockedBanner: 'This conversation is blocked in Gowa-Lite. Unblock it to send replies.',
+    clearedToast: `Chat history cleared in ${PRODUCT.nameEn}`,
+    deletedToast: `Chat deleted from ${PRODUCT.nameEn}`,
+    composerBlockedBanner: `This conversation is blocked in ${PRODUCT.nameEn}. Unblock it to send replies.`,
     unblockAction: 'Unblock',
     pinnedBadge: 'Pinned',
     mutedBadge: 'Muted',

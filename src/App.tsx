@@ -24,6 +24,7 @@ const loadChatsPage = () => import('@/pages/chats');
 const ChatsPage = lazy(loadChatsPage);
 const DashboardPage = lazy(() => import('@/pages/dashboard'));
 const GroupsPage = lazy(() => import('@/pages/groups'));
+const LandingPage = lazy(() => import('@/pages/landing'));
 const LoginPage = lazy(() => import('@/pages/login'));
 const MiscPage = lazy(() => import('@/pages/misc'));
 const PlatformAdminPage = lazy(() => import('@/pages/platform-admin'));
@@ -92,7 +93,11 @@ export default function App() {
   const setBootState = useAuthStore((s) => s.setBootState);
 
   useEffect(() => {
-    applyThemeToDom('dark');
+    // Public pages (landing/login) default to the system theme; a
+    // signed-in user's saved theme is applied with the boot state.
+    applyThemeToDom(
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    );
     applyLanguageToDom(useAuthStore.getState().language);
     let active = true;
     void getAuthStatus()
@@ -162,8 +167,14 @@ export default function App() {
   } else if (status === 'unauthenticated') {
     content = (
       <Routes>
+        {/* Landing PR4: public landing before login; logged-in
+            users take the authenticated branch below and land in
+            the app, never here. */}
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/welcome" element={<LandingPage />} />
+        <Route path="/signup" element={<LandingPage focusSignup />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   } else {

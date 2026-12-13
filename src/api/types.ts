@@ -11,3 +11,4 @@ export type * from '@/api/contracts/workflow';
 export type * from '@/api/contracts/calls';
 export type * from '@/api/contracts/canned-responses';
 export type * from '@/api/contracts/platform-admin';
+export type * from '@/api/contracts/public';

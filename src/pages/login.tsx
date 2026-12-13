@@ -1,6 +1,6 @@
 import {useState, type FormEvent} from 'react';
 import {Loader2, MessagesSquare} from 'lucide-react';
-import {useNavigate} from 'react-router-dom';
+import {Link, useNavigate} from 'react-router-dom';
 import {getAuthStatus, loginUser} from '@/api/client';
 import {LanguageToggle} from '@/components/language-toggle';
 import {Button} from '@/components/ui/button';
@@ -105,6 +105,12 @@ export default function LoginPage() {
             <span>{t.login.submit}</span>
           </Button>
         </form>
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          {t.login.noAccount}{' '}
+          <Link to="/signup" className="font-semibold text-primary hover:underline">
+            {t.login.startTrial}
+          </Link>
+        </p>
       </div>
     </div>
   );
