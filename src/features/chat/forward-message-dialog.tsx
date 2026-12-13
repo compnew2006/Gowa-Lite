@@ -10,7 +10,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
-import {chatDisplayName, formatJidPhone} from '@/features/chat/display-name';
+import {chatDisplayName, displayPhoneFromJid} from '@/features/chat/display-name';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
 import {forwardPressScope, getPressKey, releasePressKey} from '@/features/chat/send-press-keys';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
@@ -199,7 +199,7 @@ export function ForwardMessageDialog({
               <option value="">{t.chats.forwardSelectChatPlaceholder}</option>
               {recentChats.map((chat) => {
                 const label = chatDisplayName(chat);
-                const phone = formatJidPhone(chat.jid);
+                const phone = displayPhoneFromJid(chat.jid);
                 return (
                   <option key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)} value={chat.jid}>
                     {phone && phone !== label ? `${label} (${phone})` : label}

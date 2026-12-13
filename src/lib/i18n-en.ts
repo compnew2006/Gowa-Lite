@@ -217,6 +217,7 @@ const en: AppTranslations = {
     noAccountsAvailable: 'No accounts available',
     refreshChatsTitle: 'Refresh chats',
     searchChatsPlaceholder: 'Search by name or phone...',
+    unknownContact: 'Unnamed contact',
     mediaOnly: 'Media only',
     chatsCount: (count: number) => `${count} chats`,
     deviceFetchErrorPrefix: (count: number) => `Failed to fetch chats for ${count} account(s):`,

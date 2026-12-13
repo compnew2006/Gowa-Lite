@@ -25,7 +25,7 @@ import {ConnectionBadge} from '@/features/accounts/connection-badge';
 import type {ContextDrawerTab} from '@/features/chat/chat-context-drawer';
 import {shortAccountWidgetLabel} from '@/features/accounts/account-display';
 import {formatSecondaryChatPhone} from '@/features/chat/chat-ui-helpers';
-import {formatJidPhone} from '@/features/chat/display-name';
+import {displayPhoneFromJid} from '@/features/chat/display-name';
 import type {OtherAccountRef} from '@/features/chat/other-accounts';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
@@ -137,7 +137,7 @@ export function MessageViewHeader({
             : t.chats.lifecyclePending
         : t.chats.lifecyclePending;
 
-  const secondaryPhone = formatSecondaryChatPhone(displayName, formatJidPhone(chat.jid));
+  const secondaryPhone = formatSecondaryChatPhone(displayName, displayPhoneFromJid(chat.jid));
 
   // P2-1 presence badge (warning only): other viewers of this chat, never
   // the current user themself. The server sends the full list; filtering

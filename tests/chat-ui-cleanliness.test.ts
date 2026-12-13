@@ -17,6 +17,10 @@ describe('Chats Screen Decluttering & Unread Hygiene', () => {
     assert.equal(formatSecondaryChatPhone('  +966 50 123 4567  ', '+966 50 123 4567'), null);
     assert.equal(formatSecondaryChatPhone('أحمد محمد', '+966 50 123 4567'), '+966 50 123 4567');
     assert.equal(formatSecondaryChatPhone('أحمد محمد', ''), null);
+    // Same number in a different format is still a duplicate (audit §4.3).
+    assert.equal(formatSecondaryChatPhone('+20 101 234 5678', '201012345678'), null);
+    assert.equal(formatSecondaryChatPhone('201012345678', '+20 101 234 5678'), null);
+    assert.equal(formatSecondaryChatPhone('أحمد محمد', '+20 101 234 5678'), '+20 101 234 5678');
   });
 
   it('hides single-account filter dropdown and single-account row labels unless multi-account or filtered', () => {
@@ -67,5 +71,19 @@ describe('Chats Screen Decluttering & Unread Hygiene', () => {
     assert.equal(appShellSource.includes("'99+'"), false);
     assert.equal(appShellSource.includes("to === '/groups'"), true);
     assert.equal(appShellSource.includes('totalGroupsUnread'), true);
+  });
+});
+
+
+describe('chat row identity + bidi (chats-list audit P1-4)', () => {
+  it('uses the LID-safe display phone and bidi-isolates name and time', () => {
+    const rowSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/chat/chat-list-row.tsx'),
+      'utf8',
+    );
+    assert.equal(rowSource.includes('displayPhoneFromJid(chat.jid)'), true);
+    assert.equal(rowSource.includes('formatJidPhone'), false);
+    assert.equal(rowSource.includes('<bdi'), true);
+    assert.equal(rowSource.includes('dir="ltr"'), true);
   });
 });
