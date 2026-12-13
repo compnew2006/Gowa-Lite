@@ -104,4 +104,12 @@ describe('P2-8 composer placeholder at 390px', () => {
     assert.match(composer, /placeholder:text-\[13px\]/);
     assert.match(composer, /sm:placeholder:text-sm/);
   });
+
+  it('offline placeholder is short enough for the 390px input', () => {
+    // The offline banner above the composer already explains the
+    // state in full; the placeholder only needs the short form or
+    // it clips at 390px (EN especially).
+    assert.match(read('src/lib/i18n.ts'), /accountCurrentlyOffline: 'الحساب غير متصل',/);
+    assert.match(read('src/lib/i18n-en.ts'), /accountCurrentlyOffline: 'Account offline',/);
+  });
 });
