@@ -5,6 +5,7 @@ import {
   landingCopy,
   pickLocalized,
   planFeatureLines,
+  planLimitLines,
   planPriceLabel,
   signupErrorMessage,
   trialLimitLines,
@@ -36,7 +37,45 @@ describe('landing (PR4)', () => {
       {enabled: true, duration_days: 14, max_devices: 1, max_users: 0, storage_quota_bytes: 0, disk_quota_bytes: 0},
       'en',
     );
-    assert.deepEqual(lines, ['WhatsApp numbers: 1', 'Users: Unlimited', 'Media storage: Unlimited']);
+    assert.deepEqual(lines, ['WhatsApp numbers: 1', 'Users: Unlimited', 'Media storage: Unlimited', 'Disk space: Unlimited']);
+    const withDisk = trialLimitLines(
+      {enabled: true, duration_days: 14, max_devices: 1, max_users: 3, storage_quota_bytes: 1073741824, disk_quota_bytes: 2147483648},
+      'ar',
+    );
+    assert.ok(withDisk.some((l) => l.includes('مساحة قرص') && l.includes('2')), withDisk.join(' | '));
+  });
+
+  it('plan cards show separate disk quota and plan duration', () => {
+    const lines = planLimitLines({...plan, disk_quota_bytes: 2147483648, duration_days: 61}, 'en');
+    assert.ok(lines.includes('Disk space: 2 GB'), lines.join(' | '));
+    assert.ok(lines.includes('Plan duration: 61 days'), lines.join(' | '));
+    const ar = planLimitLines({...plan, disk_quota_bytes: 2147483648, duration_days: 61}, 'ar');
+    assert.ok(ar.some((l) => l.startsWith('مساحة قرص:')), ar.join(' | '));
+    assert.ok(ar.some((l) => l.startsWith('مدة الخطة: 61')), ar.join(' | '));
+    // Duration 0 = not set: no duration claim; disk 0 = unlimited.
+    const unset = planLimitLines({...plan, disk_quota_bytes: 0, duration_days: 0}, 'en');
+    assert.ok(unset.includes('Disk space: Unlimited'), unset.join(' | '));
+    assert.ok(!unset.some((l) => l.startsWith('Plan duration')), unset.join(' | '));
+  });
+
+  it('copy does not promise assignment or timely replies', () => {
+    for (const lang of ['ar', 'en'] as const) {
+      const c = landingCopy[lang];
+      const all = [c.heroSub, c.solutionSub, ...c.features.map((f) => f.body)].join(' ');
+      assert.ok(!/answered on time|في وقته|until the customer is answered|لحد ما العميل ياخد رده/.test(all), all);
+    }
+    assert.match(landingCopy.en.solutionSub, /does not guarantee a reply or its timing/);
+    assert.match(landingCopy.en.features[1].body, /auto-claim.*assign permission.*account restriction/);
+    assert.match(landingCopy.ar.features[1].body, /صلاحية التعيين/);
+  });
+
+  it('short password gets localized custom validation, no native bubble', () => {
+    const page = readFileSync(new URL('../src/pages/landing.tsx', import.meta.url), 'utf8');
+    assert.match(page, /<form[^>]*noValidate/);
+    assert.match(page, /password\.length < 8/);
+    assert.match(page, /copy\.passwordTooShort/);
+    assert.match(landingCopy.ar.passwordTooShort, /٨ أحرف/);
+    assert.match(landingCopy.en.passwordTooShort, /at least 8 characters/);
   });
 
   it('signup errors map AR/EN for the spec codes', () => {

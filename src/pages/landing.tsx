@@ -149,6 +149,18 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
 
   const handleSignup = async (event: FormEvent) => {
     event.preventDefault();
+    // Custom localized validation (form is noValidate): the native
+    // browser bubble speaks the browser's language, not the UI's.
+    if (password.length < 8) {
+      setError(copy.passwordTooShort);
+      document.getElementById('signup-password')?.focus();
+      return;
+    }
+    if (!tenantName.trim() || !/^[A-Za-z0-9._-]{3,32}$/.test(username.trim()) ||
+        (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) {
+      setError(signupErrorMessage('VALIDATION_ERROR', lang));
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
@@ -363,7 +375,7 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
                 {copy.trialDisabled}
               </p>
             ) : (
-              <form onSubmit={handleSignup} className="mt-5 flex flex-col gap-4">
+              <form onSubmit={handleSignup} noValidate className="mt-5 flex flex-col gap-4">
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="signup-tenant">{copy.tenantName}</Label>
                   <Input
