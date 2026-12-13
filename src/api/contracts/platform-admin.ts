@@ -15,6 +15,21 @@ export interface PlatformPlan {
   // 0 = unlimited, same convention as the other limits.
   disk_quota_bytes: number;
   duration_days: number;
+  // Landing display fields (gowa-unified migration 016, spec D-L3).
+  // price_amount is integer minor units (14900 = 149.00);
+  // price_period is 'month' | 'year' | 'once' | '' (unset).
+  // is_trial marks a per-signup trial snapshot row — hidden from
+  // the plan list by default, never a sellable plan.
+  name_ar: string;
+  name_en: string;
+  features_ar: string;
+  features_en: string;
+  price_amount: number;
+  price_currency: string;
+  price_period: string;
+  visible_on_landing: boolean;
+  sort_order: number;
+  is_trial: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -26,7 +41,38 @@ export interface PlatformPlanPayload {
   storage_quota_bytes: number;
   disk_quota_bytes: number;
   duration_days: number;
+  // Display fields are pointer-merge on PUT server-side: an omitted
+  // field preserves the stored value, an explicit value (even ''
+  // or 0) sets/clears it. The admin form always sends them all.
+  // is_trial is deliberately absent: the UI never flips it, so a
+  // trial snapshot stays a snapshot when edited.
+  name_ar: string;
+  name_en: string;
+  features_ar: string;
+  features_en: string;
+  price_amount: number;
+  price_currency: string;
+  price_period: string;
+  visible_on_landing: boolean;
+  sort_order: number;
 }
+
+// Platform trial terms (spec D-L4): one settings row, super-admin
+// only. Changes affect NEW trials only — existing trial tenants
+// keep the snapshot plan they signed up with. Quota 0 = unlimited.
+export interface PlatformTrialSettings {
+  enabled: boolean;
+  duration_days: number;
+  max_devices: number;
+  max_users: number;
+  storage_quota_bytes: number;
+  disk_quota_bytes: number;
+  updated_at: string;
+}
+
+// Trial-settings PUT is pointer-merge too; the form sends every
+// field so nothing is silently preserved by accident.
+export type PlatformTrialSettingsPayload = Omit<PlatformTrialSettings, 'updated_at'>;
 
 export interface PlatformTenant {
   id: string;

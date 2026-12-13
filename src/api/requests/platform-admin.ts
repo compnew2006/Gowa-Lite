@@ -4,6 +4,8 @@ import type {
   PlatformPlanPayload,
   PlatformTenant,
   PlatformTenantPayload,
+  PlatformTrialSettings,
+  PlatformTrialSettingsPayload,
 } from '@/api/contracts/platform-admin';
 
 // /api/admin/* answers raw JSON (no {code, results} envelope), so
@@ -20,11 +22,12 @@ export async function createPlatformPlan(payload: PlatformPlanPayload): Promise<
   return res.data;
 }
 
-// Plan update is FULL-REPLACE server-side: every field in the
-// payload overwrites the stored one, so omitting disk_quota_bytes
-// would reset it to 0 (unlimited). Callers must send the plan's
-// current values for fields they are not changing — the payload
-// type makes all fields required so this cannot be forgotten.
+// Plan update: name + limits are FULL-REPLACE server-side, so
+// omitting disk_quota_bytes would reset it to 0 (unlimited) —
+// callers must send current values for fields they are not
+// changing. The landing display fields are pointer-merge (omitted
+// = preserved), but the payload type still makes every field
+// required so a clear/set is always explicit, never accidental.
 export async function updatePlatformPlan(
   id: string,
   payload: PlatformPlanPayload,
@@ -74,4 +77,16 @@ export async function setPlatformTenantExpiry(
 
 export async function deletePlatformTenant(id: string): Promise<void> {
   await http.delete(`/admin/tenants/${id}`);
+}
+
+export async function getPlatformTrialSettings(): Promise<PlatformTrialSettings> {
+  const res = await http.get<PlatformTrialSettings>('/admin/trial-settings');
+  return res.data;
+}
+
+export async function updatePlatformTrialSettings(
+  payload: PlatformTrialSettingsPayload,
+): Promise<PlatformTrialSettings> {
+  const res = await http.put<PlatformTrialSettings>('/admin/trial-settings', payload);
+  return res.data;
 }

@@ -1,6 +1,6 @@
-import {useState, type FormEvent} from 'react';
+import {useEffect, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Building2, Loader2, LogOut, Pencil, Plus, ShieldCheck, Trash2} from 'lucide-react';
+import {Building2, Loader2, LogOut, Pencil, Plus, ShieldCheck, Sparkles, Trash2} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {
@@ -9,11 +9,13 @@ import {
   createPlatformTenant,
   deletePlatformPlan,
   deletePlatformTenant,
+  getPlatformTrialSettings,
   listPlatformPlans,
   listPlatformTenants,
   logoutUser,
   setPlatformTenantExpiry,
   updatePlatformPlan,
+  updatePlatformTrialSettings,
 } from '@/api/client';
 import type {PlatformPlan, PlatformTenant} from '@/api/types';
 import {Button} from '@/components/ui/button';
@@ -21,6 +23,7 @@ import {DatePicker} from '@/components/ui/date-picker';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Skeleton} from '@/components/ui/skeleton';
+import {Switch} from '@/components/ui/switch';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
@@ -36,6 +39,9 @@ import {useAuthStore} from '@/stores/auth';
 const selectClass =
   'h-9 rounded-lg border border-input bg-card px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring';
 
+const textareaClass =
+  'w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring';
+
 function formatBytes(bytes: number, unlimited: string): string {
   if (bytes === 0) return unlimited;
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -48,6 +54,13 @@ function formatBytes(bytes: number, unlimited: string): string {
   return `${Number.isInteger(value) ? value : value.toFixed(1)} ${units[unit]}`;
 }
 
+// price_amount is integer minor units (14900 = 149.00); 0 = no
+// price shown on the landing page.
+function formatPriceAmount(minor: number): string {
+  const major = minor / 100;
+  return Number.isInteger(major) ? String(major) : major.toFixed(2);
+}
+
 interface PlanFormState {
   id: string | null;
   name: string;
@@ -56,6 +69,17 @@ interface PlanFormState {
   storageQuotaBytes: string;
   diskQuotaBytes: string;
   durationDays: string;
+  // Landing display fields (spec D-L3). price is edited in major
+  // units (149.50) and converted to minor units on save.
+  nameAr: string;
+  nameEn: string;
+  featuresAr: string;
+  featuresEn: string;
+  price: string;
+  priceCurrency: string;
+  pricePeriod: string;
+  visibleOnLanding: boolean;
+  sortOrder: string;
 }
 
 const emptyPlanForm: PlanFormState = {
@@ -66,7 +90,25 @@ const emptyPlanForm: PlanFormState = {
   storageQuotaBytes: '0',
   diskQuotaBytes: '0',
   durationDays: '0',
+  nameAr: '',
+  nameEn: '',
+  featuresAr: '',
+  featuresEn: '',
+  price: '0',
+  priceCurrency: '',
+  pricePeriod: '',
+  visibleOnLanding: false,
+  sortOrder: '0',
 };
+
+interface TrialFormState {
+  enabled: boolean;
+  durationDays: string;
+  maxDevices: string;
+  maxUsers: string;
+  storageQuotaBytes: string;
+  diskQuotaBytes: string;
+}
 
 export default function PlatformAdminPage() {
   const {t} = useI18n();
@@ -99,16 +141,47 @@ export default function PlatformAdminPage() {
   const [adminUsername, setAdminUsername] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [expiryDrafts, setExpiryDrafts] = useState<Record<string, string>>({});
+  const [showTrialSnapshots, setShowTrialSnapshots] = useState(false);
+  const [trialForm, setTrialForm] = useState<TrialFormState | null>(null);
 
   const plansQuery = useQuery({queryKey: ['platform-plans'], queryFn: listPlatformPlans});
+  const trialQuery = useQuery({
+    queryKey: ['platform-trial-settings'],
+    queryFn: getPlatformTrialSettings,
+  });
   const tenantsQuery = useQuery({
     queryKey: ['platform-tenants'],
     queryFn: listPlatformTenants,
   });
   const plans = plansQuery.data ?? [];
   const tenants = tenantsQuery.data ?? [];
+  // Trial snapshot rows (one per signup, spec D-L8) are not sellable
+  // plans: hidden from the plan list and the tenant plan pickers
+  // unless the admin explicitly shows them to inspect/edit one.
+  const sellablePlans = plans.filter((plan) => !plan.is_trial);
+  const trialSnapshotCount = plans.length - sellablePlans.length;
+  const visiblePlans = (showTrialSnapshots ? plans : sellablePlans)
+    .slice()
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
   const isLoading = plansQuery.isPending || tenantsQuery.isPending;
   const loadError = plansQuery.error ?? tenantsQuery.error;
+
+  // Seed the trial form once from the server; after that the draft
+  // is the admin's until saved (a background refetch must not
+  // clobber typing).
+  useEffect(() => {
+    if (trialQuery.data && trialForm === null) {
+      const ts = trialQuery.data;
+      setTrialForm({
+        enabled: ts.enabled,
+        durationDays: String(ts.duration_days),
+        maxDevices: String(ts.max_devices),
+        maxUsers: String(ts.max_users),
+        storageQuotaBytes: String(ts.storage_quota_bytes),
+        diskQuotaBytes: String(ts.disk_quota_bytes),
+      });
+    }
+  }, [trialQuery.data, trialForm]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({queryKey: ['platform-plans']});
@@ -122,8 +195,12 @@ export default function PlatformAdminPage() {
 
   const savePlan = useMutation({
     mutationFn: (form: PlanFormState) => {
-      // Full-replace update: send every field, including the current
-      // disk_quota_bytes, or the server resets omitted fields to 0.
+      // Name + limits are full-replace server-side: send every one,
+      // including the current disk_quota_bytes, or omitted limits
+      // reset to 0 (unlimited). Display fields are pointer-merge,
+      // but the form sends them all explicitly so clearing a field
+      // really clears it. is_trial is never sent — editing a trial
+      // snapshot must not flip it into a sellable plan.
       const payload = {
         name: form.name.trim(),
         max_devices: Number(form.maxDevices) || 0,
@@ -131,6 +208,15 @@ export default function PlatformAdminPage() {
         storage_quota_bytes: Number(form.storageQuotaBytes) || 0,
         disk_quota_bytes: Number(form.diskQuotaBytes) || 0,
         duration_days: Number(form.durationDays) || 0,
+        name_ar: form.nameAr.trim(),
+        name_en: form.nameEn.trim(),
+        features_ar: form.featuresAr.trim(),
+        features_en: form.featuresEn.trim(),
+        price_amount: Math.round((Number(form.price) || 0) * 100),
+        price_currency: form.priceCurrency.trim().toUpperCase(),
+        price_period: form.pricePeriod,
+        visible_on_landing: form.visibleOnLanding,
+        sort_order: Number(form.sortOrder) || 0,
       };
       return form.id ? updatePlatformPlan(form.id, payload) : createPlatformPlan(payload);
     },
@@ -150,11 +236,37 @@ export default function PlatformAdminPage() {
     onError,
   });
 
+  const saveTrial = useMutation({
+    mutationFn: (form: TrialFormState) =>
+      // Pointer-merge PUT: send every field explicitly.
+      updatePlatformTrialSettings({
+        enabled: form.enabled,
+        duration_days: Number(form.durationDays) || 0,
+        max_devices: Number(form.maxDevices) || 0,
+        max_users: Number(form.maxUsers) || 0,
+        storage_quota_bytes: Number(form.storageQuotaBytes) || 0,
+        disk_quota_bytes: Number(form.diskQuotaBytes) || 0,
+      }),
+    onSuccess: (ts) => {
+      setTrialForm({
+        enabled: ts.enabled,
+        durationDays: String(ts.duration_days),
+        maxDevices: String(ts.max_devices),
+        maxUsers: String(ts.max_users),
+        storageQuotaBytes: String(ts.storage_quota_bytes),
+        diskQuotaBytes: String(ts.disk_quota_bytes),
+      });
+      void queryClient.invalidateQueries({queryKey: ['platform-trial-settings']});
+      toast.success(t.platformAdmin.savedToast);
+    },
+    onError,
+  });
+
   const saveTenant = useMutation({
     mutationFn: () =>
       createPlatformTenant({
         name: tenantName.trim(),
-        plan_id: tenantPlanId || plans[0]?.id || '',
+        plan_id: tenantPlanId || sellablePlans[0]?.id || '',
         expires_at: tenantExpiry ? `${tenantExpiry}T00:00:00Z` : null,
         ...(adminUsername.trim()
           ? {
@@ -208,6 +320,15 @@ export default function PlatformAdminPage() {
       storageQuotaBytes: String(plan.storage_quota_bytes),
       diskQuotaBytes: String(plan.disk_quota_bytes),
       durationDays: String(plan.duration_days),
+      nameAr: plan.name_ar ?? '',
+      nameEn: plan.name_en ?? '',
+      featuresAr: plan.features_ar ?? '',
+      featuresEn: plan.features_en ?? '',
+      price: formatPriceAmount(plan.price_amount ?? 0),
+      priceCurrency: plan.price_currency ?? '',
+      pricePeriod: plan.price_period ?? '',
+      visibleOnLanding: plan.visible_on_landing ?? false,
+      sortOrder: String(plan.sort_order ?? 0),
     });
 
   const handlePlanSubmit = (event: FormEvent) => {
@@ -219,6 +340,14 @@ export default function PlatformAdminPage() {
     event.preventDefault();
     saveTenant.mutate();
   };
+
+  const handleTrialSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (trialForm) saveTrial.mutate(trialForm);
+  };
+
+  const trialDurationInvalid =
+    trialForm !== null && trialForm.enabled && (Number(trialForm.durationDays) || 0) < 1;
 
   const planNumberField = (
     id: string,
@@ -308,11 +437,11 @@ export default function PlatformAdminPage() {
                 <select
                   id="tenant-plan"
                   className={selectClass}
-                  value={tenantPlanId || plans[0]?.id || ''}
+                  value={tenantPlanId || sellablePlans[0]?.id || ''}
                   onChange={(e) => setTenantPlanId(e.target.value)}
                   required
                 >
-                  {plans.map((plan) => (
+                  {sellablePlans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
                       {plan.name}
                     </option>
@@ -398,11 +527,15 @@ export default function PlatformAdminPage() {
                     value={tenant.plan_id}
                     onChange={(e) => assignPlan.mutate({tenant, planId: e.target.value})}
                   >
-                    {plans.map((plan) => (
-                      <option key={plan.id} value={plan.id}>
-                        {plan.name}
-                      </option>
-                    ))}
+                    {plans
+                      .filter((plan) => !plan.is_trial || plan.id === tenant.plan_id)
+                      .map((plan) => (
+                        <option key={plan.id} value={plan.id}>
+                          {plan.is_trial
+                            ? `${plan.name} (${t.platformAdmin.trialSnapshotBadge})`
+                            : plan.name}
+                        </option>
+                      ))}
                   </select>
                 </label>
                 {/* Not a <label>: the picker trigger is a button, and a
@@ -460,6 +593,19 @@ export default function PlatformAdminPage() {
       <section aria-label={t.platformAdmin.plans} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-foreground">{t.platformAdmin.plans}</h2>
+          {trialSnapshotCount > 0 && (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Switch
+                id="show-trial-snapshots"
+                checked={showTrialSnapshots}
+                onCheckedChange={setShowTrialSnapshots}
+                ariaLabel={t.platformAdmin.showTrialSnapshots(trialSnapshotCount)}
+              />
+              <Label htmlFor="show-trial-snapshots">
+                {t.platformAdmin.showTrialSnapshots(trialSnapshotCount)}
+              </Label>
+            </span>
+          )}
           <Button size="sm" onClick={() => setPlanForm({...emptyPlanForm})}>
             <Plus className="size-4" />
             <span>{t.platformAdmin.addPlan}</span>
@@ -505,6 +651,125 @@ export default function PlatformAdminPage() {
                 setPlanForm({...planForm, durationDays: v}),
               )}
             </div>
+            <div className="flex flex-col gap-3 border-t border-border pt-3">
+              <p className="text-sm font-semibold text-foreground">
+                {t.platformAdmin.landingSection}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-name-ar">{t.platformAdmin.planNameAr}</Label>
+                  <Input
+                    id="plan-name-ar"
+                    value={planForm.nameAr}
+                    onChange={(e) => setPlanForm({...planForm, nameAr: e.target.value})}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-name-en">{t.platformAdmin.planNameEn}</Label>
+                  <Input
+                    id="plan-name-en"
+                    dir="ltr"
+                    value={planForm.nameEn}
+                    onChange={(e) => setPlanForm({...planForm, nameEn: e.target.value})}
+                  />
+                </div>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {t.platformAdmin.planNameInternalHint}
+              </span>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-features-ar">{t.platformAdmin.featuresAr}</Label>
+                  <textarea
+                    id="plan-features-ar"
+                    rows={3}
+                    value={planForm.featuresAr}
+                    onChange={(e) => setPlanForm({...planForm, featuresAr: e.target.value})}
+                    className={textareaClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-features-en">{t.platformAdmin.featuresEn}</Label>
+                  <textarea
+                    id="plan-features-en"
+                    rows={3}
+                    dir="ltr"
+                    value={planForm.featuresEn}
+                    onChange={(e) => setPlanForm({...planForm, featuresEn: e.target.value})}
+                    className={textareaClass}
+                  />
+                </div>
+              </div>
+              <span className="text-xs text-muted-foreground">{t.platformAdmin.featuresHint}</span>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-price">{t.platformAdmin.price}</Label>
+                  <Input
+                    id="plan-price"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    dir="ltr"
+                    value={planForm.price}
+                    onChange={(e) => setPlanForm({...planForm, price: e.target.value})}
+                  />
+                  <span className="text-xs text-muted-foreground">{t.platformAdmin.priceHint}</span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-price-currency">{t.platformAdmin.priceCurrency}</Label>
+                  <Input
+                    id="plan-price-currency"
+                    dir="ltr"
+                    maxLength={16}
+                    placeholder="SAR"
+                    value={planForm.priceCurrency}
+                    onChange={(e) => setPlanForm({...planForm, priceCurrency: e.target.value})}
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {t.platformAdmin.priceCurrencyHint}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="plan-price-period">{t.platformAdmin.pricePeriod}</Label>
+                  <select
+                    id="plan-price-period"
+                    className={selectClass}
+                    value={planForm.pricePeriod}
+                    onChange={(e) => setPlanForm({...planForm, pricePeriod: e.target.value})}
+                  >
+                    <option value="">{t.platformAdmin.pricePeriodNone}</option>
+                    <option value="month">{t.platformAdmin.pricePeriodMonth}</option>
+                    <option value="year">{t.platformAdmin.pricePeriodYear}</option>
+                    <option value="once">{t.platformAdmin.pricePeriodOnce}</option>
+                  </select>
+                </div>
+                {planNumberField(
+                  'plan-sort-order',
+                  t.platformAdmin.sortOrder,
+                  planForm.sortOrder,
+                  (v) => setPlanForm({...planForm, sortOrder: v}),
+                  t.platformAdmin.sortOrderHint,
+                )}
+                <div className="flex items-center gap-3 sm:col-span-2">
+                  <Switch
+                    id="plan-visible-on-landing"
+                    checked={planForm.visibleOnLanding}
+                    onCheckedChange={(checked) =>
+                      setPlanForm({...planForm, visibleOnLanding: checked})
+                    }
+                    ariaLabel={t.platformAdmin.visibleOnLanding}
+                  />
+                  <span className="flex flex-col">
+                    <Label htmlFor="plan-visible-on-landing">
+                      {t.platformAdmin.visibleOnLanding}
+                    </Label>
+                    <span className="text-xs text-muted-foreground">
+                      {t.platformAdmin.visibleOnLandingHint}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
             <div className="flex gap-2">
               <Button type="submit" size="sm" disabled={savePlan.isPending}>
                 {savePlan.isPending && <Loader2 className="size-4 animate-spin" />}
@@ -519,20 +784,32 @@ export default function PlatformAdminPage() {
 
         {isLoading ? (
           <Skeleton className="h-24 w-full" />
-        ) : plans.length === 0 ? (
+        ) : visiblePlans.length === 0 ? (
           <p className="rounded-xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
             {t.platformAdmin.emptyPlans}
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
-            {plans.map((plan) => (
+            {visiblePlans.map((plan) => (
               <li
                 key={plan.id}
                 className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-foreground">
-                    {plan.name}
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {plan.name}
+                    </span>
+                    {plan.is_trial && (
+                      <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                        {t.platformAdmin.trialSnapshotBadge}
+                      </span>
+                    )}
+                    {plan.visible_on_landing && (
+                      <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                        {t.platformAdmin.onLandingBadge}
+                      </span>
+                    )}
                   </span>
                   <span className="block text-xs text-muted-foreground">
                     {t.platformAdmin.maxDevices}:{' '}
@@ -549,6 +826,19 @@ export default function PlatformAdminPage() {
                     <bdi dir="ltr" className="tabular-nums">
                       {formatBytes(plan.disk_quota_bytes, t.platformAdmin.unlimited)}
                     </bdi>
+                    {(plan.price_amount ?? 0) > 0 && (
+                      <>
+                        {' · '}
+                        {t.platformAdmin.price}:{' '}
+                        <bdi dir="ltr" className="tabular-nums">
+                          {formatPriceAmount(plan.price_amount)}
+                          {plan.price_currency ? ` ${plan.price_currency}` : ''}
+                        </bdi>
+                        {plan.price_period === 'month' && ` ${t.platformAdmin.pricePeriodMonth}`}
+                        {plan.price_period === 'year' && ` ${t.platformAdmin.pricePeriodYear}`}
+                        {plan.price_period === 'once' && ` ${t.platformAdmin.pricePeriodOnce}`}
+                      </>
+                    )}
                   </span>
                 </span>
                 <Button
@@ -576,6 +866,100 @@ export default function PlatformAdminPage() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      {/* Trial settings (spec D-L4): terms for NEW trial signups. */}
+      <section aria-label={t.platformAdmin.trialSettings} className="flex flex-col gap-3">
+        <h2 className="flex items-center gap-2 text-base font-bold text-foreground">
+          <Sparkles className="size-4" />
+          {t.platformAdmin.trialSettings}
+        </h2>
+        <p className="text-xs text-muted-foreground">{t.platformAdmin.trialSettingsHint}</p>
+
+        {trialQuery.isPending ? (
+          <Skeleton className="h-24 w-full" />
+        ) : trialQuery.error || !trialForm ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <span>{t.platformAdmin.trialLoadError}</span>
+            <Button variant="outline" size="sm" onClick={() => void trialQuery.refetch()}>
+              {t.retry}
+            </Button>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleTrialSubmit}
+            className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+          >
+            <div className="flex items-center gap-3">
+              <Switch
+                id="trial-enabled"
+                checked={trialForm.enabled}
+                onCheckedChange={(checked) => setTrialForm({...trialForm, enabled: checked})}
+                ariaLabel={t.platformAdmin.trialEnabled}
+              />
+              <span className="flex flex-col">
+                <Label htmlFor="trial-enabled">{t.platformAdmin.trialEnabled}</Label>
+                <span className="text-xs text-muted-foreground">
+                  {t.platformAdmin.trialEnabledHint}
+                </span>
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {planNumberField(
+                'trial-duration-days',
+                t.platformAdmin.trialDurationDays,
+                trialForm.durationDays,
+                (v) => setTrialForm({...trialForm, durationDays: v}),
+                t.platformAdmin.trialDurationHint,
+              )}
+              {planNumberField(
+                'trial-max-devices',
+                t.platformAdmin.trialMaxDevices,
+                trialForm.maxDevices,
+                (v) => setTrialForm({...trialForm, maxDevices: v}),
+                t.platformAdmin.zeroUnlimited,
+              )}
+              {planNumberField(
+                'trial-max-users',
+                t.platformAdmin.trialMaxUsers,
+                trialForm.maxUsers,
+                (v) => setTrialForm({...trialForm, maxUsers: v}),
+                t.platformAdmin.zeroUnlimited,
+              )}
+              {planNumberField(
+                'trial-storage-quota',
+                t.platformAdmin.trialStorageQuota,
+                trialForm.storageQuotaBytes,
+                (v) => setTrialForm({...trialForm, storageQuotaBytes: v}),
+                Number(trialForm.storageQuotaBytes) > 0
+                  ? `= ${formatBytes(Number(trialForm.storageQuotaBytes), t.platformAdmin.unlimited)} · ${t.platformAdmin.zeroUnlimited}`
+                  : t.platformAdmin.zeroUnlimited,
+              )}
+              {planNumberField(
+                'trial-disk-quota',
+                t.platformAdmin.trialDiskQuota,
+                trialForm.diskQuotaBytes,
+                (v) => setTrialForm({...trialForm, diskQuotaBytes: v}),
+                Number(trialForm.diskQuotaBytes) > 0
+                  ? `= ${formatBytes(Number(trialForm.diskQuotaBytes), t.platformAdmin.unlimited)} · ${t.platformAdmin.zeroUnlimited}`
+                  : t.platformAdmin.zeroUnlimited,
+              )}
+            </div>
+            {trialDurationInvalid && (
+              <p className="text-sm text-destructive">{t.platformAdmin.trialDurationInvalid}</p>
+            )}
+            <div className="flex gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={saveTrial.isPending || trialDurationInvalid}
+              >
+                {saveTrial.isPending && <Loader2 className="size-4 animate-spin" />}
+                <span>{t.save}</span>
+              </Button>
+            </div>
+          </form>
         )}
       </section>
     </div>
