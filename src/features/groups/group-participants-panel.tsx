@@ -7,8 +7,23 @@ import type {GroupParticipantsResult, ParticipantRequestEntry} from '@/api/types
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {parseParticipantsList} from '@/lib/participants';
+import {chatDisplayName, formatPhoneDisplay} from '@/features/chat/display-name';
 
 export type GroupParticipantAction = 'add' | 'remove' | 'promote' | 'demote';
+
+// A stored display name that is a full JID is not a name (wasla PR #99
+// retest): fall back to the known phone, then the unnamed label. The raw
+// JID still shows once, in the mono line under the name.
+function memberLabel(
+  member: {jid: string; display_name?: string | null; phone_number?: string | null},
+  unnamed: string,
+): string {
+  return (
+    chatDisplayName({jid: member.jid, name: member.display_name}) ||
+    formatPhoneDisplay(member.phone_number) ||
+    unnamed
+  );
+}
 
 // Phase 6.3: participants tab moved verbatim from
 // src/features/groups/group-workspace-panel.tsx. The panel keeps the
@@ -141,13 +156,13 @@ export function GroupParticipantsPanel({
                       deviceId={deviceId}
                       connectionId={connectionId}
                       jid={member.jid}
-                      name={member.display_name || member.phone_number || member.jid}
+                      name={memberLabel(member, t.chats.unknownContact)}
                       sizeClass="size-8"
                       textClass="text-xs"
                     />
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">
-                        {member.display_name || member.phone_number || member.jid}
+                        {memberLabel(member, t.chats.unknownContact)}
                       </p>
                       <p
                         className="truncate font-mono text-[11px] text-muted-foreground"
@@ -220,7 +235,7 @@ export function GroupParticipantsPanel({
               >
                 <div className="min-w-0">
                   <p className="truncate font-medium text-foreground">
-                    {req.display_name || req.phone_number || req.jid}
+                    {memberLabel(req, t.chats.unknownContact)}
                   </p>
                   <p className="font-mono text-[11px] text-muted-foreground" dir="ltr">
                     {req.jid}

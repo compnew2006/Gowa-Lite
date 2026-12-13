@@ -146,6 +146,7 @@ export function ForwardMessageDialog({
       onOpenChange={onOpenChange}
       title={t.chats.forwardTitle}
       description={t.chats.forwardDesc}
+      className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {previewText && (
@@ -181,46 +182,58 @@ export function ForwardMessageDialog({
 
         {recentChats.length > 0 && (
           <div className="space-y-1.5">
-            <Label htmlFor="forward-recent-chat">{t.chats.forwardRecentChatsLabel}</Label>
-            <select
-              id="forward-recent-chat"
-              value={selectedRecentJid}
-              onChange={(event) => {
-                const jid = event.target.value;
-                setSelectedRecentJid(jid);
-                if (jid) {
-                  const picked = recentChats.find((chat) => chat.jid === jid);
-                  setRecipient(
-                    picked
-                      ? displayPhoneFromJid(picked.jid) ||
-                          chatDisplayName(picked, t.chats.unknownContact)
-                      : '',
-                  );
-                  if (error) setError(null);
-                }
-              }}
-              disabled={forwardMutation.isPending}
-              className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            <Label id="forward-recent-chat-label">{t.chats.forwardRecentChatsLabel}</Label>
+            {/* A native <select> clips the closed value at 390px — the
+                unnamed label plus its labelled identifier never fits one
+                line. Wrapping radio rows show the label and the
+                identifier in full at any width (wasla PR #99 retest). */}
+            <div
+              role="radiogroup"
+              aria-labelledby="forward-recent-chat-label"
+              className="max-h-56 space-y-1.5 overflow-y-auto pe-0.5"
             >
-              <option value="">{t.chats.forwardSelectChatPlaceholder}</option>
               {recentChats.map((chat) => {
                 const label = chatDisplayName(chat, t.chats.unknownContact);
                 const phone = displayPhoneFromJid(chat.jid);
-                // No phone (@lid): the identifier appears once, under
-                // its Chat ID label, so unnamed chats stay tellable
-                // apart — never as the name or a phone number.
-                const suffix = phone
-                  ? phone !== label
-                    ? ` (${phone})`
-                    : ''
-                  : ` (${t.chats.contactJidLabel}: ${formatJidPhone(chat.jid)})`;
+                const selected = selectedRecentJid === chat.jid;
                 return (
-                  <option key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)} value={chat.jid}>
-                    {`${label}${suffix}`}
-                  </option>
+                  <button
+                    key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={forwardMutation.isPending}
+                    onClick={() => {
+                      setSelectedRecentJid(chat.jid);
+                      setRecipient(phone || label);
+                      if (error) setError(null);
+                    }}
+                    className={`block w-full rounded-lg border px-3 py-2 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 ${
+                      selected
+                        ? 'border-primary bg-primary/5 text-foreground'
+                        : 'border-input bg-background text-foreground hover:bg-muted/50'
+                    }`}
+                  >
+                    <bdi className="block break-words font-medium">{label}</bdi>
+                    {phone ? (
+                      phone !== label && (
+                        <span dir="ltr" className="block break-all text-xs text-muted-foreground">
+                          {phone}
+                        </span>
+                      )
+                    ) : (
+                      // No phone (@lid): the identifier appears once,
+                      // under its Chat ID label, so unnamed chats stay
+                      // tellable apart — never as the name or a phone.
+                      <span className="block break-all text-xs text-muted-foreground">
+                        {t.chats.contactJidLabel}:{' '}
+                        <bdi dir="ltr">{formatJidPhone(chat.jid)}</bdi>
+                      </span>
+                    )}
+                  </button>
                 );
               })}
-            </select>
+            </div>
           </div>
         )}
 

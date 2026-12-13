@@ -142,4 +142,56 @@ describe('chatDisplayName identity fallback (chats-list audit P1-4)', () => {
       '+966 50 000 0001',
     );
   });
+
+  it('treats a stored name that is a full JID as implausible (PR #99 retest)', () => {
+    // @lid: unnamed label, never the raw JID, on chat and sender alike.
+    for (const unnamed of ['عميل بدون اسم', 'Unnamed contact']) {
+      assert.equal(
+        chatDisplayName({jid: '123456789012345@lid', name: '123456789012345@lid'}, unnamed),
+        unnamed,
+      );
+      assert.equal(
+        senderDisplayName(
+          {sender_jid: '123456789012345@lid', sender_display_name: '123456789012345@lid'},
+          unnamed,
+        ),
+        unnamed,
+      );
+    }
+    // Phone JID stored as the name: normalized phone, once.
+    assert.equal(
+      chatDisplayName(
+        {jid: '966500000001@s.whatsapp.net', name: '966500000001@s.whatsapp.net'},
+        'Unnamed contact',
+      ),
+      '+966 50 000 0001',
+    );
+    assert.equal(
+      senderDisplayName(
+        {sender_jid: '201012345678@c.us', sender_display_name: '201012345678@c.us'},
+        'Unnamed contact',
+      ),
+      '+20 101 234 5678',
+    );
+    // Any other server, a device-suffixed JID, and a JID that is not the
+    // chat's own are all identifiers, not names.
+    for (const name of [
+      '120363000000000000@g.us',
+      '123456789@newsletter',
+      '966500000001:7@s.whatsapp.net',
+      ' 123456789012345@LID ',
+      '999999999999999@lid',
+    ]) {
+      assert.equal(
+        chatDisplayName({jid: '123456789012345@lid', name}, 'Unnamed contact'),
+        'Unnamed contact',
+        `name ${JSON.stringify(name)}`,
+      );
+    }
+    // A name merely containing @ with spaces is still a name.
+    assert.equal(
+      chatDisplayName({jid: '123456789012345@lid', name: 'أحمد @ المكتب'}, 'Unnamed contact'),
+      'أحمد @ المكتب',
+    );
+  });
 });

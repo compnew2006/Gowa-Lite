@@ -22,6 +22,7 @@ import {
   validateAndBuildScheduleFields,
 } from '@/features/schedules/schedule-utils';
 import {buildScheduledDeepLink} from '@/features/schedules/scheduled-link';
+import {chatDisplayName} from '@/features/chat/display-name';
 import {toApiError} from '@/lib/http';
 import {toastWithView} from '@/lib/toast-with-view';
 import {useI18n} from '@/lib/i18n';
@@ -235,7 +236,7 @@ export function ScheduleMessageDialog({
         />
 
         <ScheduleConfirmationSummary
-          recipient={chat.name || chat.jid}
+          recipient={chatDisplayName(chat, t.chats.unknownContact)}
           device={accountDevice}
           scheduledAtLocal={scheduledAtLocal}
           timezone={timezone}

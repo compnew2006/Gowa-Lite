@@ -4,6 +4,7 @@ import type {ChatAssignmentSummary, User} from '@/api/types';
 import {extractWsEventTarget, type WsEvent} from '@/lib/events';
 import {unwrapGowaPayload} from '../../shared/gowa-payload.ts';
 import {isExcludedFromUnifiedChats} from '../../shared/whatsapp-identity.ts';
+import {senderDisplayName} from '@/features/chat/display-name';
 
 const SOUND_STORAGE_KEY = 'gowa-lite:notify-sound';
 const BROWSER_STORAGE_KEY = 'gowa-lite:notify-browser';
@@ -119,10 +120,13 @@ export function extractIncomingAlertData(event: WsEvent): IncomingAlertPayload |
       : null;
   const contentRedacted = Boolean(raw.content_redacted || resultObj?.content_redacted);
 
-  const rawSender =
-    (typeof raw.sender_display_name === 'string' && raw.sender_display_name.trim()) ||
-    (typeof raw.pushname === 'string' && raw.pushname.trim()) ||
-    chatJid.split('@')[0].split(':')[0];
+  const rawSender = senderDisplayName({
+    sender_jid: chatJid,
+    sender_display_name:
+      (typeof raw.sender_display_name === 'string' && raw.sender_display_name.trim()) ||
+      (typeof raw.pushname === 'string' && raw.pushname.trim()) ||
+      '',
+  });
 
   return {
     messageId,

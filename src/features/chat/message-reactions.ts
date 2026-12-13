@@ -1,7 +1,7 @@
 import type {MessageInfo, ReactionInfo} from '@/api/types';
 import {TRANSITIONAL_CONNECTION_ID} from '../../../shared/gateway-identity.ts';
 import type {QueryClient} from '@tanstack/react-query';
-import {formatJidPhone} from '@/features/chat/display-name';
+import {senderDisplayName} from '@/features/chat/display-name';
 import type {WsRevokeTarget} from '@/lib/events';
 import {toWhatsAppJid} from '@/lib/phone';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
@@ -40,8 +40,7 @@ export function groupReactions(reactions: ReactionInfo[]): GroupedReaction[] {
   const map = new Map<string, GroupedReaction>();
   for (const reaction of reactions) {
     if (!reaction.emoji) continue;
-    const senderLabel =
-      reaction.sender_display_name || formatJidPhone(reaction.sender_jid) || '';
+    const senderLabel = senderDisplayName(reaction);
     const existing = map.get(reaction.emoji);
     if (existing) {
       existing.count += 1;

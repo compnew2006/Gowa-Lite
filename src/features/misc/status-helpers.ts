@@ -1,6 +1,7 @@
 import type {DeviceState, UnifiedStatusItem} from '@/api/types';
 import {TRANSITIONAL_CONNECTION_ID, scopedChatKey} from '../../../shared/gateway-identity.ts';
 import {matchesNormalizedQuery} from '@/lib/phone';
+import {senderDisplayName} from '@/features/chat/display-name';
 
 export interface StatusContactGroup {
   key: string;
@@ -37,7 +38,8 @@ export function groupStatusesByContact(
         device_display_name: item.device_display_name || item.device_id,
         device_state: item.device_state,
         sender_jid: item.sender_jid || '',
-        sender_display_name: item.sender_display_name || item.sender_jid || item.device_display_name,
+        sender_display_name:
+          senderDisplayName(item) || item.device_display_name || item.device_id,
         latest_timestamp: item.timestamp,
         items: [item],
       });
@@ -48,11 +50,13 @@ export function groupStatusesByContact(
     if (toEpochMs(item.timestamp) > toEpochMs(existing.latest_timestamp)) {
       existing.latest_timestamp = item.timestamp;
     }
+    const senderName = senderDisplayName(item);
     if (
-      item.sender_display_name &&
-      existing.sender_display_name === existing.sender_jid
+      senderName &&
+      (existing.sender_display_name === existing.device_display_name ||
+        existing.sender_display_name === existing.device_id)
     ) {
-      existing.sender_display_name = item.sender_display_name;
+      existing.sender_display_name = senderName;
     }
   }
 
