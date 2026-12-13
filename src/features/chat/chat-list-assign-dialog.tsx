@@ -92,7 +92,7 @@ export function ChatListAssignDialog({
 
   if (!chat) return null;
 
-  const titleName = chatDisplayName(chat);
+  const titleName = chatDisplayName(chat, t.chats.unknownContact);
 
   const handleCreate = (event: FormEvent) => {
     event.preventDefault();

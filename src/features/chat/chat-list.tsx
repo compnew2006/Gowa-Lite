@@ -705,12 +705,12 @@ export function ChatList({
         title={
           rowActions.confirmAction
             ? rowActions.confirmAction.kind === 'block'
-              ? t.chats.blockConfirmTitle(chatDisplayName(rowActions.confirmAction.chat))
+              ? t.chats.blockConfirmTitle(chatDisplayName(rowActions.confirmAction.chat, t.chats.unknownContact))
               : rowActions.confirmAction.kind === 'unblock'
-                ? t.chats.unblockConfirmTitle(chatDisplayName(rowActions.confirmAction.chat))
+                ? t.chats.unblockConfirmTitle(chatDisplayName(rowActions.confirmAction.chat, t.chats.unknownContact))
                 : rowActions.confirmAction.kind === 'clear'
-                  ? t.chats.clearConfirmTitle(chatDisplayName(rowActions.confirmAction.chat))
-                  : t.chats.deleteConfirmTitle(chatDisplayName(rowActions.confirmAction.chat))
+                  ? t.chats.clearConfirmTitle(chatDisplayName(rowActions.confirmAction.chat, t.chats.unknownContact))
+                  : t.chats.deleteConfirmTitle(chatDisplayName(rowActions.confirmAction.chat, t.chats.unknownContact))
             : ''
         }
         description={

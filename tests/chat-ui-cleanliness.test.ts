@@ -87,3 +87,49 @@ describe('chat row identity + bidi (chats-list audit P1-4)', () => {
     assert.equal(rowSource.includes('dir="ltr"'), true);
   });
 });
+
+describe('@lid identity on header/panel/forward + group sender bidi (PR #96 retest)', () => {
+  const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+
+  it('header and panel fall back to the localized unnamed label', () => {
+    assert.equal(
+      read('src/features/chat/message-view.tsx').includes(
+        'chatDisplayName(resolvedChat, t.chats.unknownContact)',
+      ),
+      true,
+    );
+    assert.equal(
+      read('src/features/chat/message-view-header.tsx').includes(
+        'displayName || t.chats.unknownContact',
+      ),
+      true,
+    );
+    assert.equal(
+      read('src/features/chat/chat-contact-panel.tsx').includes(
+        'displayName || chatDisplayName(chat, t.chats.unknownContact)',
+      ),
+      true,
+    );
+  });
+
+  it('panel shows the identifier once, in its labelled row only', () => {
+    const panel = read('src/features/chat/chat-contact-panel.tsx');
+    assert.equal(panel.split('{identifier}').length - 1, 1);
+    assert.equal(panel.includes('identifierLabel'), true);
+  });
+
+  it('forward never fills the recipient box with a raw JID', () => {
+    const forward = read('src/features/chat/forward-message-dialog.tsx');
+    assert.equal(forward.includes('setRecipient(jid)'), false);
+    assert.equal(forward.includes('chatDisplayName(chat, t.chats.unknownContact)'), true);
+    assert.equal(forward.includes('t.chats.contactJidLabel'), true);
+    assert.equal(forward.includes('selectedRecentJid || toWhatsAppJid(recipient)'), true);
+  });
+
+  it('group sender name is bidi-isolated and start-aligned', () => {
+    const bubble = read('src/features/chat/message-bubble.tsx');
+    assert.equal(bubble.includes('senderDisplayName(message, t.chats.unknownContact)'), true);
+    assert.equal(bubble.includes('<bdi dir="ltr">'), true);
+    assert.equal(bubble.includes('mb-1 text-start text-xs font-medium text-primary'), true);
+  });
+});

@@ -133,7 +133,7 @@ export function ChatContextDrawer({
       {activeTab === 'contact' ? (
         <ChatContactPanelBody
           chat={chat}
-          displayName={displayName ?? chatDisplayName(chat)}
+          displayName={displayName || chatDisplayName(chat, t.chats.unknownContact)}
           lifecycle={lifecycle}
           currentUserId={currentUserId}
           notesCount={notesCount}

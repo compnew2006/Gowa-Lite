@@ -10,7 +10,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
-import {chatDisplayName, displayPhoneFromJid} from '@/features/chat/display-name';
+import {chatDisplayName, displayPhoneFromJid, formatJidPhone} from '@/features/chat/display-name';
 import {messageQueryKeys} from '@/features/chat/message-query-keys';
 import {forwardPressScope, getPressKey, releasePressKey} from '@/features/chat/send-press-keys';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
@@ -119,7 +119,7 @@ export function ForwardMessageDialog({
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!message || !targetDeviceId || forwardMutation.isPending) return;
-    const jid = toWhatsAppJid(recipient);
+    const jid = selectedRecentJid || toWhatsAppJid(recipient);
     if (!jid || jid.endsWith('@newsletter')) {
       setError(t.chats.forwardInvalidRecipient);
       return;
@@ -189,7 +189,13 @@ export function ForwardMessageDialog({
                 const jid = event.target.value;
                 setSelectedRecentJid(jid);
                 if (jid) {
-                  setRecipient(jid);
+                  const picked = recentChats.find((chat) => chat.jid === jid);
+                  setRecipient(
+                    picked
+                      ? displayPhoneFromJid(picked.jid) ||
+                          chatDisplayName(picked, t.chats.unknownContact)
+                      : '',
+                  );
                   if (error) setError(null);
                 }
               }}
@@ -198,11 +204,19 @@ export function ForwardMessageDialog({
             >
               <option value="">{t.chats.forwardSelectChatPlaceholder}</option>
               {recentChats.map((chat) => {
-                const label = chatDisplayName(chat);
+                const label = chatDisplayName(chat, t.chats.unknownContact);
                 const phone = displayPhoneFromJid(chat.jid);
+                // No phone (@lid): the identifier appears once, under
+                // its Chat ID label, so unnamed chats stay tellable
+                // apart — never as the name or a phone number.
+                const suffix = phone
+                  ? phone !== label
+                    ? ` (${phone})`
+                    : ''
+                  : ` (${t.chats.contactJidLabel}: ${formatJidPhone(chat.jid)})`;
                 return (
                   <option key={scopedChatKey(TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid)} value={chat.jid}>
-                    {phone && phone !== label ? `${label} (${phone})` : label}
+                    {`${label}${suffix}`}
                   </option>
                 );
               })}
@@ -214,7 +228,7 @@ export function ForwardMessageDialog({
           <Label htmlFor="forward-recipient">{t.chats.forwardTargetRecipient}</Label>
           <Input
             id="forward-recipient"
-            dir="ltr"
+            dir="auto"
             autoFocus
             value={recipient}
             onChange={(event) => {

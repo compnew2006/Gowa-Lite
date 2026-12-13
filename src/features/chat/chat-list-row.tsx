@@ -86,7 +86,7 @@ export const ChatListRow = memo(function ChatListRow({
   const key = chatUniqueKey(chat);
   // LID-safe: an @lid chat with no plausible name shows the localized
   // unnamed label, never its linked-identity id as a phone (audit §4.2).
-  const name = chatDisplayName(chat) || t.chats.unknownContact;
+  const name = chatDisplayName(chat, t.chats.unknownContact);
   const secondaryPhone = formatSecondaryChatPhone(name, displayPhoneFromJid(chat.jid));
   const unreadCount = Math.max(0, chat.unread_count ?? 0);
   const hasUnread = unreadCount > 0;

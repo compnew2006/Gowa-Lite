@@ -25,7 +25,7 @@ import {ConnectionBadge} from '@/features/accounts/connection-badge';
 import type {ContextDrawerTab} from '@/features/chat/chat-context-drawer';
 import {shortAccountWidgetLabel} from '@/features/accounts/account-display';
 import {formatSecondaryChatPhone} from '@/features/chat/chat-ui-helpers';
-import {displayPhoneFromJid} from '@/features/chat/display-name';
+import {displayPhoneFromJid, isPhoneLikeDisplayName} from '@/features/chat/display-name';
 import type {OtherAccountRef} from '@/features/chat/other-accounts';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
@@ -137,7 +137,11 @@ export function MessageViewHeader({
             : t.chats.lifecyclePending
         : t.chats.lifecyclePending;
 
-  const secondaryPhone = formatSecondaryChatPhone(displayName, displayPhoneFromJid(chat.jid));
+  const resolvedDisplayName = displayName || t.chats.unknownContact;
+  const secondaryPhone = formatSecondaryChatPhone(
+    resolvedDisplayName,
+    displayPhoneFromJid(chat.jid),
+  );
 
   // P2-1 presence badge (warning only): other viewers of this chat, never
   // the current user themself. The server sends the full list; filtering
@@ -204,13 +208,19 @@ export function MessageViewHeader({
             deviceId={chat.device_id}
             connectionId={chat.connection_id}
             jid={chat.jid}
-            name={displayName}
+            name={resolvedDisplayName}
             sizeClass="size-10"
             eager
           />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <h2 className="truncate text-[15px] font-semibold text-foreground">{displayName}</h2>
+              <h2 className="truncate text-[15px] font-semibold text-foreground">
+                {isPhoneLikeDisplayName(resolvedDisplayName) ? (
+                  <bdi dir="ltr">{resolvedDisplayName}</bdi>
+                ) : (
+                  <bdi>{resolvedDisplayName}</bdi>
+                )}
+              </h2>
               {secondaryPhone && (
                 <>
                   <span className="hidden text-xs text-muted-foreground sm:inline">·</span>

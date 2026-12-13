@@ -36,7 +36,7 @@ export function ChatContactPanelBody({
 }) {
   const {lang, t} = useI18n();
 
-  const name = displayName ?? chatDisplayName(chat);
+  const name = displayName || chatDisplayName(chat, t.chats.unknownContact);
   const phone = phoneFromJid(chat.jid);
   const identifier = displayPhoneFromJid(chat.jid) || formatJidPhone(chat.jid);
   const identifierLabel = phone ? t.chats.contactPhoneLabel : t.chats.contactJidLabel;
@@ -98,10 +98,9 @@ export function ChatContactPanelBody({
           eager
         />
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold text-foreground">{name}</h3>
-          <p dir="ltr" className="mt-0.5 truncate font-mono text-xs text-muted-foreground tabular-nums">
-            {identifier}
-          </p>
+          <h3 className="truncate text-[15px] font-semibold text-foreground">
+            <bdi>{name}</bdi>
+          </h3>
         </div>
       </div>
 

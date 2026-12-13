@@ -97,7 +97,7 @@ function SplitWorkspacePane({
             <>
               <span className="text-xs text-muted-foreground">·</span>
               <span className="truncate text-xs text-muted-foreground">
-                {chatDisplayName(selectedChat)}
+                {chatDisplayName(selectedChat, t.chats.unknownContact)}
               </span>
             </>
           )}
