@@ -74,13 +74,18 @@ export function isPhoneLikeDisplayName(name: string): boolean {
 // A stored name is only a display name when it could plausibly be one.
 // Pushnames like "0"/"1"/"2", short digit strings, and symbol-only names
 // are not identities — the phone (when the JID has one) says more
-// (chats-list audit §4.1).
+// (chats-list audit §4.1). A stored name that is itself a full JID
+// (`123456789012345@lid`, `966500000001@s.whatsapp.net`, any server) is
+// the identifier leaking in as a name, never a display name — it falls
+// back to the normalized phone, or the unnamed label for @lid
+// (wasla PR #99 retest).
 function plausibleDisplayName(
   name: string | null | undefined,
   jid: string,
 ): string {
   const trimmed = name?.trim() ?? '';
   if (trimmed.length < 2) return '';
+  if (/^[^\s@]+@[^\s@]+$/.test(trimmed)) return '';
   if (!/[\p{L}\p{N}]/u.test(trimmed)) return '';
   if (isPhoneLikeDisplayName(trimmed)) {
     // A digit string equal to an @lid local part is the linked identity

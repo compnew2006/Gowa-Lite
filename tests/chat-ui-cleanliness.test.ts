@@ -126,6 +126,43 @@ describe('@lid identity on header/panel/forward + group sender bidi (PR #96 rete
     assert.equal(forward.includes('selectedRecentJid || toWhatsAppJid(recipient)'), true);
   });
 
+  it('forward recent chats wrap instead of clipping in a native select (PR #99 retest)', () => {
+    const forward = read('src/features/chat/forward-message-dialog.tsx');
+    assert.equal(forward.includes('id="forward-recent-chat"'), false);
+    assert.equal(forward.includes('role="radiogroup"'), true);
+    assert.equal(forward.includes('role="radio"'), true);
+    assert.equal(forward.includes('break-words'), true);
+    assert.equal(forward.includes('break-all'), true);
+    assert.equal(forward.includes('max-h-56'), true);
+  });
+
+  it('no surface renders a stored display name raw (PR #99 retest)', () => {
+    assert.equal(
+      read('src/features/chat/message-reactions.ts').includes('senderDisplayName(reaction)'),
+      true,
+    );
+    assert.equal(
+      read('src/features/chat/schedule-dialog.tsx').includes(
+        'chatDisplayName(chat, t.chats.unknownContact)',
+      ),
+      true,
+    );
+    assert.equal(
+      read('src/features/groups/group-participants-panel.tsx').includes(
+        'member.display_name || member.phone_number || member.jid',
+      ),
+      false,
+    );
+    assert.equal(
+      read('src/features/misc/status-helpers.ts').includes('senderDisplayName(item)'),
+      true,
+    );
+    assert.equal(
+      read('src/lib/notifications.ts').includes('senderDisplayName({'),
+      true,
+    );
+  });
+
   it('group sender name is bidi-isolated and start-aligned', () => {
     const bubble = read('src/features/chat/message-bubble.tsx');
     assert.equal(bubble.includes('senderDisplayName(message, t.chats.unknownContact)'), true);

@@ -417,7 +417,6 @@ const en: AppTranslations = {
     forwardDesc: 'Choose the sending account and a target chat or enter a phone number / JID.',
     forwardTargetAccount: 'Sending Account',
     forwardRecentChatsLabel: 'Recent chat (optional)',
-    forwardSelectChatPlaceholder: 'Pick a chat or type a recipient below...',
     forwardTargetRecipient: 'Recipient Phone or JID',
     forwardRecipientPlaceholder: 'e.g. 966500000000 or 120363...@g.us',
     forwardInvalidRecipient: 'Enter a valid phone number (5+ digits) or WhatsApp JID.',

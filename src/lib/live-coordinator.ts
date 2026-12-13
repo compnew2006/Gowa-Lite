@@ -200,7 +200,7 @@ export function useLiveCoordinator({
             : t.messageFallback);
       try {
         const notif = new Notification(
-          t.nav.newMessageFromAccount(alert.senderName, accountName),
+          t.nav.newMessageFromAccount(alert.senderName || t.chats.unknownContact, accountName),
           {
             body: bodyText,
             tag: chatKey,

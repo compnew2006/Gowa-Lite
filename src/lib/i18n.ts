@@ -419,7 +419,6 @@ const ar = {
     forwardDesc: 'اختر الحساب المرسل والمحادثة المستهدفة أو أدخل رقم هاتف لإعادة التوجيه.',
     forwardTargetAccount: 'الحساب المرسل',
     forwardRecentChatsLabel: 'محادثة حديثة (اختياري)',
-    forwardSelectChatPlaceholder: 'اختر محادثة أو أدخل رقمًا أدناه...',
     forwardTargetRecipient: 'رقم الهاتف أو معرّف JID المستلم',
     forwardRecipientPlaceholder: 'مثال: 966500000000 أو 120363...@g.us',
     forwardInvalidRecipient: 'أدخل رقم هاتف صالحًا (5 أرقام فأكثر) أو معرّف JID صحيحًا.',
