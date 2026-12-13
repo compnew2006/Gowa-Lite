@@ -131,6 +131,21 @@ export function MessageComposer({
   // select/click/key/change instead of being read only at insert time.
   const lastSelectionRef = useRef<{start: number; end: number} | null>(null);
 
+  // Below sm the input is ~130px at 390px, so «Write your reply via
+  // <account>...» clips even for short account names. Narrow screens
+  // get the short placeholder; the account stays in the chat header
+  // («Account: <name>») and in the input title.
+  const [isNarrow, setIsNarrow] = useState(
+    () => typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 639px)').matches ?? false),
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 639px)');
+    if (!query) return;
+    const onChange = (event: MediaQueryListEvent) => setIsNarrow(event.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
   const recordSelection = () => {
     const input = inputRef.current;
     if (!input) return;
@@ -470,8 +485,11 @@ export function MessageComposer({
                   ? t.chats.accountCurrentlyOffline
                   : attachment
                     ? t.chats.captionPlaceholder
-                    : t.chats.replyPlaceholder(deviceDisplayName)
+                    : isNarrow
+                      ? t.chats.replyPlaceholderShort
+                      : t.chats.replyPlaceholder(deviceDisplayName)
               }
+              title={isNarrow ? t.chats.replyPlaceholder(deviceDisplayName) : undefined}
               value={draft}
               disabled={!isDeviceReady || isSending}
               onChange={(event) => {

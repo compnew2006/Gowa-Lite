@@ -264,6 +264,7 @@ const en: AppTranslations = {
     offlineSendBanner: (name: string) =>
       `Account "${name}" is currently disconnected from WhatsApp. Sending is disabled until reconnected.`,
     replyPlaceholder: (name: string) => `Write your reply via ${name}...`,
+    replyPlaceholderShort: 'Write your reply...',
     accountCurrentlyOffline: 'Account offline',
     send: 'Send',
     mediaUnavailable: 'Media file is unavailable on the server',

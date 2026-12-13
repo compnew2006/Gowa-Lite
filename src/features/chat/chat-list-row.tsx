@@ -215,21 +215,25 @@ export const ChatListRow = memo(function ChatListRow({
               isBlocked ||
               isFavourite ||
               isArchived) && (
-              <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              // flex-wrap: with the permanent touch chevron the crowded
+              // row (account + connection + status + 5 markers + unread)
+              // no longer fits one line at 390px, so the markers wrap to
+              // a second line instead of clipping «Pending»/account.
+              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
                 {showAccountName && (
                   <span
                     title={t.chats.accountLabel(chat.device_display_name)}
-                    className="min-w-0 max-w-[50%] truncate font-medium text-foreground/80"
+                    className="min-w-0 max-w-[50%] shrink-0 truncate font-medium text-foreground/80"
                   >
                     {shortAccountWidgetLabel(chat.device_display_name)}
                   </span>
                 )}
                 {showAccountName && <ConnectionBadge connectionName={chat.connection_name} />}
                 {showAccountName && showLifecycle && (
-                  <span aria-hidden="true" className="text-border">·</span>
+                  <span aria-hidden="true" className="shrink-0 text-border">·</span>
                 )}
                 {showLifecycle && (
-                  <span className={cn('min-w-0 truncate font-medium', lifecycleColor)}>
+                  <span className={cn('max-w-full shrink-0 truncate font-medium', lifecycleColor)}>
                     {lifecycleLabel}
                   </span>
                 )}
@@ -280,10 +284,10 @@ export const ChatListRow = memo(function ChatListRow({
                     .map((a) => shortAccountWidgetLabel(a.device_display_name))
                     .join('، '),
                 )}
-                className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] font-medium text-amber-700 dark:text-amber-400"
+                className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400"
               >
                 <ArrowLeftRight className="size-3 shrink-0" />
-                <span className="truncate">
+                <span className="min-w-0">
                   {t.chats.alsoOnOtherAccount(
                     otherAccounts
                       .map((a) => shortAccountWidgetLabel(a.device_display_name))
