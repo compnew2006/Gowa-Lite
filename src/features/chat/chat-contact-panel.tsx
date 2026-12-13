@@ -1,7 +1,12 @@
 import {StickyNote} from 'lucide-react';
 import type {ChatAssignmentInfo, ChatAssignmentSummary, UnifiedChat} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
-import {chatDisplayName, formatJidPhone, phoneFromJid} from '@/features/chat/display-name';
+import {
+  chatDisplayName,
+  displayPhoneFromJid,
+  formatJidPhone,
+  phoneFromJid,
+} from '@/features/chat/display-name';
 import {formatDate} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
@@ -33,7 +38,7 @@ export function ChatContactPanelBody({
 
   const name = displayName ?? chatDisplayName(chat);
   const phone = phoneFromJid(chat.jid);
-  const identifier = phone || formatJidPhone(chat.jid);
+  const identifier = displayPhoneFromJid(chat.jid) || formatJidPhone(chat.jid);
   const identifierLabel = phone ? t.chats.contactPhoneLabel : t.chats.contactJidLabel;
 
   // Same status wording as the chat header, so the panel can never disagree

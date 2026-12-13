@@ -219,6 +219,7 @@ const ar = {
     noAccountsAvailable: 'لا توجد حسابات متاحة',
     refreshChatsTitle: 'تحديث المحادثات',
     searchChatsPlaceholder: 'ابحث بالاسم أو الرقم...',
+    unknownContact: 'عميل بدون اسم',
     mediaOnly: 'وسائط فقط',
     chatsCount: (count: number) => `${count} محادثة`,
     deviceFetchErrorPrefix: (count: number) => `تعذر جلب محادثات ${count} حساب:`,

@@ -5,6 +5,11 @@ export function formatSecondaryChatPhone(displayName: string, phone: string): st
   const cleanPhone = phone.trim();
   if (!cleanPhone) return null;
   if (cleanPhone === displayName.trim()) return null;
+  // Same number in a different format (+20 … vs 2010…) is still a
+  // duplicate line, not new information (chats-list audit §4.3).
+  const digits = (value: string) => value.replace(/\D/g, '').replace(/^00/, '');
+  const phoneDigits = digits(cleanPhone);
+  if (phoneDigits && phoneDigits === digits(displayName)) return null;
   return cleanPhone;
 }
 

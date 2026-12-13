@@ -17,7 +17,11 @@ import {
   shouldShowChatRowTimestamp,
   shouldShowRowLifecycle,
 } from '@/features/chat/chat-ui-helpers';
-import {chatDisplayName, formatJidPhone} from '@/features/chat/display-name';
+import {
+  chatDisplayName,
+  displayPhoneFromJid,
+  isPhoneLikeDisplayName,
+} from '@/features/chat/display-name';
 import type {OtherAccountRef} from '@/features/chat/other-accounts';
 import {chatUniqueKey} from '@/features/chat/selected-chat';
 import {resolveChatPreview} from '@/lib/chat-preview';
@@ -80,8 +84,10 @@ export const ChatListRow = memo(function ChatListRow({
     [rowTop],
   );
   const key = chatUniqueKey(chat);
-  const name = chatDisplayName(chat);
-  const secondaryPhone = formatSecondaryChatPhone(name, formatJidPhone(chat.jid));
+  // LID-safe: an @lid chat with no plausible name shows the localized
+  // unnamed label, never its linked-identity id as a phone (audit §4.2).
+  const name = chatDisplayName(chat) || t.chats.unknownContact;
+  const secondaryPhone = formatSecondaryChatPhone(name, displayPhoneFromJid(chat.jid));
   const unreadCount = Math.max(0, chat.unread_count ?? 0);
   const hasUnread = unreadCount > 0;
   const isPinned = Boolean(chat.is_pinned);
@@ -166,7 +172,11 @@ export const ChatListRow = memo(function ChatListRow({
                   hasUnread ? 'font-semibold' : 'font-medium',
                 )}
               >
-                {name}
+                {isPhoneLikeDisplayName(name) ? (
+                  <bdi dir="ltr">{name}</bdi>
+                ) : (
+                  <bdi>{name}</bdi>
+                )}
               </span>
               {timeLabel && (
                 <span
@@ -175,7 +185,7 @@ export const ChatListRow = memo(function ChatListRow({
                     hasUnread ? 'font-semibold text-live' : 'text-muted-foreground',
                   )}
                 >
-                  {timeLabel}
+                  <bdi>{timeLabel}</bdi>
                 </span>
               )}
             </div>

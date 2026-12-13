@@ -123,7 +123,7 @@ describe('chat contact panel body', () => {
     await renderPanel();
     const body = text();
     assert.ok(body.includes('عميل الاختبار'), 'shows the contact name');
-    assert.ok(body.includes('201000000001'), 'shows the phone from the JID');
+    assert.ok(body.includes('+20 100 000 0001'), 'shows the normalized phone from the JID');
     assert.ok(body.includes('العيينة (0026)'), 'shows the account/device the chat came from');
     assert.ok(body.includes('سارة أحمد'), 'shows who the chat is assigned to');
     const panel = document.querySelector('[data-testid="chat-contact-panel"]');
