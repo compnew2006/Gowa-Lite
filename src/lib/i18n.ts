@@ -266,7 +266,7 @@ const ar = {
     offlineSendBanner: (name: string) =>
       `الحساب «${name}» غير متصل بواتساب حاليًا، لذلك تم تعطيل الإرسال حتى تتم إعادة ربطه.`,
     replyPlaceholder: (name: string) => `اكتب ردك عبر ${name}...`,
-    accountCurrentlyOffline: 'الحساب غير متصل حاليًا',
+    accountCurrentlyOffline: 'الحساب غير متصل',
     send: 'إرسال',
     mediaUnavailable: 'ملف الوسائط غير متوفر على الخادم',
     loadingImage: 'جاري تحميل الصورة...',
