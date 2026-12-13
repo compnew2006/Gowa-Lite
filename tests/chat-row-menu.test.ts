@@ -125,7 +125,7 @@ describe('Chat Row Context Menu (Unit)', () => {
     );
   });
 
-  it('sorts pinned chats ahead of unpinned chats in mergePaginatedChats', () => {
+  it('preserves backend order in mergePaginatedChats (pinned-first is the backend sort, not a UI re-sort)', () => {
     const base = {
       ephemeral_expiration: 0,
       created_at: '2026-11-24T00:00:00Z',
@@ -159,9 +159,18 @@ describe('Chat Row Context Menu (Unit)', () => {
       pinned_at_ms: 1_700_000_500_000,
     };
 
-    const merged = mergePaginatedChats([newerUnpinned], [olderPinned, newerPinned]);
+    // Backend order arrives pinned-first already; the merge must
+    // concatenate pages exactly as sent, never re-sort by pin/time
+    // (Instinct PR #97: the UI re-sort diverged from the API order
+    // and pinned chats only rose after «load more»).
+    const merged = mergePaginatedChats([newerPinned, olderPinned], [newerUnpinned]);
     assert.deepEqual(
       merged.map((c) => c.jid),
+      ['333@s.whatsapp.net', '222@s.whatsapp.net', '111@s.whatsapp.net'],
+    );
+    const singlePage = mergePaginatedChats([newerPinned, olderPinned, newerUnpinned], []);
+    assert.deepEqual(
+      singlePage.map((c) => c.jid),
       ['333@s.whatsapp.net', '222@s.whatsapp.net', '111@s.whatsapp.net'],
     );
   });

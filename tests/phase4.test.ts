@@ -280,7 +280,7 @@ describe('Phase 2 Roadmap: DB Maintenance, MESSAGE_EDITED Preservation & WS Targ
 });
 
 describe('Phase 3 Roadmap: Pagination Merging, Message Actions & Unread Notifications', () => {
-  it('merges paginated chats with page-0 precedence, deduplication, and newest-first sorting (CHATS-PAGINATION-01)', () => {
+  it('merges paginated chats with page-0 precedence, deduplication, and backend order preserved (CHATS-PAGINATION-01)', () => {
     const mkChat = (deviceId: string, jid: string, name: string, time: string, unread = 0) => ({
       device_id: deviceId,
       device_display_name: deviceId,

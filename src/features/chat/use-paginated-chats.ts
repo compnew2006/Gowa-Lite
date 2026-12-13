@@ -11,33 +11,41 @@ import {normalizeSearchInput} from '@/lib/phone';
 
 const CHATS_PAGE_SIZE = UNIFIED_CHATS_PAGE_SIZE;
 
+// The backend owns chat-list order (pinned first, then parsed
+// last-message instant, deterministic tie-break) and paginates in
+// that order, so merging pages is concatenation with duplicates
+// dropped — never a client-side re-sort. Re-sorting here diverged
+// from the API order (Instinct PR #97): `new Date(...)` reads a
+// naive gateway time as local time and cannot parse a
+// whitespace-padded nanosecond value, and pinned chats only rose
+// above unpinned ones after «load more», never on a single page.
+// A duplicate keeps its first position; its data comes from the
+// first list by default (page 0 overwrites stale extra-page copies
+// with the freshest server state), or from the later list when
+// preferLaterData is set (load-more: the just-fetched page is the
+// fresher copy of a chat that slid across the page boundary).
 export function mergePaginatedChats(
   firstPageChats: UnifiedChat[],
   extraChats: UnifiedChat[],
+  preferLaterData = false,
 ): UnifiedChat[] {
   if (extraChats.length === 0) return firstPageChats;
-  const byKey = new Map<string, UnifiedChat>();
-  for (const chat of extraChats) {
-    byKey.set(scopedChatKey(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
-  }
-  // Page 0 items overwrite stale duplicates with freshest server state
-  for (const chat of firstPageChats) {
-    byKey.set(scopedChatKey(chat.connection_id ?? TRANSITIONAL_CONNECTION_ID, chat.device_id, chat.jid), chat);
-  }
-  const merged = Array.from(byKey.values());
-  merged.sort((a, b) => {
-    const pinDiff = (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0);
-    if (pinDiff !== 0) return pinDiff;
-    if (a.is_pinned && b.is_pinned) {
-      const pinTimeDiff = (b.pinned_at_ms ?? 0) - (a.pinned_at_ms ?? 0);
-      if (pinTimeDiff !== 0) return pinTimeDiff;
+  const merged: UnifiedChat[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const chat of [...firstPageChats, ...extraChats]) {
+    const key = scopedChatKey(
+      chat.connection_id ?? TRANSITIONAL_CONNECTION_ID,
+      chat.device_id,
+      chat.jid,
+    );
+    const index = indexByKey.get(key);
+    if (index === undefined) {
+      indexByKey.set(key, merged.length);
+      merged.push(chat);
+    } else if (preferLaterData) {
+      merged[index] = chat;
     }
-    const ta = new Date(a.last_message_time).getTime();
-    const tb = new Date(b.last_message_time).getTime();
-    const validA = Number.isNaN(ta) || ta <= 0 ? 0 : ta;
-    const validB = Number.isNaN(tb) || tb <= 0 ? 0 : tb;
-    return validB - validA;
-  });
+  }
   return merged;
 }
 
@@ -132,7 +140,9 @@ export function usePaginatedChats({
       const resPagination = res.pagination;
       setExtraState((prev) => {
         if (prev.signature !== requestedSignature) return prev;
-        const combinedExtra = mergePaginatedChats(fetched, prev.chats);
+        // Earlier pages first, just-fetched page after them — the
+        // backend order across the walk; fetched copies win on data.
+        const combinedExtra = mergePaginatedChats(prev.chats, fetched, true);
         const computedNextOffset = resPagination?.next_offset ?? nextOffset + CHATS_PAGE_SIZE;
         const computedHasMore =
           resPagination !== undefined
