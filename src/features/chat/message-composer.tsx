@@ -423,7 +423,7 @@ export function MessageComposer({
               onClick={() => fileInputRef.current?.click()}
               title={t.chats.attachMedia}
               aria-label={t.chats.attachMedia}
-              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Paperclip className="size-4" />
             </button>
@@ -440,7 +440,7 @@ export function MessageComposer({
               aria-label={t.chats.emojiPickerTitle}
               aria-expanded={emojiOpen}
               aria-haspopup="dialog"
-              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Smile className="size-4" />
             </button>
@@ -457,7 +457,7 @@ export function MessageComposer({
               aria-label={t.chats.cannedResponsesTitle}
               aria-expanded={cannedOpen}
               aria-haspopup="dialog"
-              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <MessageSquareText className="size-4" />
             </button>
@@ -499,7 +499,7 @@ export function MessageComposer({
                   }
                 }
               }}
-              className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+              className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-foreground placeholder:text-[13px] placeholder:text-muted-foreground focus:outline-none disabled:opacity-50 sm:placeholder:text-sm"
             />
           </>
         )}
@@ -511,7 +511,7 @@ export function MessageComposer({
             onClick={onOpenSchedule}
             title={t.chats.scheduleMessageBtn}
             aria-label={t.chats.scheduleMessageBtn}
-            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CalendarClock className="size-4" />
           </button>
@@ -523,7 +523,7 @@ export function MessageComposer({
             aria-label={t.chats.send}
             title={t.chats.send}
             disabled={!canSend}
-            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-live text-white transition-colors hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full bg-live text-white transition-colors hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isSending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>

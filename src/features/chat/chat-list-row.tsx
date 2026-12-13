@@ -314,7 +314,7 @@ export const ChatListRow = memo(function ChatListRow({
               'flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
               isMenuOpen
                 ? 'size-6 opacity-100'
-                : 'w-0 opacity-0 group-hover:w-6 group-hover:h-6 group-hover:opacity-100 group-focus-within:w-6 group-focus-within:h-6 group-focus-within:opacity-100 focus-visible:w-6 focus-visible:h-6 focus-visible:opacity-100',
+                : 'w-0 opacity-0 group-hover:w-6 group-hover:h-6 group-hover:opacity-100 group-focus-within:w-6 group-focus-within:h-6 group-focus-within:opacity-100 focus-visible:w-6 focus-visible:h-6 focus-visible:opacity-100 pointer-coarse:w-6 pointer-coarse:h-6 pointer-coarse:opacity-100',
             )}
           >
             <ChevronDown className="size-4 shrink-0" />
