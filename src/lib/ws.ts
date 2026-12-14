@@ -81,7 +81,11 @@ class WsClient {
       const res = await results<{ticket: string}>(http.post('/auth/ws-ticket'));
       ticket = res.ticket;
     } catch {
-      if (this.desired) this.scheduleReconnect();
+      // F-20: no ticket = not connecting, just down until the retry.
+      if (this.desired) {
+        useWsStore.setState({status: 'disconnected'});
+        this.scheduleReconnect();
+      }
       return;
     }
 
@@ -115,7 +119,10 @@ class WsClient {
       if (socket !== this.socket) return;
       this.socket = null;
       if (!this.desired) return;
-      useWsStore.setState({status: 'connecting'});
+      // F-20: 'connecting' means an attempt is actually in flight.
+      // Between attempts (backoff wait) the stream is disconnected —
+      // saying «جاري الاتصال» there made a frozen inbox look alive.
+      useWsStore.setState({status: 'disconnected'});
       this.scheduleReconnect();
     };
   }

@@ -610,6 +610,13 @@ export function AppShell() {
             </NavLink>
           )}
 
+          {/* F-20: WS state on desktop too — a dead stream must not
+              look like a quiet inbox. Full label expanded, dot +
+              aria/title when the rail is collapsed. */}
+          <div className={cn('flex items-center', expanded ? 'min-h-8 px-3' : 'justify-center py-1')}>
+            <WsStatusIndicator iconOnly={!expanded} />
+          </div>
+
           <div
             className={cn(
               'flex items-center',
