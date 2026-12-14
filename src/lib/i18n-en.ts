@@ -244,6 +244,7 @@ const en: AppTranslations = {
     diskQuota: 'Media Disk Quota (bytes)',
     durationDays: 'Duration (days)',
     zeroUnlimited: '0 = unlimited',
+    limitRequired: 'Enter a number in every limit field — 0 means unlimited; an empty field will not be saved.',
     unlimited: 'Unlimited',
     emptyTenants: 'No tenants yet — add the first tenant with “Add Tenant”.',
     emptyPlans: 'No plans yet — add the first plan with “Add Plan”.',

@@ -26,6 +26,7 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Switch} from '@/components/ui/switch';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
+import {planLimitsValid} from '@/lib/plan-limits';
 import {ChangePasswordDialog} from '@/components/layout/change-password-dialog';
 import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
 import {wsClient} from '@/lib/ws';
@@ -349,9 +350,23 @@ export default function PlatformAdminPage() {
       sortOrder: String(plan.sort_order ?? 0),
     });
 
+  // F-8: empty limit fields are rejected, never saved as 0/unlimited
+  // (see planLimitsValid).
   const handlePlanSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (planForm) savePlan.mutate(planForm);
+    if (!planForm) return;
+    if (
+      !planLimitsValid([
+        planForm.maxDevices,
+        planForm.maxUsers,
+        planForm.storageQuotaBytes,
+        planForm.diskQuotaBytes,
+      ])
+    ) {
+      toast.error(t.platformAdmin.limitRequired);
+      return;
+    }
+    savePlan.mutate(planForm);
   };
 
   const handleTenantSubmit = (event: FormEvent) => {
@@ -361,7 +376,19 @@ export default function PlatformAdminPage() {
 
   const handleTrialSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (trialForm) saveTrial.mutate(trialForm);
+    if (!trialForm) return;
+    if (
+      !planLimitsValid([
+        trialForm.maxDevices,
+        trialForm.maxUsers,
+        trialForm.storageQuotaBytes,
+        trialForm.diskQuotaBytes,
+      ])
+    ) {
+      toast.error(t.platformAdmin.limitRequired);
+      return;
+    }
+    saveTrial.mutate(trialForm);
   };
 
   const trialDurationInvalid =
