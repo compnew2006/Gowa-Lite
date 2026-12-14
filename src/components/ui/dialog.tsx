@@ -22,6 +22,35 @@ export function Dialog({
   const {t} = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  // F-20: snapshot of the form fields as the dialog opened. Closing
+  // (backdrop / X / Escape) with unsaved edits asks first instead of
+  // silently throwing the form away. Programmatic closes (submit
+  // success) call onOpenChange directly and never prompt.
+  const initialFieldsRef = useRef<string | null>(null);
+  const fieldSnapshot = () => {
+    const panel = panelRef.current;
+    if (!panel) return '';
+    return Array.from(
+      panel.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+        'input:not([type="file"]):not([type="hidden"]):not([type="search"]), textarea, select',
+      ),
+    )
+      .map((field) =>
+        field instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio')
+          ? `${field.checked}`
+          : field.value,
+      )
+      .join('\u0001');
+  };
+  const requestClose = () => {
+    const initial = initialFieldsRef.current;
+    if (initial !== null && fieldSnapshot() !== initial && !window.confirm(t.discardChangesConfirm)) {
+      return;
+    }
+    onOpenChangeRef.current(false);
+  };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
 
   // Keep the latest onOpenChange without re-running the focus effect: callers
   // pass a fresh inline callback on every render (e.g. the user dialogs), and
@@ -42,6 +71,7 @@ export function Dialog({
     const focusTimer = window.setTimeout(() => {
       const panel = panelRef.current;
       if (!panel) return;
+      initialFieldsRef.current = fieldSnapshot();
       const autoFocused = panel.querySelector<HTMLElement>('[autofocus]');
       if (autoFocused) {
         autoFocused.focus();
@@ -51,13 +81,42 @@ export function Dialog({
     }, 0);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChangeRef.current(false);
+      if (event.key === 'Escape') {
+        requestCloseRef.current();
+        return;
+      }
+      // F-20 focus trap: Tab cycles inside the dialog (aria-modal
+      // promises the page behind is inert; focus must agree).
+      if (event.key !== 'Tab') return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]):not([type="file"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
+      if (focusables.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !panel.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
+      initialFieldsRef.current = null;
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) {
@@ -71,7 +130,7 @@ export function Dialog({
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      onClick={() => onOpenChange(false)}
+      onClick={requestClose}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -96,7 +155,7 @@ export function Dialog({
           </div>
           <button
             type="button"
-            onClick={() => onOpenChange(false)}
+            onClick={requestClose}
             aria-label={t.close}
             className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
