@@ -540,7 +540,7 @@ const en: AppTranslations = {
     newChatAccountLabel: 'Sending Account',
     newChatRecipientLabel: 'Phone Number or JID',
     newChatRecipientPlaceholder: 'e.g. 966500000000 or 966500000000@s.whatsapp.net',
-    newChatInvalidRecipient: 'Enter a valid phone number (5+ digits) or WhatsApp JID.',
+    newChatInvalidRecipient: 'Enter the full number with country code, no leading 0 (e.g. 9665… or 2010…), or a valid WhatsApp JID.',
     newChatNoConnectedAccounts: 'No account is connected right now; sending will remain disabled until reconnected.',
     newChatOpenBtn: 'Open Chat',
     loadMoreChats: 'Load older chats',
@@ -558,7 +558,7 @@ const en: AppTranslations = {
     forwardRecentChatsLabel: 'Recent chat (optional)',
     forwardTargetRecipient: 'Recipient Phone or JID',
     forwardRecipientPlaceholder: 'e.g. 966500000000 or 120363...@g.us',
-    forwardInvalidRecipient: 'Enter a valid phone number (5+ digits) or WhatsApp JID.',
+    forwardInvalidRecipient: 'Enter the full number with country code, no leading 0 (e.g. 9665… or 2010…), or a valid WhatsApp JID.',
     forwardSubmit: 'Forward Message',
     forwardedToast: 'Message forwarded',
     // Review fix 1 — see i18n.ts: a timed-out press is "unknown —

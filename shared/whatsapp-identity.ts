@@ -61,6 +61,12 @@ export function normalizeWhatsAppJid(raw: string): string {
   }
 
   const digits = ascii.replace(/[\s+().-]/g, '');
+  // F-20: a bare number starting with 0 is a local number without its
+  // country code (0100…, 050…) — accepting it fabricates a JID for a
+  // different person. Reject it; the caller asks for the full
+  // international number. Explicit JIDs are untouched (0@s.whatsapp.net
+  // is Meta's official PSA chat, groups/@lid are not phone numbers).
+  if (/^0\d+$/.test(digits)) return '';
   if (/^\d{5,}$/.test(digits)) {
     return `${digits}@s.whatsapp.net`;
   }
