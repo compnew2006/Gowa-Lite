@@ -152,6 +152,7 @@ const en: AppTranslations = {
     logoutEverywhere: 'Sign out everywhere else',
     loggedOutEverywhereToast: 'Signed out of all other devices',
     accountMenu: 'Account menu',
+    changePassword: 'Change password',
     loggedOutToast: 'Signed out',
     wsConnected: 'Live Stream Connected',
     wsConnectedShort: 'Live',
@@ -295,6 +296,30 @@ const en: AppTranslations = {
     trialDiskQuota: 'Trial Media Disk Quota (bytes)',
     trialLoadError: 'Failed to load trial settings.',
     trialDurationInvalid: 'Trial duration must be at least 1 day while trial signup is open.',
+    // F-12: super-admin resets a tenant admin's password.
+    resetAdminPassword: "Reset tenant admin password",
+    resetHint: 'If the tenant admin forgot their password, set a new one here and tell them. All their open sessions close immediately.',
+    resetSelectAdmin: 'Tenant admin',
+    resetNewPassword: 'New password (8+ characters)',
+    resetConfirmPassword: 'Confirm new password',
+    resetSubmit: 'Set password',
+    resetSuccessToast: "Tenant admin password reset and their sessions closed",
+    resetNoAdmin: 'This tenant has no admin yet.',
+    resetLoadError: "Could not load the tenant's users.",
+  },
+
+  // F-12: self-service password change (account menu).
+  changePassword: {
+    title: 'Change password',
+    hint: 'After the change, sessions open on other devices close; this session keeps working.',
+    current: 'Current password',
+    next: 'New password (8+ characters)',
+    confirm: 'Confirm new password',
+    submit: 'Change password',
+    successToast: 'Password changed and other sessions closed',
+    mismatch: 'The new passwords do not match',
+    tooShort: 'New password is too short: at least 8 characters.',
+    sameAsCurrent: 'The new password must differ from the current one.',
   },
 
   chats: {

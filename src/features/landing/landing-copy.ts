@@ -49,8 +49,6 @@ export interface LandingCopy {
   password: string;
   passwordHint: string;
   passwordTooShort: string;
-  email: string;
-  emailOptional: string;
   submit: string;
   submitting: string;
   haveAccount: string;
@@ -130,8 +128,6 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     password: 'كلمة المرور',
     passwordHint: '٨ أحرف على الأقل',
     passwordTooShort: 'كلمة المرور قصيرة: لازم ٨ أحرف على الأقل.',
-    email: 'البريد الإلكتروني',
-    emailOptional: 'اختياري',
     submit: 'إنشاء الحساب والدخول',
     submitting: 'جاري إنشاء الحساب…',
     haveAccount: 'عندك حساب بالفعل؟',
@@ -226,8 +222,6 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     password: 'Password',
     passwordHint: 'At least 8 characters',
     passwordTooShort: 'Password is too short: at least 8 characters.',
-    email: 'Email',
-    emailOptional: 'optional',
     submit: 'Create account & enter',
     submitting: 'Creating your account…',
     haveAccount: 'Already have an account?',

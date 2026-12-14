@@ -38,7 +38,8 @@ export interface SignupPayload {
   tenant_name: string;
   username: string;
   password: string;
-  email?: string;
+  // F-12: no email — signup no longer collects one (it was stored
+  // unverified and never used; there is no mail sender).
 }
 
 export interface SignupResult {
