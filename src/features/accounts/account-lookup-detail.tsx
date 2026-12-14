@@ -200,12 +200,12 @@ export function AccountLookupDetail({
                 value={lookupTarget}
                 onChange={(e) => {
                   onClearSelectedContactName();
+                  lookup.clearLookupError();
                   onLookupTargetChange(e.target.value);
                 }}
                 placeholder={t.account.lookupTargetPlaceholder}
-                required
               />
-              <Button type="submit" disabled={lookupMutation.isPending || !lookupTarget.trim()}>
+              <Button type="submit" disabled={lookupMutation.isPending}>
                 {lookupMutation.isPending ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
