@@ -1281,6 +1281,8 @@ const en: AppTranslations = {
     avatarUpdatedToast: 'Profile picture updated',
     loadMyAvatar: 'Load Current Picture',
     privacyLoadError: 'Privacy settings could not be loaded.',
+    privacyNotReady:
+      "This account isn't linked to WhatsApp yet. Link it first to see its privacy settings.",
     privacyTitle: 'Privacy Settings',
     privacyKeys: {
       group_add: 'Who can add to groups',

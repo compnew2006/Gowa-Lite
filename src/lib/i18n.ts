@@ -1281,6 +1281,7 @@ const ar = {
     avatarUpdatedToast: 'تم تحديث الصورة الشخصية',
     loadMyAvatar: 'عرض صورتي الحالية',
     privacyLoadError: 'تعذّر تحميل إعدادات الخصوصية.',
+    privacyNotReady: 'الحساب لسه مش مربوط بواتساب، اربطه الأول عشان تظهر إعدادات الخصوصية.',
     privacyTitle: 'إعدادات الخصوصية',
     privacyKeys: {
       group_add: 'إضافة إلى المجموعات',

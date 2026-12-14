@@ -220,9 +220,16 @@ export function AccountProfilePanel({
           </div>
         ) : privacyQuery.error ? (
           <div className="flex flex-wrap items-center gap-2 p-4">
-            <p role="alert" className="text-xs text-destructive">
-              {t.account.privacyLoadError}
-            </p>
+            {toApiError(privacyQuery.error).code === 'DEVICE_NOT_READY' ? (
+              // Unlinked/uninitialized slot: a normal state, not a load
+              // failure — localized not-ready copy, never the raw
+              // server message.
+              <p className="text-xs text-muted-foreground">{t.account.privacyNotReady}</p>
+            ) : (
+              <p role="alert" className="text-xs text-destructive">
+                {t.account.privacyLoadError}
+              </p>
+            )}
             <Button
               type="button"
               variant="outline"
