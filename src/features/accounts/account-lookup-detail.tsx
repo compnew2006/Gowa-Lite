@@ -123,7 +123,30 @@ export function AccountLookupDetail({
       </header>
 
       {/* Lookup Modes Toolbar */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card/60 px-4 py-2">
+      <div
+        role="tablist"
+        aria-label={t.nav.account}
+        onKeyDown={(event) => {
+          const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+          if (!keys.includes(event.key)) return;
+          const tabs = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+          );
+          const current = tabs.findIndex((tab) => tab === document.activeElement);
+          if (current < 0) return;
+          event.preventDefault();
+          const forward = isRtl ? 'ArrowLeft' : 'ArrowRight';
+          const next =
+            event.key === 'Home'
+              ? 0
+              : event.key === 'End'
+                ? tabs.length - 1
+                : (current + (event.key === forward ? 1 : -1) + tabs.length) % tabs.length;
+          tabs[next]?.focus();
+          tabs[next]?.click();
+        }}
+        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card/60 px-3 py-2 sm:px-4"
+      >
         {(
           [
             {id: 'info', label: t.account.lookupModeInfo, icon: UserRound},
@@ -138,18 +161,21 @@ export function AccountLookupDetail({
             <button
               key={mode.id}
               type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => {
                 lookup.setLookupMode(mode.id as AccountLookupMode);
                 runLookup(lookupTarget, mode.id as AccountLookupMode);
               }}
               className={cn(
-                'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors',
+                'inline-flex min-h-9 flex-[1_1_auto] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                 active
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
               )}
             >
-              <Icon className="size-3.5" />
+              <Icon className="size-3.5 shrink-0" />
               <span>{mode.label}</span>
             </button>
           );

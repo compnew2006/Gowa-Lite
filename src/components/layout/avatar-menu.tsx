@@ -14,12 +14,15 @@ export function AvatarMenu({
   displayName,
   roleDisplayName,
   isDark,
+  expanded = false,
   onToggleTheme,
   onLogout,
 }: {
   displayName: string;
   roleDisplayName: string;
   isDark: boolean;
+  /** Expanded rail: a named account row instead of the bare avatar. */
+  expanded?: boolean;
   onToggleTheme: () => void;
   onLogout: () => void;
 }) {
@@ -56,7 +59,7 @@ export function AvatarMenu({
   };
 
   return (
-    <div ref={menuRef} className="relative">
+    <div ref={menuRef} className={cn('relative', expanded && 'w-full')}>
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -64,15 +67,35 @@ export function AvatarMenu({
         aria-expanded={open}
         aria-label={t.nav.accountMenu}
         title={`${displayName} (${roleDisplayName})`}
-        className="mt-1 flex size-9 cursor-pointer items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground select-none focus-visible:outline-2 focus-visible:outline-ring"
+        className={cn(
+          'flex cursor-pointer items-center select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          expanded
+            ? 'min-h-11 w-full gap-3 rounded-lg px-3 text-start transition-colors hover:bg-secondary/70'
+            : 'size-11 justify-center rounded-full transition-colors hover:bg-secondary/70',
+        )}
       >
-        {displayName.slice(0, 1).toUpperCase()}
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
+          {displayName.slice(0, 1).toUpperCase()}
+        </span>
+        {expanded && (
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-foreground">
+              {displayName}
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {roleDisplayName}
+            </span>
+          </span>
+        )}
       </button>
       {open && (
         <div
           role="menu"
           aria-label={t.nav.accountMenu}
-          className="absolute bottom-0 end-full z-50 me-2 w-60 overflow-hidden rounded-xl border border-border bg-card shadow-lg"
+          className={cn(
+            'absolute z-50 overflow-hidden rounded-xl border border-border bg-card shadow-lg',
+            expanded ? 'bottom-full start-0 mb-2 w-full min-w-52' : 'bottom-0 start-full ms-2 w-60',
+          )}
         >
           <div className="border-b border-border px-3 py-2.5">
             <p className="truncate text-sm font-semibold text-foreground">{displayName}</p>
