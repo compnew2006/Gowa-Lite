@@ -36,6 +36,7 @@ export function AccountProfilePanel({
   const user = useAuthStore((s) => s.user);
   const canWriteAccounts = hasUserPermission(user, 'accounts:write');
   const [pushName, setPushName] = useState('');
+  const [pushNameError, setPushNameError] = useState(false);
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -184,7 +185,10 @@ export function AccountProfilePanel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!pushName.trim()) return;
+              if (!pushName.trim()) {
+                setPushNameError(true);
+                return;
+              }
               pushNameMutation.mutate();
             }}
             className="border-t border-border pt-4"
@@ -195,14 +199,23 @@ export function AccountProfilePanel({
                 id="workspace-push-name-input"
                 className="min-w-[200px] flex-1"
                 value={pushName}
-                onChange={(e) => setPushName(e.target.value)}
+                onChange={(e) => {
+                  setPushName(e.target.value);
+                  setPushNameError(false);
+                }}
                 placeholder={t.account.pushNamePlaceholder}
-                required
+                aria-invalid={pushNameError || undefined}
+                aria-describedby={pushNameError ? 'workspace-push-name-error' : undefined}
               />
-              <Button type="submit" disabled={pushNameMutation.isPending || !pushName.trim()}>
+              <Button type="submit" disabled={pushNameMutation.isPending}>
                 {t.account.updatePushName}
               </Button>
             </div>
+            {pushNameError && (
+              <p id="workspace-push-name-error" role="alert" className="mt-1.5 text-xs text-destructive">
+                {t.account.pushNameRequired}
+              </p>
+            )}
           </form>
         )}
       </div>

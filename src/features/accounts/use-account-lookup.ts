@@ -142,7 +142,13 @@ export function useAccountLookup(deviceId: string) {
       communityOverride?: boolean,
     ) => {
       const trimmed = rawTarget.trim();
-      if (!deviceId || !trimmed) return;
+      if (!trimmed) {
+        // Never fail silently: an empty target shows the localized
+        // required message instead of resetting the panel.
+        setLookupError(t.account.lookupTargetRequired);
+        return;
+      }
+      if (!deviceId) return;
       const mode = modeOverride ?? lookupMode;
       lookupMutation.mutate({
         targetDeviceId: deviceId,
@@ -152,7 +158,7 @@ export function useAccountLookup(deviceId: string) {
         community: communityOverride ?? isCommunityAvatar,
       });
     },
-    [deviceId, isCommunityAvatar, isPreviewAvatar, lookupMode, lookupMutation],
+    [deviceId, isCommunityAvatar, isPreviewAvatar, lookupMode, lookupMutation, t],
   );
 
   // Called when the sidebar switches device: the in-flight lookup belongs
@@ -180,6 +186,7 @@ export function useAccountLookup(deviceId: string) {
     businessResult,
     lookupMutation,
     runLookup,
+    clearLookupError: useCallback(() => setLookupError(null), []),
     resetResults,
     resetForDevice,
   };

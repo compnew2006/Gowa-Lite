@@ -36,6 +36,9 @@ export const http = axios.create({
 });
 
 http.interceptors.request.use((config) => {
+  // Server validation messages localize by Accept-Language; send the
+  // UI language so they match what the operator is reading.
+  config.headers['Accept-Language'] = useAuthStore.getState().language === 'en' ? 'en' : 'ar';
   const token = useAuthStore.getState().token;
   if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;

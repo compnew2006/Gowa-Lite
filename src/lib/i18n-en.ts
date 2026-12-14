@@ -1287,11 +1287,13 @@ const en: AppTranslations = {
     deviceNotReady: "This account isn't linked to WhatsApp yet. Link it first and try again.",
     deviceForbidden: 'You are not allowed to access this WhatsApp account.',
     pushNameUpdateError: 'The account name could not be updated. Try again.',
+    pushNameRequired: 'Name is required — enter the display name first.',
     avatarUpdateError: 'The profile picture could not be updated. Try again.',
     avatarLoadError: 'The current picture could not be loaded. Try again.',
     avatarInvalid: 'The image format is not supported or it is larger than 5 MB.',
     contactsLoadError: 'Contacts could not be loaded. Try again.',
     lookupError: 'The lookup could not be completed. Try again.',
+    lookupTargetRequired: 'Phone number or ID is required — enter it first.',
     privacyNotReady:
       "This account isn't linked to WhatsApp yet. Link it first to see its privacy settings.",
     privacyTitle: 'Privacy Settings',
