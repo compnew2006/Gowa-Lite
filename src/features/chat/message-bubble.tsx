@@ -486,6 +486,14 @@ export const MessageBubble = memo(function MessageBubble({
             <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-destructive dark:text-red-400">
               <Ban className="size-3.5 shrink-0" />
               <span>{t.chats.messageDeletedBySender}</span>
+              {message.revoked_at && (
+                <time
+                  dateTime={message.revoked_at}
+                  className="font-normal tabular-nums opacity-80"
+                >
+                  · {t.chats.messageDeletedAt(formatDate(message.revoked_at, lang))}
+                </time>
+              )}
             </div>
           )}
 

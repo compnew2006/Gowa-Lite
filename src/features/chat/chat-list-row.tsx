@@ -196,7 +196,10 @@ export const ChatListRow = memo(function ChatListRow({
               )}
             </div>
 
-            <ChatPreviewLine preview={resolveChatPreview(chat, t.chats.mediaLabels)} />
+            <ChatPreviewLine
+              preview={resolveChatPreview(chat, t.chats.mediaLabels)}
+              deletedLabel={t.chats.deletedMarker}
+            />
 
             {secondaryPhone && (
               <p

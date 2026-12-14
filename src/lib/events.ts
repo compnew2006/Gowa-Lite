@@ -57,6 +57,10 @@ export interface WsRevokeTarget {
   messageId: string;
   revokedBy?: string;
   revokedAt?: string;
+  // True only when the server says delete-for-everyone (Wasla sends
+  // delete_for_everyone); absent/false = delete-for-me or unknown, so
+  // no live placeholder is invented for it.
+  deleteForEveryone?: boolean;
 }
 
 export function extractWsReaction(event: WsEvent): {connectionId?: string; deviceId: string; chatJid: string; messageId: string; reaction: ReactionInfo} | null {
@@ -215,6 +219,9 @@ export function extractWsRevokeTarget(event: WsEvent): WsRevokeTarget | null {
     messageId,
     revokedBy: revokedBy || undefined,
     revokedAt: revokedAt || undefined,
+    ...(payload.delete_for_everyone === true || resultObj?.delete_for_everyone === true
+      ? {deleteForEveryone: true}
+      : {}),
   };
 }
 

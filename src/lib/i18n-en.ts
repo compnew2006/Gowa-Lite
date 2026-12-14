@@ -302,6 +302,8 @@ const en: AppTranslations = {
     markAsRead: 'Mark as read',
     messageDeletedBySender: 'This message was deleted',
     messageDeletedNoContent: 'Message content was deleted before archiving',
+    deletedMarker: 'Deleted',
+    messageDeletedAt: (time: string) => `Deleted ${time}`,
     scheduleMessageBtn: 'Schedule message',
     scheduleMessageTitle: 'Schedule Message in Chat',
     scheduleMessageDesc: 'Choose when and how often to send this message automatically from this account.',
