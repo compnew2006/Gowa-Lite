@@ -559,7 +559,7 @@ const ar = {
     newChatAccountLabel: 'الحساب المرسل',
     newChatRecipientLabel: 'رقم الهاتف أو JID',
     newChatRecipientPlaceholder: 'مثال: 966500000000 أو 966500000000@s.whatsapp.net',
-    newChatInvalidRecipient: 'أدخل رقم هاتف صالحًا (5 أرقام فأكثر) أو معرّف JID صحيحًا.',
+    newChatInvalidRecipient: 'أدخل الرقم كاملًا بكود الدولة من غير صفر في الأول (مثال: 9665… أو 2010…) أو معرّف JID صحيحًا.',
     newChatNoConnectedAccounts: 'لا يوجد حساب متصل حاليًا؛ يمكنك معاينة المحادثة فقط حتى إعادة الربط.',
     newChatOpenBtn: 'فتح المحادثة',
     loadMoreChats: 'تحميل المزيد من المحادثات',
@@ -577,7 +577,7 @@ const ar = {
     forwardRecentChatsLabel: 'محادثة حديثة (اختياري)',
     forwardTargetRecipient: 'رقم الهاتف أو معرّف JID المستلم',
     forwardRecipientPlaceholder: 'مثال: 966500000000 أو 120363...@g.us',
-    forwardInvalidRecipient: 'أدخل رقم هاتف صالحًا (5 أرقام فأكثر) أو معرّف JID صحيحًا.',
+    forwardInvalidRecipient: 'أدخل الرقم كاملًا بكود الدولة من غير صفر في الأول (مثال: 9665… أو 2010…) أو معرّف JID صحيحًا.',
     forwardSubmit: 'إرسال التوجيه',
     forwardedToast: 'تمت إعادة توجيه الرسالة',
     // Review fix 1 — send outcome is never silently retried: a timed-out
