@@ -33,7 +33,7 @@ interface HarnessState {
 
 function Harness({state}: {state: HarnessState}) {
   const [draft, setDraft] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   return el(MessageComposer, {
     inputRef,
     deviceDisplayName: 'Test device',
@@ -62,14 +62,14 @@ async function renderHarness(state: HarnessState) {
   await act(async () => {
     root!.render(el(Harness, {state}));
   });
-  const input = document.querySelector('input[type="text"]');
-  assert.ok(input instanceof HTMLInputElement, 'composer input renders');
+  const input = document.querySelector('textarea');
+  assert.ok(input instanceof HTMLTextAreaElement, 'composer textarea renders');
   return input;
 }
 
-function typeInto(input: HTMLInputElement, nextValue: string) {
+function typeInto(input: HTMLTextAreaElement, nextValue: string) {
   const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLInputElement.prototype,
+    window.HTMLTextAreaElement.prototype,
     'value',
   )?.set;
   assert.ok(setter, 'native input value setter exists');

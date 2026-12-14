@@ -21,7 +21,7 @@ export function useMessageViewDragDrop({
   isDeviceReady: boolean;
   isSendingBlocked: boolean;
   isAnySending: boolean;
-  composerInputRef: RefObject<HTMLInputElement | null>;
+  composerInputRef: RefObject<HTMLTextAreaElement | null>;
   onAttachment: (file: File) => void;
 }) {
   const {t} = useI18n();

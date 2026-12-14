@@ -98,7 +98,7 @@ export function MessageComposer({
   onOpenSchedule,
   onSubmit,
 }: {
-  inputRef: RefObject<HTMLInputElement | null>;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   deviceDisplayName: string;
   isDeviceReady: boolean;
   canWrite?: boolean;
@@ -145,6 +145,15 @@ export function MessageComposer({
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
   }, []);
+
+  // F-20: multiline composer — grows with the draft up to ~5 lines,
+  // then scrolls. Enter sends, Shift+Enter adds a line.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [draft, inputRef]);
 
   const recordSelection = () => {
     const input = inputRef.current;
@@ -225,7 +234,7 @@ export function MessageComposer({
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
-  const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles = event.clipboardData?.files;
     if (!pastedFiles || pastedFiles.length === 0) return;
     event.preventDefault();
@@ -419,7 +428,7 @@ export function MessageComposer({
         )}
         <form
           onSubmit={handleSubmit}
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
+          className="flex items-end gap-1.5 rounded-3xl border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
         >
         {canWrite && (
           <>
@@ -477,9 +486,9 @@ export function MessageComposer({
               <MessageSquareText className="size-4" />
             </button>
 
-            <input
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={1}
               placeholder={
                 !isDeviceReady
                   ? t.chats.accountCurrentlyOffline
@@ -501,7 +510,10 @@ export function MessageComposer({
               onKeyUp={recordSelection}
               onPaste={handlePaste}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                } else if (event.key === 'Escape') {
                   if (emojiOpen) {
                     event.preventDefault();
                     setEmojiOpen(false);
@@ -517,7 +529,7 @@ export function MessageComposer({
                   }
                 }
               }}
-              className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-foreground placeholder:text-[13px] placeholder:text-muted-foreground focus:outline-none disabled:opacity-50 sm:placeholder:text-sm"
+              className="max-h-[132px] min-h-9 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-2 text-sm leading-5 text-foreground placeholder:text-[13px] placeholder:text-muted-foreground focus:outline-none disabled:opacity-50 sm:placeholder:text-sm"
             />
           </>
         )}

@@ -208,7 +208,7 @@ describe('canned responses in the composer', () => {
 
   function Harness({state}: {state: HarnessState}) {
     const [draft, setDraft] = useState('');
-    const inputRef = useRef<HTMLInputElement>(null);
+    const inputRef = useRef<HTMLTextAreaElement>(null);
     return el(MessageComposer, {
       inputRef,
       deviceDisplayName: 'Test device',
@@ -231,9 +231,9 @@ describe('canned responses in the composer', () => {
     });
   }
 
-  function typeInto(input: HTMLInputElement, nextValue: string) {
+  function typeInto(input: HTMLTextAreaElement, nextValue: string) {
     const setter = Object.getOwnPropertyDescriptor(
-      window.HTMLInputElement.prototype,
+      window.HTMLTextAreaElement.prototype,
       'value',
     )?.set;
     assert.ok(setter, 'native input value setter exists');
@@ -257,8 +257,8 @@ describe('canned responses in the composer', () => {
   it('inserts the full response body at the cursor in the middle of the draft', async () => {
     const state: HarnessState = {submitted: 0};
     await render(el(Harness, {state}));
-    const input = document.querySelector('input[type="text"]');
-    assert.ok(input instanceof HTMLInputElement, 'composer input renders');
+    const input = document.querySelector('textarea');
+    assert.ok(input instanceof HTMLTextAreaElement, 'composer textarea renders');
     input.focus();
     typeInto(input, 'ab cd');
     await flushTimers();
@@ -286,8 +286,8 @@ describe('canned responses in the composer', () => {
   it('closes the canned picker on send without losing the draft', async () => {
     const state: HarnessState = {submitted: 0};
     await render(el(Harness, {state}));
-    const input = document.querySelector('input[type="text"]');
-    assert.ok(input instanceof HTMLInputElement, 'composer input renders');
+    const input = document.querySelector('textarea');
+    assert.ok(input instanceof HTMLTextAreaElement, 'composer textarea renders');
     typeInto(input, 'hello');
     await flushTimers();
     const picker = openCannedPicker();
