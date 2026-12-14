@@ -12,7 +12,7 @@ import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
 import {landingRoute, useAuthStore} from '@/stores/auth';
 
-export default function SetupPage({passcodeRequired = false}: {passcodeRequired?: boolean}) {
+export default function SetupPage({passcodeRequired = false, setupDisabled = false}: {passcodeRequired?: boolean; setupDisabled?: boolean}) {
   const navigate = useNavigate();
   const {t} = useI18n();
   const setSession = useAuthStore((s) => s.setSession);
@@ -69,7 +69,11 @@ export default function SetupPage({passcodeRequired = false}: {passcodeRequired?
       // A wrong passcode gets a clear Arabic message (D34 R-SP3) —
       // never the backend's English message verbatim.
       setError(
-        apiErr.code === 'INVALID_PASSCODE' ? t.setup.invalidPasscode : apiErr.message,
+        apiErr.code === 'INVALID_PASSCODE'
+          ? t.setup.invalidPasscode
+          : apiErr.code === 'SETUP_DISABLED'
+            ? t.setup.disabledMessage
+            : apiErr.message,
       );
     } finally {
       setSubmitting(false);
@@ -96,6 +100,31 @@ export default function SetupPage({passcodeRequired = false}: {passcodeRequired?
       setTesting(false);
     }
   };
+
+  if (setupDisabled) {
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-background p-4">
+        <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 sm:p-8">
+          <div className="mb-6 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                <ShieldCheck className="size-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-foreground">{t.setup.disabledTitle}</h1>
+                <p className="text-xs text-muted-foreground">{t.setup.subtitle}</p>
+              </div>
+            </div>
+            <LanguageToggle />
+          </div>
+          <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {t.setup.disabledMessage}
+          </p>
+          <p className="mt-3 text-sm text-muted-foreground">{t.setup.disabledHint}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">

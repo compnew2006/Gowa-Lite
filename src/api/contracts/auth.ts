@@ -83,11 +83,16 @@ export interface UserUpdatePayload {
 export interface AuthStatus {
   initialized: boolean;
   // Whether first-admin setup would be accepted right now: no
-  // super-admin exists AND (ADMIN_PASSCODE is set OR zero users
-  // exist). The boot gate in App.tsx reads this, not initialized:
-  // a virgin DB with ADMIN_PASSCODE set offers setup instead of
-  // login (gowa-unified D25, owner defect D2).
+  // super-admin exists AND ADMIN_PASSCODE is set (tenant/trial
+  // users never count). The boot gate in App.tsx reads this, not
+  // initialized: a virgin DB with ADMIN_PASSCODE set offers setup
+  // instead of login (gowa-unified D25, owner defect D2).
   setup_available: boolean;
+  // No super-admin exists but no ADMIN_PASSCODE is configured, so
+  // setup is disabled (never granted to the first visitor). The
+  // boot gate shows an explanatory screen. Optional: the
+  // standalone Lite server does not send it.
+  setup_disabled?: boolean;
   // Whether Setup would demand the bootstrap passcode: no active
   // super-admin AND ADMIN_PASSCODE is set (gowa-unified D34). The
   // Setup page shows the «رمز الإعداد» field iff this is true.
