@@ -27,6 +27,10 @@ export interface LandingCopy {
   pricingSub: string;
   pricingEmpty: string;
   pricingLoading: string;
+  pricingError: string;
+  trialLoadError: string;
+  trialLoading: string;
+  retry: string;
   contactUs: string;
   perMonth: string;
   perYear: string;
@@ -106,6 +110,10 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     pricingSub: 'خطط واضحة بحدود واضحة. ابدأ بالتجربة، واختار الخطة اللي تناسب فريقك.',
     pricingEmpty: 'الخطط هتظهر هنا قريبًا. ابدأ التجربة المجانية دلوقتي.',
     pricingLoading: 'جاري تحميل الخطط…',
+    pricingError: 'تعذر تحميل الخطط دلوقتي. دي مشكلة اتصال أو خادم — الخطط موجودة، جرّب تاني.',
+    trialLoadError: 'تعذر تحميل شروط التجربة المجانية دلوقتي، فالتسجيل متوقف مؤقتًا لحد ما تتحمل. جرّب تاني.',
+    trialLoading: 'جاري تحميل شروط التجربة…',
+    retry: 'إعادة المحاولة',
     contactUs: 'تواصل معنا',
     perMonth: '/ شهر',
     perYear: '/ سنة',
@@ -200,6 +208,10 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     pricingSub: 'Clear plans with clear limits. Start with the trial, then pick the plan that fits your team.',
     pricingEmpty: 'Plans will appear here soon. Start the free trial now.',
     pricingLoading: 'Loading plans…',
+    pricingError: 'Plans could not be loaded right now. This is a connection or server problem — the plans exist, please try again.',
+    trialLoadError: 'Trial terms could not be loaded right now, so signup is paused until they load. Please try again.',
+    trialLoading: 'Loading trial terms…',
+    retry: 'Try again',
     contactUs: 'Contact us',
     perMonth: '/ month',
     perYear: '/ year',

@@ -1,11 +1,11 @@
-import {Suspense, lazy, useEffect} from 'react';
+import {Suspense, lazy, useCallback, useEffect} from 'react';
 import {Loader2} from 'lucide-react';
 import {Navigate, Route, Routes} from 'react-router-dom';
 import {Toaster} from 'sonner';
 import {getAuthStatus} from '@/api/client';
 import {AppShell} from '@/components/layout/app-shell';
 import {createUnifiedChatsQueryOptions} from '@/features/chat/inbox-queries';
-import {bootingLabels, loadEnglishTranslations} from '@/lib/i18n';
+import {bootErrorLabels, bootingLabels, loadEnglishTranslations} from '@/lib/i18n';
 import {queryClient} from '@/lib/query-client';
 import {wsClient} from '@/lib/ws';
 import {
@@ -42,6 +42,29 @@ function BootLoader() {
       <div className="flex items-center gap-2 font-[system-ui] text-sm text-muted-foreground">
         <Loader2 className="size-5 animate-spin" />
         <span>{bootingLabels[lang]}</span>
+      </div>
+    </div>
+  );
+}
+
+// F-13: /auth/status itself failed (network/server). Explicit
+// error + retry — never fall through to the marketing landing,
+// which would look like a logout and hide the real problem.
+function BootError({onRetry}: {onRetry: () => void}) {
+  const lang = useAuthStore((state) => state.language);
+  const labels = bootErrorLabels[lang];
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-background p-4">
+      <div role="alert" className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-center">
+        <h1 className="text-lg font-bold text-foreground">{labels.title}</h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{labels.body}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-5 inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+        >
+          {labels.retry}
+        </button>
       </div>
     </div>
   );
@@ -91,16 +114,18 @@ function AppToaster() {
 export default function App() {
   const status = useAuthStore((s) => s.status);
   const passcodeRequired = useAuthStore((s) => s.passcodeRequired);
+  const sessionExpiredNotice = useAuthStore((s) => s.sessionExpiredNotice);
   const setBootState = useAuthStore((s) => s.setBootState);
 
-  useEffect(() => {
+  const boot = useCallback(() => {
+    let active = true;
     // Public pages (landing/login) default to the system theme; a
     // signed-in user's saved theme is applied with the boot state.
     applyThemeToDom(
       window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     );
     applyLanguageToDom(useAuthStore.getState().language);
-    let active = true;
+    setBootState({status: 'booting'});
     void getAuthStatus()
       .then((res) => {
         if (!active) return;
@@ -150,27 +175,41 @@ export default function App() {
             passcodeRequired: res.passcode_required,
           });
         } else {
+          // F-13: a supplied-but-invalid session goes to login
+          // with the expired reason, not the marketing landing.
           setBootState({
             status: 'unauthenticated',
             gowaConfigured: res.gowaConfigured,
+            sessionExpiredNotice: res.session_expired === true,
           });
         }
       })
       .catch(() => {
         if (!active) return;
-        setBootState({status: 'unauthenticated', gowaConfigured: false});
+        // F-13: boot failure is its own state (error + retry),
+        // never a silent drop to the landing as if logged out.
+        setBootState({status: 'boot_error', gowaConfigured: false});
       });
 
     return () => {
       active = false;
-      wsClient.stop();
     };
   }, [setBootState]);
+
+  useEffect(() => {
+    const cancel = boot();
+    return () => {
+      cancel();
+      wsClient.stop();
+    };
+  }, [boot]);
 
   let content: React.ReactNode;
 
   if (status === 'booting') {
     content = <BootLoader />;
+  } else if (status === 'boot_error') {
+    content = <BootError onRetry={() => boot()} />;
   } else if (status === 'tenant_expired') {
     content = <ExpiredPage />;
   } else if (status === 'setup_disabled') {
@@ -193,11 +232,14 @@ export default function App() {
         {/* Landing PR4: public landing before login; logged-in
             users take the authenticated branch below and land in
             the app, never here. */}
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/welcome" element={<LandingPage />} />
-        <Route path="/signup" element={<LandingPage focusSignup />} />
+        {/* F-13: an expired session lands on login with the
+            reason, not marketing; the login screen's signup link
+            clears the notice for an explicit choice to browse. */}
+        <Route path="/" element={sessionExpiredNotice ? <Navigate to="/login" replace /> : <LandingPage />} />
+        <Route path="/welcome" element={sessionExpiredNotice ? <Navigate to="/login" replace /> : <LandingPage />} />
+        <Route path="/signup" element={sessionExpiredNotice ? <Navigate to="/login" replace /> : <LandingPage focusSignup />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to={sessionExpiredNotice ? '/login' : '/'} replace />} />
       </Routes>
     );
   } else {

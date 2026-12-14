@@ -6,6 +6,22 @@ import {PRODUCT} from './product';
 
 export const bootingLabels = {ar: 'جاري تهيئة النظام...', en: 'Initializing system...'};
 
+// F-13: boot (/auth/status) failure screen labels. Kept beside
+// bootingLabels (both languages bundled) because App renders this
+// before the lazy English catalogue can load.
+export const bootErrorLabels = {
+  ar: {
+    title: 'تعذر الاتصال بالخادم',
+    body: 'ما قدرناش نتحقق من جلستك دلوقتي. دي مشكلة اتصال أو خادم — حسابك وبياناتك زي ما هي. جرّب تاني.',
+    retry: 'إعادة المحاولة',
+  },
+  en: {
+    title: 'Could not reach the server',
+    body: 'We could not verify your session right now. This is a connection or server problem — your account and data are untouched. Please try again.',
+    retry: 'Try again',
+  },
+};
+
 const ar = {
   appName: PRODUCT.nameAr,
   appSubtitle: PRODUCT.taglineAr,
