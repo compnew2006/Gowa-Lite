@@ -26,6 +26,7 @@ const DashboardPage = lazy(() => import('@/pages/dashboard'));
 const GroupsPage = lazy(() => import('@/pages/groups'));
 const LandingPage = lazy(() => import('@/pages/landing'));
 const LoginPage = lazy(() => import('@/pages/login'));
+const ExpiredPage = lazy(() => import('@/pages/expired'));
 const MiscPage = lazy(() => import('@/pages/misc'));
 const PlatformAdminPage = lazy(() => import('@/pages/platform-admin'));
 const RolesPage = lazy(() => import('@/pages/roles'));
@@ -129,6 +130,14 @@ export default function App() {
             gowaConfigured: res.gowaConfigured,
           });
           wsClient.sync();
+        } else if (res.tenant_expired) {
+          // F-9: live-but-expired session — expiry screen with
+          // logout, not a bounce to landing/login.
+          setBootState({
+            status: 'tenant_expired',
+            gowaConfigured: res.gowaConfigured,
+            tenantExpiresAt: res.tenant_expires_at ?? null,
+          });
         } else if (res.setup_disabled) {
           setBootState({
             status: 'setup_disabled',
@@ -162,6 +171,8 @@ export default function App() {
 
   if (status === 'booting') {
     content = <BootLoader />;
+  } else if (status === 'tenant_expired') {
+    content = <ExpiredPage />;
   } else if (status === 'setup_disabled') {
     content = (
       <Routes>

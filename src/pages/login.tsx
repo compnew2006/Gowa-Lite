@@ -7,6 +7,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {toApiError} from '@/lib/http';
+import {isTenantExpiredError} from '@/lib/tenant-expiry';
+import {TenantExpiredScreen} from '@/pages/expired';
 import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
 import {landingRoute, useAuthStore} from '@/stores/auth';
@@ -20,6 +22,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expiredAt, setExpiredAt] = useState<string | null | undefined>(undefined);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -44,11 +47,28 @@ export default function LoginPage() {
       wsClient.sync();
       navigate(landingRoute(session.user), {replace: true});
     } catch (err) {
-      setError(toApiError(err).message);
+      const apiError = toApiError(err);
+      if (isTenantExpiredError(apiError)) {
+        // F-9: translated expiry screen, never the raw server
+        // message (which used to carry the tenant UUID).
+        setExpiredAt(apiError.expires_at ?? null);
+        return;
+      }
+      setError(apiError.message);
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (expiredAt !== undefined) {
+    return (
+      <TenantExpiredScreen
+        expiresAt={expiredAt}
+        hasSession={false}
+        onBackToLogin={() => setExpiredAt(undefined)}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">

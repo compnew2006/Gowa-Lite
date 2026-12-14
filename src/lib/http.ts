@@ -104,6 +104,10 @@ http.interceptors.response.use(
           : status
             ? `خطأ في الخادم (${status})`
             : 'تعذر الاتصال بالخادم';
+      const expiresAt =
+        typeof (data as {expires_at?: unknown} | undefined)?.expires_at === 'string'
+          ? ((data as {expires_at: string}).expires_at)
+          : undefined;
 
       if (status === 429) {
         return localized429Message(code).then((localized) => {
@@ -116,7 +120,16 @@ http.interceptors.response.use(
         useAuthStore.getState().clearSession(false);
       }
 
-      const apiErr: ApiError = {status, code, message};
+      // F-9: the tenant expired mid-session — swap the whole app
+      // for the translated expiry screen (with logout) instead of
+      // letting every screen fail with the raw server message.
+      // The login call itself is unauthenticated, so it falls
+      // through to the login page's own expiry view.
+      if (code === 'TENANT_EXPIRED' && useAuthStore.getState().status === 'authenticated') {
+        useAuthStore.getState().setTenantExpired(expiresAt ?? null);
+      }
+
+      const apiErr: ApiError = {status, code, message, expires_at: expiresAt};
       return Promise.reject(apiErr);
     }
 

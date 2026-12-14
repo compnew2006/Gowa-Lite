@@ -44,6 +44,9 @@ export interface User {
   // users carry no tenant_id (undefined) and are NOT platform
   // admins — branch on `tenant_id === null`, never on absence.
   tenant_id?: string | null;
+  // Tenant subscription expiry (F-9): drives the 7-day countdown
+  // banner. Null/absent = never expires (or super-admin).
+  tenant_expires_at?: string | null;
   username: string;
   display_name: string;
   role: UserRole;
@@ -98,6 +101,11 @@ export interface AuthStatus {
   // Setup page shows the «رمز الإعداد» field iff this is true.
   passcode_required: boolean;
   authenticated: boolean;
+  // F-9: the supplied session belongs to an expired tenant. The
+  // boot gate shows the expiry screen (with logout) instead of
+  // treating it as a vanished session.
+  tenant_expired?: boolean;
+  tenant_expires_at?: string | null;
   user: User | null;
   gowaConfigured: boolean;
 }
