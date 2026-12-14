@@ -260,8 +260,8 @@ const ar = {
     planName: 'اسم الباقة',
     maxDevices: 'أقصى حسابات واتساب',
     maxUsers: 'أقصى مستخدمين',
-    storageQuota: 'حصة التخزين (بايت)',
-    diskQuota: 'حصة قرص الوسائط (بايت)',
+    storageQuota: 'حصة التخزين (GB)',
+    diskQuota: 'حصة قرص الوسائط (GB)',
     durationDays: 'المدة (يوم)',
     zeroUnlimited: 'صفر = غير محدود',
     limitRequired: 'اكتب رقمًا في كل خانة حد — صفر يعني غير محدود، والخانة الفاضية مش هتتحفظ.',
@@ -279,6 +279,10 @@ const ar = {
     savedToast: 'تم الحفظ',
     deletedToast: 'تم الحذف',
     deleteTenantConfirm: (name: string) => `حذف العميل «${name}» نهائيًا؟`,
+    assignPlanConfirm: (tenant: string, from: string, to: string) =>
+      `تغيير باقة «${tenant}» من «${from}» إلى «${to}»؟ الحدود الجديدة هتتطبق فورًا.`,
+    lowerLimitsConfirm: (fields: string) =>
+      `انت بتقلّل حدود شغالة على عملاء حقيقيين: ${fields}. متأكد؟`,
     deletePlanConfirm: (name: string) => `حذف الباقة «${name}» نهائيًا؟`,
     deleteTenant: 'حذف العميل',
     deletePlan: 'حذف الباقة',
@@ -314,8 +318,8 @@ const ar = {
     trialDurationHint: 'من يوم واحد لحد 3650 يوم، ولازم تكون يوم على الأقل لو التسجيل مفتوح.',
     trialMaxDevices: 'أقصى حسابات واتساب في التجربة',
     trialMaxUsers: 'أقصى مستخدمين في التجربة',
-    trialStorageQuota: 'حصة تخزين التجربة (بايت)',
-    trialDiskQuota: 'حصة قرص وسائط التجربة (بايت)',
+    trialStorageQuota: 'حصة تخزين التجربة (GB)',
+    trialDiskQuota: 'حصة قرص وسائط التجربة (GB)',
     trialLoadError: 'تعذّر تحميل إعدادات الفترة التجريبية.',
     trialDurationInvalid: 'مدة التجربة لازم تكون يوم على الأقل طول ما التسجيل التجريبي مفتوح.',
     // F-12: super-admin resets a tenant admin's password.
