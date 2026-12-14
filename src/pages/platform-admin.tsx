@@ -165,6 +165,21 @@ export default function PlatformAdminPage() {
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
   const isLoading = plansQuery.isPending || tenantsQuery.isPending;
   const loadError = plansQuery.error ?? tenantsQuery.error;
+  // F-10 first-run order: tenant creation requires a plan
+  // (plan_id is required server-side), so with no sellable plan the
+  // tenant form is a dead end. Show the steps and gate Add Tenant
+  // until a plan exists instead of letting the admin fill a form
+  // whose plan picker is empty.
+  const needPlanFirst = !isLoading && sellablePlans.length === 0;
+  const showFirstRun = !isLoading && (sellablePlans.length === 0 || tenants.length === 0);
+  const openPlanForm = () => {
+    setPlanForm({...emptyPlanForm});
+    requestAnimationFrame(() => {
+      document
+        .getElementById('platform-plans')
+        ?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    });
+  };
 
   // Seed the trial form once from the server; after that the draft
   // is the admin's until saved (a background refetch must not
@@ -404,6 +419,32 @@ export default function PlatformAdminPage() {
         </div>
       )}
 
+      {showFirstRun && (
+        <section
+          aria-label={t.platformAdmin.firstRunTitle}
+          className="flex flex-col gap-2 rounded-xl border border-border bg-card px-4 py-4"
+        >
+          <h2 className="text-base font-bold text-foreground">{t.platformAdmin.firstRunTitle}</h2>
+          <ol className="list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
+            <li className={sellablePlans.length > 0 ? 'line-through opacity-70' : undefined}>
+              {t.platformAdmin.firstRunPlanFirst}
+            </li>
+            <li className={tenants.length > 0 ? 'line-through opacity-70' : undefined}>
+              {t.platformAdmin.firstRunTenantNext}
+            </li>
+            <li>{t.platformAdmin.firstRunAccountLast}</li>
+          </ol>
+          {needPlanFirst && (
+            <div>
+              <Button size="sm" onClick={openPlanForm}>
+                <Plus className="size-4" />
+                <span>{t.platformAdmin.addPlan}</span>
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Tenants */}
       <section aria-label={t.platformAdmin.tenants} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -411,10 +452,21 @@ export default function PlatformAdminPage() {
             <Building2 className="size-4" />
             {t.platformAdmin.tenants}
           </h2>
-          <Button size="sm" onClick={() => setTenantFormOpen((open) => !open)}>
-            <Plus className="size-4" />
-            <span>{t.platformAdmin.addTenant}</span>
-          </Button>
+          <span className="flex items-center gap-2">
+            {needPlanFirst && (
+              <span className="text-xs font-semibold text-destructive">
+                {t.platformAdmin.needPlanFirst}
+              </span>
+            )}
+            <Button
+              size="sm"
+              disabled={needPlanFirst}
+              onClick={() => setTenantFormOpen((open) => !open)}
+            >
+              <Plus className="size-4" />
+              <span>{t.platformAdmin.addTenant}</span>
+            </Button>
+          </span>
         </div>
 
         {tenantFormOpen && (
@@ -590,7 +642,7 @@ export default function PlatformAdminPage() {
       </section>
 
       {/* Plans */}
-      <section aria-label={t.platformAdmin.plans} className="flex flex-col gap-3">
+      <section id="platform-plans" aria-label={t.platformAdmin.plans} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-foreground">{t.platformAdmin.plans}</h2>
           {trialSnapshotCount > 0 && (
@@ -606,7 +658,7 @@ export default function PlatformAdminPage() {
               </Label>
             </span>
           )}
-          <Button size="sm" onClick={() => setPlanForm({...emptyPlanForm})}>
+          <Button size="sm" onClick={openPlanForm}>
             <Plus className="size-4" />
             <span>{t.platformAdmin.addPlan}</span>
           </Button>

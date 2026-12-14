@@ -1,8 +1,8 @@
 import {useState, type FormEvent} from 'react';
-import {CheckCircle2, Loader2, ShieldCheck} from 'lucide-react';
+import {Loader2, ShieldCheck} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
-import {submitInitialSetup, testGowaSettings} from '@/api/client';
+import {submitInitialSetup} from '@/api/client';
 import {LanguageToggle} from '@/components/language-toggle';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -25,14 +25,7 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
   // server requires it (gowa-unified D34).
   const [passcode, setPasscode] = useState('');
 
-  const [gowaUrl, setGowaUrl] = useState('');
-  const [gowaName, setGowaName] = useState('');
-  const [gowaUsername, setGowaUsername] = useState('');
-  const [gowaPassword, setGowaPassword] = useState('');
-
   const [submitting, setSubmitting] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [probeMessage, setProbeMessage] = useState<{ok: boolean; text: string} | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -51,16 +44,13 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
         username: username.trim(),
         password,
         ...(passcodeRequired ? {passcode} : {}),
-        gowa_url: gowaUrl.trim() || undefined,
-        gowa_name: gowaName.trim() || undefined,
-        gowa_username: gowaUsername.trim() || undefined,
-        gowa_password: gowaPassword || undefined,
       });
       if (!session?.token || !session?.user) {
         setError(t.login.incompleteSession);
         return;
       }
-      setSession(session.token, session.user, Boolean(gowaUrl.trim()));
+      // Embedded WhatsApp server is always configured (F-10).
+      setSession(session.token, session.user, true);
       wsClient.sync();
       toast.success(t.setup.successToast);
       navigate(landingRoute(session.user), {replace: true});
@@ -77,27 +67,6 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
       );
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleTest = async () => {
-    if (!gowaUrl.trim()) return;
-    setTesting(true);
-    setProbeMessage(null);
-    try {
-      const res = await testGowaSettings({
-        gowa_url: gowaUrl.trim(),
-        gowa_username: gowaUsername.trim(),
-        gowa_password: gowaPassword,
-      });
-      setProbeMessage({
-        ok: res.ok,
-        text: res.ok ? t.setup.testSuccess(res.devicesCount) : res.error || t.setup.testFailed,
-      });
-    } catch (err) {
-      setProbeMessage({ok: false, text: toApiError(err).message});
-    } finally {
-      setTesting(false);
     }
   };
 
@@ -214,83 +183,18 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
             )}
           </div>
 
-          <div className="space-y-3 border-t border-border pt-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-foreground">{t.setup.gowaSection}</h2>
-              <span className="text-xs text-muted-foreground">{t.setup.gowaEditLater}</span>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="setup-gowa-url">{t.setup.gowaUrl}</Label>
-              <Input
-                id="setup-gowa-url"
-                dir="ltr"
-                placeholder="http://localhost:3000"
-                value={gowaUrl}
-                onChange={(e) => setGowaUrl(e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="setup-gowa-name">{t.setup.gowaName}</Label>
-              <Input
-                id="setup-gowa-name"
-                placeholder={t.optional}
-                value={gowaName}
-                onChange={(e) => setGowaName(e.target.value)}
-              />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="setup-gowa-user">{t.setup.basicUser}</Label>
-                <Input
-                  id="setup-gowa-user"
-                  dir="ltr"
-                  placeholder={t.optional}
-                  value={gowaUsername}
-                  onChange={(e) => setGowaUsername(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="setup-gowa-pass">{t.setup.basicPass}</Label>
-                <Input
-                  id="setup-gowa-pass"
-                  type="password"
-                  dir="ltr"
-                  placeholder={t.optional}
-                  value={gowaPassword}
-                  onChange={(e) => setGowaPassword(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {gowaUrl.trim() && (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={testing}
-                  onClick={handleTest}
-                >
-                  {testing && <Loader2 className="size-3.5 animate-spin" />}
-                  <span>{t.setup.testConnection}</span>
-                </Button>
-                {probeMessage && (
-                  <span
-                    className={`flex items-center gap-1 text-xs ${
-                      probeMessage.ok
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-destructive'
-                    }`}
-                  >
-                    {probeMessage.ok && <CheckCircle2 className="size-3.5" />}
-                    {probeMessage.text}
-                  </span>
-                )}
-              </div>
-            )}
+          {/* F-10: first-run order. No external gowa server section:
+              the unified server ignores the external-server fields on setup and its
+              connection test needs an authenticated session, so the
+              old section only produced a 401 and false confidence. */}
+          <div className="space-y-2 border-t border-border pt-4">
+            <h2 className="text-sm font-semibold text-foreground">{t.setup.stepsTitle}</h2>
+            <ol className="list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
+              <li>{t.setup.stepAdmin}</li>
+              <li>{t.setup.stepPlan}</li>
+              <li>{t.setup.stepTenant}</li>
+              <li>{t.setup.stepAccount}</li>
+            </ol>
           </div>
 
           {error && (

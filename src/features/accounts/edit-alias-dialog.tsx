@@ -10,6 +10,7 @@ import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {UNIFIED_CHATS_QUERY_PREFIX} from '@/features/chat/inbox-query-keys';
+import {isValidDeviceName} from '@/lib/device-name';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
@@ -31,6 +32,11 @@ export function EditAliasDialog({
       setAlias(device.alias || device.display_name || '');
     }
   }, [device]);
+
+  // F-10: same instant English-only validation as creation; the
+  // rename endpoint shares the server rule (D21 R-N2), so a
+  // grandfathered Arabic alias must be renamed to English to save.
+  const aliasInvalid = !isValidDeviceName(alias.trim());
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -70,16 +76,24 @@ export function EditAliasDialog({
           <Label htmlFor="account-alias-input">{t.accounts.displayNameLabel}</Label>
           <Input
             id="account-alias-input"
+            dir="ltr"
+            aria-invalid={aliasInvalid}
             placeholder={t.accounts.aliasPlaceholder}
             value={alias}
             onChange={(event) => setAlias(event.target.value)}
           />
         </div>
+        <p className="text-xs text-muted-foreground">{t.accounts.nameEnglishHint}</p>
+        {aliasInvalid && alias.trim() !== '' && (
+          <p role="alert" className="text-xs font-semibold text-destructive">
+            {t.accounts.nameInvalid}
+          </p>
+        )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t.cancel}
           </Button>
-          <Button type="submit" disabled={mutation.isPending}>
+          <Button type="submit" disabled={mutation.isPending || aliasInvalid}>
             {mutation.isPending && <Loader2 className="size-4 animate-spin" />}
             <span>{t.save}</span>
           </Button>

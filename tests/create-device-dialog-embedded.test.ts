@@ -301,7 +301,14 @@ describe('PR16 create-device dialog — embedded connection (D1 / R-E5)', () => 
     // Exactly one real choice (the embedded server) → it is pre-selected,
     // so the form never strands with no action.
     assert.equal(select.value, 'embedded', 'embedded is pre-selected when it is the only choice');
-    assert.equal(submitButton()?.disabled, false, 'submit is enabled');
+    // F-10: submit also waits for an English name (server requires at
+    // least one of display name / device ID, English only).
+    assert.equal(submitButton()?.disabled, true, 'submit waits for a name');
+    setInputValue(
+      document.querySelector<HTMLInputElement>('#device-display-name')!,
+      'Test Slot',
+    );
+    assert.equal(submitButton()?.disabled, false, 'submit is enabled with a name');
   });
 
   it('R-E5: creating a local account with no remote connection posts no connection_id and lists the slot', async () => {
@@ -349,7 +356,13 @@ describe('PR16 create-device dialog — embedded connection (D1 / R-E5)', () => 
     assert.equal(submitButton()?.disabled, true, 'submit waits for an explicit choice');
 
     setSelectValue(select, 'embedded');
-    assert.equal(submitButton()?.disabled, false, 'submit enables once embedded is chosen');
+    // F-10: still needs an English name before submit enables.
+    assert.equal(submitButton()?.disabled, true, 'submit waits for a name');
+    setInputValue(
+      document.querySelector<HTMLInputElement>('#device-display-name')!,
+      'Test Slot',
+    );
+    assert.equal(submitButton()?.disabled, false, 'submit enables once embedded + name are set');
   });
 
   it('with two remote connections nothing is pre-selected', async () => {

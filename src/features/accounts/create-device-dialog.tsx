@@ -10,6 +10,7 @@ import {Dialog} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {invalidateConnectionScopedQueries} from '@/lib/connection-invalidation';
+import {isValidDeviceName} from '@/lib/device-name';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
@@ -61,6 +62,19 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
       setConnectionId(connectionOptions[0].id);
     }
   }, [open, connectionsLoaded, connectionOptions]);
+
+  // F-10: instant validation mirroring the server's English-only
+  // name rule (D21) — an Arabic name must fail here with a clear
+  // message, not after submit with the server's English error. At
+  // least one of display name / device ID is required server-side.
+  const displayNameInvalid = displayName.trim() !== '' && !isValidDeviceName(displayName.trim());
+  const deviceIdInvalid = deviceId.trim() !== '' && !isValidDeviceName(deviceId.trim());
+  const nameMissing = displayName.trim() === '' && deviceId.trim() === '';
+  const nameError = displayNameInvalid || deviceIdInvalid
+    ? t.accounts.nameInvalid
+    : nameMissing
+      ? t.accounts.nameRequired
+      : null;
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -136,6 +150,8 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
             <Label htmlFor="device-display-name">{t.accounts.displayNameOptional}</Label>
             <Input
               id="device-display-name"
+              dir="ltr"
+              aria-invalid={displayNameInvalid}
               placeholder={t.accounts.displayNamePlaceholder}
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
@@ -185,17 +201,30 @@ export function CreateDeviceDialog({compact = false}: {compact?: boolean}) {
             <Input
               id="device-custom-id"
               dir="ltr"
+              aria-invalid={deviceIdInvalid}
               placeholder={t.accounts.deviceIdPlaceholder}
               value={deviceId}
               onChange={(event) => setDeviceId(event.target.value)}
             />
           </div>
 
+          <p className="text-xs text-muted-foreground">{t.accounts.nameEnglishHint}</p>
+          {nameError && (
+            <p
+              role="alert"
+              className={`text-xs font-semibold ${
+                nameMissing ? 'text-muted-foreground' : 'text-destructive'
+              }`}
+            >
+              {nameError}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               {t.cancel}
             </Button>
-            <Button type="submit" disabled={mutation.isPending || !connectionId}>
+            <Button type="submit" disabled={mutation.isPending || !connectionId || nameError !== null}>
               {mutation.isPending && <Loader2 className="size-4 animate-spin" />}
               <span>{t.accounts.createSubmit}</span>
             </Button>

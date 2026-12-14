@@ -17,10 +17,9 @@ export function submitInitialSetup(payload: {
   // The bootstrap passcode (ADMIN_PASSCODE): sent only when the
   // Setup page shows the «رمز الإعداد» field (gowa-unified D34).
   passcode?: string;
-  gowa_url?: string;
-  gowa_name?: string;
-  gowa_username?: string;
-  gowa_password?: string;
+  // F-10: no external-server fields — the unified server's setup handler
+  // ignores them (the WhatsApp server is embedded); sending them
+  // only pretended an external server was being configured.
 }): Promise<{token: string; user: User}> {
   return results(http.post('/auth/setup', payload));
 }
