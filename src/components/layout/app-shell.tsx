@@ -337,12 +337,17 @@ export function AppShell() {
               {t.appName}
             </span>
           ) : (
-            <span
-              aria-hidden="true"
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-accent-foreground select-none"
-            >
-              {t.appName.slice(0, 1)}
-            </span>
+            // Icon rail: the brand mark only when there is no toggle
+            // beside it (below lg) — mark + toggle together overflow
+            // the 62px rail and clip.
+            !wideViewport && (
+              <span
+                aria-hidden="true"
+                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-accent-foreground select-none"
+              >
+                {t.appName.slice(0, 1)}
+              </span>
+            )
           )}
           {wideViewport && (
             <button
