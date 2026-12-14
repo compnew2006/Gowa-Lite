@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import {useNavigate, useSearchParams} from 'react-router-dom';
+import {toast} from 'sonner';
 import {
   GowaSetupNotice,
   isGowaConnectionError,
@@ -246,14 +247,25 @@ export default function ChatsPage() {
       setMode('unified');
       if (openChat(paramDevice, resolvedJid, paramConnection || undefined)) {
         setMobileShowMessages(true);
+      } else {
+        // F-11: a direct link to an ungranted device used to fail
+        // silently; say why (DEVICE_FORBIDDEN, localized).
+        toast.error(t.errors.DEVICE_FORBIDDEN);
       }
     } else if (paramDevice) {
+      const allowed = user?.allowed_device_ids;
+      if (allowed?.length && !allowed.includes(paramDevice)) {
+        toast.error(t.errors.DEVICE_FORBIDDEN);
+        clearSelection();
+        setMobileShowMessages(false);
+        return;
+      }
       setMode('unified');
       setSelectedDeviceIds([paramDevice]);
       clearSelection();
       setMobileShowMessages(false);
     }
-  }, [clearSelection, navigate, openChat, searchParams, searchParamsKey]);
+  }, [clearSelection, navigate, openChat, searchParams, searchParamsKey, t, user?.allowed_device_ids]);
 
   const hasActiveFilter =
     selectedDeviceIds.length > 0 || Boolean(search.trim()) || hasMedia;

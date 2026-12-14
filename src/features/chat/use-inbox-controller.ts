@@ -14,6 +14,7 @@ import {messageHistoryOptions} from '@/features/chat/message-history-query';
 import {chatUniqueKey, resolveSelectedUnifiedChat} from '@/features/chat/selected-chat';
 import {resolveArchivedListMode} from '@/features/chat/chat-ui-helpers';
 import {usePaginatedChats} from '@/features/chat/use-paginated-chats';
+import {localizedErrorMessage} from '@/lib/error-codes';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
@@ -173,7 +174,12 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
             kind: 'warning',
           });
         } else {
-          toast.error(res.failed[0]?.message || t.chats.bulkPartialToast(0, failCount));
+          // F-11: localize by code, never the raw server message.
+          toast.error(
+            res.failed[0]?.code
+              ? localizedErrorMessage(t.errors, res.failed[0].code)
+              : t.chats.bulkPartialToast(0, failCount),
+          );
         }
         await queryClient.invalidateQueries({queryKey: UNIFIED_CHATS_QUERY_PREFIX});
         void queryClient.invalidateQueries({queryKey: chatLifecycleQueryKeys.all});
@@ -183,7 +189,7 @@ export function useInboxController(deviceIds: string[], canViewAll: boolean) {
         setIsBulkPending(false);
       }
     },
-    [queryClient, t.chats, userId],
+    [queryClient, t, userId],
   );
 
   useEffect(() => {
