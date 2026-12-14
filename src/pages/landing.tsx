@@ -71,7 +71,6 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
   const [tenantName, setTenantName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -156,8 +155,7 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
       document.getElementById('signup-password')?.focus();
       return;
     }
-    if (!tenantName.trim() || !/^[A-Za-z0-9._-]{3,32}$/.test(username.trim()) ||
-        (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) {
+    if (!tenantName.trim() || !/^[A-Za-z0-9._-]{3,32}$/.test(username.trim())) {
       setError(signupErrorMessage('VALIDATION_ERROR', lang));
       return;
     }
@@ -168,7 +166,6 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         tenant_name: tenantName.trim(),
         username: username.trim(),
         password,
-        ...(email.trim() ? {email: email.trim()} : {}),
       });
       if (!session?.token || !session?.user) {
         setError(signupErrorMessage('UNKNOWN', lang));
@@ -413,19 +410,6 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
                     required
                   />
                   <p className="text-[11px] text-muted-foreground">{copy.passwordHint}</p>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="signup-email">
-                    {copy.email} <span className="text-muted-foreground">({copy.emailOptional})</span>
-                  </Label>
-                  <Input
-                    id="signup-email"
-                    type="email"
-                    dir="ltr"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
                 </div>
                 {error && (
                   <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

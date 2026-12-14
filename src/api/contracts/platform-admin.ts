@@ -94,3 +94,16 @@ export interface PlatformTenantPayload {
   admin_password?: string;
   admin_display_name?: string;
 }
+
+// One user row of a tenant as the super-admin sees it
+// (GET /api/admin/tenants/:id/users). F-12 uses it to pick the
+// tenant admin whose password is being reset.
+export interface PlatformTenantUser {
+  id: number;
+  tenant_id: string | null;
+  username: string;
+  display_name: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+}

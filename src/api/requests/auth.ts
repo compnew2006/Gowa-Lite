@@ -47,3 +47,13 @@ export function updateMyTheme(theme: ThemePreference): Promise<User> {
 }
 
 // Users & RBAC Roles
+
+// F-12 self-service password change: the server revokes every
+// session (this one included) and returns a fresh token — the
+// caller must swap its stored token for the returned one.
+export function changeMyPassword(payload: {
+  current_password: string;
+  new_password: string;
+}): Promise<{token: string; revokedCount: number}> {
+  return results(http.post('/auth/change-password', payload));
+}

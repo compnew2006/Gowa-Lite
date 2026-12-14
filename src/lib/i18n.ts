@@ -155,6 +155,7 @@ const ar = {
     logoutEverywhere: 'تسجيل الخروج من كل الأجهزة',
     loggedOutEverywhereToast: 'تم تسجيل الخروج من كل الأجهزة الأخرى',
     accountMenu: 'قائمة الحساب',
+    changePassword: 'تغيير كلمة المرور',
     loggedOutToast: 'تم تسجيل الخروج',
     wsConnected: 'بث مباشر متصل',
     wsConnectedShort: 'متصل',
@@ -299,6 +300,30 @@ const ar = {
     trialDiskQuota: 'حصة قرص وسائط التجربة (بايت)',
     trialLoadError: 'تعذّر تحميل إعدادات الفترة التجريبية.',
     trialDurationInvalid: 'مدة التجربة لازم تكون يوم على الأقل طول ما التسجيل التجريبي مفتوح.',
+    // F-12: super-admin resets a tenant admin's password.
+    resetAdminPassword: 'إعادة تعيين كلمة مرور مسؤول العميل',
+    resetHint: 'لو مسؤول العميل نسي كلمة المرور، عيّن له واحدة جديدة هنا وبلّغه بيها. كل جلساته المفتوحة هتتقفل فورًا.',
+    resetSelectAdmin: 'مسؤول العميل',
+    resetNewPassword: 'كلمة المرور الجديدة (8 أحرف فأكثر)',
+    resetConfirmPassword: 'تأكيد كلمة المرور الجديدة',
+    resetSubmit: 'تعيين كلمة المرور',
+    resetSuccessToast: 'تم تعيين كلمة مرور جديدة لمسؤول العميل وقفل جلساته',
+    resetNoAdmin: 'العميل ده معندوش مسؤول لسه.',
+    resetLoadError: 'تعذّر تحميل مستخدمي العميل.',
+  },
+
+  // F-12: self-service password change (account menu).
+  changePassword: {
+    title: 'تغيير كلمة المرور',
+    hint: 'بعد التغيير، كل الجلسات المفتوحة على أجهزة تانية هتتقفل، وجلستك هنا هتكمّل عادي.',
+    current: 'كلمة المرور الحالية',
+    next: 'كلمة المرور الجديدة (8 أحرف فأكثر)',
+    confirm: 'تأكيد كلمة المرور الجديدة',
+    submit: 'تغيير كلمة المرور',
+    successToast: 'تم تغيير كلمة المرور وقفل الجلسات التانية',
+    mismatch: 'كلمتا المرور الجديدتين غير متطابقتين',
+    tooShort: 'كلمة المرور الجديدة قصيرة: لازم 8 أحرف على الأقل.',
+    sameAsCurrent: 'كلمة المرور الجديدة لازم تختلف عن الحالية.',
   },
 
   chats: {

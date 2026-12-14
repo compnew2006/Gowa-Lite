@@ -1,9 +1,10 @@
-import {http} from '@/lib/http';
+import {http, results} from '@/lib/http';
 import type {
   PlatformPlan,
   PlatformPlanPayload,
   PlatformTenant,
   PlatformTenantPayload,
+  PlatformTenantUser,
   PlatformTrialSettings,
   PlatformTrialSettingsPayload,
 } from '@/api/contracts/platform-admin';
@@ -89,4 +90,27 @@ export async function updatePlatformTrialSettings(
 ): Promise<PlatformTrialSettings> {
   const res = await http.put<PlatformTrialSettings>('/admin/trial-settings', payload);
   return res.data;
+}
+
+export async function listPlatformTenantUsers(
+  tenantId: string,
+): Promise<PlatformTenantUser[]> {
+  const res = await http.get<{users: PlatformTenantUser[]}>(
+    `/admin/tenants/${tenantId}/users`,
+  );
+  return res.data.users ?? [];
+}
+
+// F-12 recovery: reset a tenant ADMIN's password. The server
+// revokes all of that admin's sessions; a non-admin target is a 404.
+export function resetPlatformTenantAdminPassword(
+  tenantId: string,
+  userId: number,
+  newPassword: string,
+): Promise<{revokedCount: number}> {
+  return results(
+    http.post(`/admin/tenants/${tenantId}/users/${userId}/reset-password`, {
+      new_password: newPassword,
+    }),
+  );
 }

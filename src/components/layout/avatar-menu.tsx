@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
-import {LogOut, Moon, Sun} from 'lucide-react';
+import {KeyRound, LogOut, Moon, Sun} from 'lucide-react';
+import {ChangePasswordDialog} from '@/components/layout/change-password-dialog';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
 
@@ -28,6 +29,7 @@ export function AvatarMenu({
 }) {
   const {t} = useI18n();
   const [open, setOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -59,6 +61,7 @@ export function AvatarMenu({
   };
 
   return (
+    <>
     <div ref={menuRef} className={cn('relative', expanded && 'w-full')}>
       <button
         type="button"
@@ -113,6 +116,18 @@ export function AvatarMenu({
           <button
             type="button"
             role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setChangePasswordOpen(true);
+            }}
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <KeyRound className="size-4" />
+            {t.nav.changePassword}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             onClick={handleLogout}
             className={cn(
               'flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm',
@@ -126,5 +141,7 @@ export function AvatarMenu({
         </div>
       )}
     </div>
+    <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
+    </>
   );
 }

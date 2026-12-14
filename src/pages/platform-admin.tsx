@@ -1,6 +1,6 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Building2, Loader2, LogOut, Pencil, Plus, ShieldCheck, Sparkles, Trash2} from 'lucide-react';
+import {Building2, KeyRound, Loader2, LogOut, Pencil, Plus, ShieldCheck, Sparkles, Trash2} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {
@@ -26,6 +26,8 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Switch} from '@/components/ui/switch';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
+import {ChangePasswordDialog} from '@/components/layout/change-password-dialog';
+import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
 import {wsClient} from '@/lib/ws';
 import {useAuthStore} from '@/stores/auth';
 
@@ -116,6 +118,7 @@ export default function PlatformAdminPage() {
   const navigate = useNavigate();
   const clearSession = useAuthStore((state) => state.clearSession);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // The platform admin area is the super-admin's only screen, so it gets
   // its own visible sign-out control (same sequence as the app shell):
@@ -387,7 +390,7 @@ export default function PlatformAdminPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <ShieldCheck className="size-5" />
@@ -397,10 +400,17 @@ export default function PlatformAdminPage() {
             <p className="text-xs text-muted-foreground">{t.platformAdmin.subtitle}</p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={handleLogout} disabled={loggingOut}>
-          <LogOut className="size-4" />
-          <span>{t.nav.logout}</span>
-        </Button>
+        <span className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setChangePasswordOpen(true)}>
+            <KeyRound className="size-4" />
+            <span>{t.nav.changePassword}</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleLogout} disabled={loggingOut}>
+            <LogOut className="size-4" />
+            <span>{t.nav.logout}</span>
+          </Button>
+        </span>
+        <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       </div>
 
       {loadError && (
@@ -622,6 +632,7 @@ export default function PlatformAdminPage() {
                 >
                   {t.platformAdmin.saveExpiry}
                 </Button>
+                <ResetTenantAdminPassword tenant={tenant} />
                 <Button
                   variant="ghost"
                   size="icon"
