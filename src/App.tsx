@@ -129,6 +129,11 @@ export default function App() {
             gowaConfigured: res.gowaConfigured,
           });
           wsClient.sync();
+        } else if (res.setup_disabled) {
+          setBootState({
+            status: 'setup_disabled',
+            gowaConfigured: res.gowaConfigured,
+          });
         } else if (res.setup_available) {
           setBootState({
             status: 'needs_setup',
@@ -157,6 +162,13 @@ export default function App() {
 
   if (status === 'booting') {
     content = <BootLoader />;
+  } else if (status === 'setup_disabled') {
+    content = (
+      <Routes>
+        <Route path="/setup" element={<SetupPage setupDisabled />} />
+        <Route path="*" element={<Navigate to="/setup" replace />} />
+      </Routes>
+    );
   } else if (status === 'needs_setup') {
     content = (
       <Routes>

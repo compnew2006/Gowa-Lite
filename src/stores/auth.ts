@@ -2,7 +2,7 @@ import {create} from 'zustand';
 import type {LanguagePreference, ThemePreference, User} from '@/api/types';
 import {queryClient} from '@/lib/query-client';
 
-export type AuthBootStatus = 'booting' | 'needs_setup' | 'unauthenticated' | 'authenticated';
+export type AuthBootStatus = 'booting' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated';
 
 interface AuthState {
   status: AuthBootStatus;
