@@ -390,7 +390,7 @@ export default function PlatformAdminPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <ShieldCheck className="size-5" />
