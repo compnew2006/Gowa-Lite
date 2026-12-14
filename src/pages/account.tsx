@@ -14,6 +14,7 @@ import {
 } from '@/components/layout/split-workspace';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
+import {accountErrorMessage} from '@/features/accounts/account-display';
 import {AccountLookupDetail} from '@/features/accounts/account-lookup-detail';
 import {useAccountLookup} from '@/features/accounts/use-account-lookup';
 import {formatJidPhone} from '@/features/chat/display-name';
@@ -184,7 +185,7 @@ export default function AccountPage() {
               </div>
             ) : contactsQuery.error ? (
               <div className="p-6 text-center text-xs text-destructive">
-                {toApiError(contactsQuery.error).message}
+                {accountErrorMessage(contactsQuery.error, t, t.account.contactsLoadError)}
               </div>
             ) : filteredContacts.length === 0 ? (
               <div className="p-6 text-center text-xs text-muted-foreground">
