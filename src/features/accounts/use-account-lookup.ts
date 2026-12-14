@@ -13,6 +13,8 @@ import type {
   UserInfoResponse,
 } from '@/api/types';
 import {toApiError} from '@/lib/http';
+import {useI18n} from '@/lib/i18n';
+import {accountErrorMessage} from './account-display';
 import {normalizeSearchInput} from '@/lib/phone';
 import {isBusinessProfileNotFoundCode} from '../../../shared/business-profile.ts';
 
@@ -21,6 +23,7 @@ export type AccountLookupMode = 'info' | 'check' | 'avatar' | 'business';
 // Phase 6.2: lookup state + mutation moved verbatim from src/pages/account.tsx.
 // The page keeps the device/contacts sidebar; this hook owns the detail side.
 export function useAccountLookup(deviceId: string) {
+  const {t} = useI18n();
   const [lookupMode, setLookupMode] = useState<AccountLookupMode>('info');
   const [isPreviewAvatar, setIsPreviewAvatar] = useState(false);
   const [isCommunityAvatar, setIsCommunityAvatar] = useState(false);
@@ -127,7 +130,7 @@ export function useAccountLookup(deviceId: string) {
         setBusinessNotFound(true);
         return;
       }
-      setLookupError(apiErr.message);
+      setLookupError(accountErrorMessage(err, t, t.account.lookupError));
     },
   });
 

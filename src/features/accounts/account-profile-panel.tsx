@@ -21,6 +21,7 @@ import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {toastWithView} from '@/lib/toast-with-view';
 import {hasUserPermission, useAuthStore} from '@/stores/auth';
+import {accountErrorMessage} from './account-display';
 
 export function AccountProfilePanel({
   device,
@@ -59,7 +60,7 @@ export function AccountProfilePanel({
       setPushName('');
       onDeviceUpdated();
     },
-    onError: (err) => toast.error(toApiError(err).message),
+    onError: (err) => toast.error(accountErrorMessage(err, t, t.account.pushNameUpdateError)),
   });
 
   const avatarMutation = useMutation({
@@ -76,7 +77,8 @@ export function AccountProfilePanel({
       setMyAvatarUrl(null);
       void queryClient.invalidateQueries({queryKey: ['contact-avatar', connectionId ?? TRANSITIONAL_CONNECTION_ID, device.id]});
     },
-    onError: (err) => toast.error(toApiError(err).message),
+    onError: (err) =>
+      toast.error(accountErrorMessage(err, t, t.account.avatarUpdateError, t.account.avatarInvalid)),
   });
 
   const loadMyAvatarMutation = useMutation({
@@ -94,7 +96,7 @@ export function AccountProfilePanel({
         setMyAvatarUrl(res.url);
       }
     },
-    onError: (err) => toast.error(toApiError(err).message),
+    onError: (err) => toast.error(accountErrorMessage(err, t, t.account.avatarLoadError)),
   });
 
   const privacyEntries = Object.entries(privacyQuery.data ?? {}).filter(
