@@ -64,7 +64,10 @@ export default function AccountPage() {
   }, [contacts, contactSearch]);
 
   const typedTarget = contactSearch.trim();
-  const hasDetail = Boolean(lookupTarget.trim());
+  // Keep the detail mounted while a lookup error is showing: clearing
+  // the target used to unmount the panel silently (no message); now
+  // the empty-target required message stays visible in the panel.
+  const hasDetail = Boolean(lookupTarget.trim()) || Boolean(lookup.lookupError);
 
   const deviceErr = deviceState.error ? toApiError(deviceState.error) : null;
   if (deviceErr && isGowaConnectionError(deviceErr)) {
