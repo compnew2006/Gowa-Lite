@@ -256,6 +256,8 @@ export function AccountWorkspacePanel({
               key={tab.id}
               type="button"
               role="tab"
+              id={`account-workspace-tab-${tab.id}`}
+              aria-controls="account-workspace-panel"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
@@ -273,9 +275,18 @@ export function AccountWorkspacePanel({
         })}
       </div>
 
-      {/* Workspace Body */}
+      {/* Workspace Body — the single rendered panel for the tablist
+          above: every tab controls it, it is labelled by the
+          selected tab (only the active panel is mounted, so a
+          per-tab panel id would dangle for inactive tabs). */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="mx-auto max-w-3xl space-y-5">
+        <div
+          role="tabpanel"
+          id="account-workspace-panel"
+          aria-labelledby={`account-workspace-tab-${activeTab}`}
+          tabIndex={0}
+          className="mx-auto max-w-3xl space-y-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
           {activeTab === 'connection' && (
             <>
               {!isLoggedIn && canWriteAccounts && (
