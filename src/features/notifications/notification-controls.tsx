@@ -88,7 +88,7 @@ export function NotificationControls({compactMobile = false}: {compactMobile?: b
           title={t.nav.notificationsTitle}
           aria-label={t.nav.notificationsTitle}
           className={cn(
-            'flex size-10 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+            'flex size-11 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring',
             anyActive
               ? 'bg-secondary text-primary'
               : 'text-muted-foreground hover:bg-secondary hover:text-foreground',

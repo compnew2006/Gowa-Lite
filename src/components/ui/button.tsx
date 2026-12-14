@@ -1,4 +1,4 @@
-import type {ButtonHTMLAttributes} from 'react';
+import type {ButtonHTMLAttributes, Ref} from 'react';
 import {cn} from '@/lib/utils';
 
 type ButtonVariant = 'default' | 'outline' | 'secondary' | 'ghost' | 'destructive';
@@ -7,6 +7,7 @@ type ButtonSize = 'default' | 'sm' | 'lg' | 'icon';
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
