@@ -7,6 +7,7 @@ import {MemoryRouter} from 'react-router-dom';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {AccountProfilePanel} from '../src/features/accounts/account-profile-panel.tsx';
 import {useAccountLookup, type AccountLookup} from '../src/features/accounts/use-account-lookup.ts';
+import {AccountLookupDetail} from '../src/features/accounts/account-lookup-detail.tsx';
 import {http} from '../src/lib/http.ts';
 import {arabicTranslations, loadEnglishTranslations} from '../src/lib/i18n.ts';
 import {useAuthStore} from '../src/stores/auth.ts';
@@ -110,6 +111,52 @@ describe('account validation messages', () => {
       root = null;
       container = null;
     }
+  });
+
+  it('clearing the lookup target asks for the required message, submit stays enabled', async () => {
+    signIn('ar');
+    const calls: string[] = [];
+    const lookup = {
+      lookupMode: 'info',
+      isPreviewAvatar: false,
+      isCommunityAvatar: false,
+      lookupError: null,
+      businessNotFound: false,
+      userInfoResult: null,
+      checkResult: null,
+      avatarResult: null,
+      businessResult: null,
+      lookupMutation: {isPending: false},
+      runLookup: (target: string) => calls.push(target),
+      clearLookupError: () => {},
+      setLookupMode: () => {},
+      setIsPreviewAvatar: () => {},
+      setIsCommunityAvatar: () => {},
+    } as unknown as AccountLookup;
+    let target = '966500000001';
+    const dom = await render(
+      el(AccountLookupDetail, {
+        deviceId: 'synthetic-device',
+        lookupTarget: target,
+        selectedContactName: '',
+        onLookupTargetChange: (v: string) => { target = v; },
+        onClearSelectedContactName: () => {},
+        onBack: () => {},
+        canReadChats: false,
+        lookup,
+      }),
+    );
+    const input = dom.querySelector<HTMLInputElement>('form input[dir="ltr"]');
+    const button = dom.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    assert.ok(input && button);
+    assert.equal(button.disabled, false);
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(input, '');
+      input.dispatchEvent(new window.Event('input', {bubbles: true}));
+    });
+    assert.equal(target, '');
+    assert.deepEqual(calls, ['']);
   });
 
   it('API calls carry Accept-Language matching the UI language', async () => {

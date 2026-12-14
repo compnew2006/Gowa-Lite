@@ -200,8 +200,14 @@ export function AccountLookupDetail({
                 value={lookupTarget}
                 onChange={(e) => {
                   onClearSelectedContactName();
-                  lookup.clearLookupError();
                   onLookupTargetChange(e.target.value);
+                  if (!e.target.value.trim()) {
+                    // Cleared target: show the required message in the
+                    // panel instead of silently resetting it.
+                    runLookup(e.target.value);
+                  } else {
+                    lookup.clearLookupError();
+                  }
                 }}
                 placeholder={t.account.lookupTargetPlaceholder}
               />
