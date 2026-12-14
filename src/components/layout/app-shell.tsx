@@ -80,11 +80,51 @@ export function AppShell() {
   // the scrolling nav column cannot clip it (the old absolute
   // tooltip was clipped by overflow-y-auto and never visible).
   const [tooltipTop, setTooltipTop] = useState<number | null>(null);
+  const tooltipAnchorRef = useRef<HTMLElement | null>(null);
   const anchorTooltip = (event: {currentTarget: HTMLElement}) => {
+    tooltipAnchorRef.current = event.currentTarget;
     const rect = event.currentTarget.getBoundingClientRect();
     setTooltipTop(rect.top + rect.height / 2);
   };
+  const clearTooltip = (event: {currentTarget: HTMLElement}) => {
+    if (tooltipAnchorRef.current !== event.currentTarget) return;
+    tooltipAnchorRef.current = null;
+    setTooltipTop(null);
+  };
+  // P3 (2026-12-14): the fixed tooltip used to keep the top it was
+  // anchored with, so scrolling the nav column (or resizing) while
+  // it showed left it pointing at empty space. Re-anchor it to the
+  // hovered/focused item on scroll/resize; hide it when the anchor
+  // leaves the viewport or unmounts.
+  useEffect(() => {
+    const reanchor = () => {
+      const anchor = tooltipAnchorRef.current;
+      if (!anchor) return;
+      if (!anchor.isConnected) {
+        tooltipAnchorRef.current = null;
+        setTooltipTop(null);
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setTooltipTop(null);
+        return;
+      }
+      setTooltipTop(rect.top + rect.height / 2);
+    };
+    window.addEventListener('scroll', reanchor, true);
+    window.addEventListener('resize', reanchor);
+    return () => {
+      window.removeEventListener('scroll', reanchor, true);
+      window.removeEventListener('resize', reanchor);
+    };
+  }, []);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  // Set when the drawer closes because the viewport grew past md:
+  // the menu button is hidden then, so focus goes to <main> instead
+  // of a display:none trigger.
+  const drawerResizeCloseRef = useRef(false);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const isRtl = lang === 'ar';
@@ -101,6 +141,11 @@ export function AppShell() {
     // to the menu button on close; Tab cycles within the drawer.
     drawerCloseRef.current?.focus();
     const menuButton = menuButtonRef.current;
+    const main = mainRef.current;
+    // Modal drawer: the page behind it must not scroll (touch
+    // overscroll included). Restored verbatim on close.
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileOpen(false);
@@ -108,23 +153,53 @@ export function AppShell() {
       }
       if (e.key !== 'Tab' || !drawerRef.current) return;
       const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled])',
+        'a[href], button:not([disabled]), input:not([disabled]), ' +
+          'select:not([disabled]), textarea:not([disabled]), ' +
+          '[tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      if (!drawerRef.current.contains(active)) {
+        // Focus escaped (the focused node unmounted when drawer
+        // content changed, e.g. theme/language): recapture it
+        // instead of letting Tab walk the page behind the modal.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && active === first) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && active === last) {
         e.preventDefault();
         first.focus();
       }
     };
     document.addEventListener('keydown', onKey);
+    // Growing past md hides the drawer (md:hidden) but used to
+    // leave it mounted: a hidden modal still trapping Tab with
+    // focus on a display:none subtree. Close it for real instead.
+    const mdQuery = window.matchMedia?.('(min-width: 768px)');
+    const onMdChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) return;
+      drawerResizeCloseRef.current = true;
+      setMobileOpen(false);
+    };
+    mdQuery?.addEventListener('change', onMdChange);
     return () => {
       document.removeEventListener('keydown', onKey);
-      menuButton?.focus();
+      mdQuery?.removeEventListener('change', onMdChange);
+      document.body.style.overflow = previousOverflow;
+      if (drawerResizeCloseRef.current) {
+        drawerResizeCloseRef.current = false;
+        if (main?.isConnected) main.focus();
+      } else if (menuButton?.isConnected) {
+        menuButton.focus();
+      } else if (main?.isConnected) {
+        // Trigger unmounted while the drawer was open: land on
+        // <main> rather than dropping focus to <body>.
+        main.focus();
+      }
     };
   }, [mobileOpen]);
   const canReadChats = hasUserPermission(user, 'chats:read');
@@ -374,7 +449,12 @@ export function AppShell() {
           )}
         >
           {railGroups.map((group, groupIndex) => (
-            <div key={group.section} className={cn('flex flex-col gap-1', expanded ? 'items-stretch' : 'items-center')}>
+            <div
+              key={group.section}
+              role="group"
+              aria-label={group.label ?? t.nav.platformAdmin}
+              className={cn('flex flex-col gap-1', expanded ? 'items-stretch' : 'items-center')}
+            >
               {group.label &&
                 (expanded ? (
                   <p
@@ -387,7 +467,10 @@ export function AppShell() {
                   </p>
                 ) : (
                   groupIndex > 0 && (
-                    <span aria-hidden="true" className="my-2 h-px w-7 bg-border" />
+                    // mt-2 + mb-1 + the group's gap-1 below = 8px
+                    // each side, so the divider sits centred between
+                    // groups (my-2 left it 8 above / 12 below).
+                    <span aria-hidden="true" className="mt-2 mb-1 h-px w-7 bg-border" />
                   )
                 ))}
               {group.items.map(({to, label, icon: Icon}) => {
@@ -410,7 +493,9 @@ export function AppShell() {
                     }
                     aria-label={label}
                     onMouseEnter={expanded ? undefined : anchorTooltip}
+                    onMouseLeave={expanded ? undefined : clearTooltip}
                     onFocus={expanded ? undefined : anchorTooltip}
+                    onBlur={expanded ? undefined : clearTooltip}
                     className={({isActive}) =>
                       cn(
                         'group relative flex items-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
@@ -436,7 +521,7 @@ export function AppShell() {
                           <span
                             data-testid="nav-tooltip"
                             aria-hidden="true"
-                            style={tooltipTop !== null ? {top: tooltipTop} : undefined}
+                            style={tooltipTop !== null ? {top: tooltipTop} : {visibility: 'hidden'}}
                             className="pointer-events-none fixed start-[4.25rem] z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground shadow-md group-hover:block group-focus-visible:block"
                           >
                             {label}
@@ -485,7 +570,9 @@ export function AppShell() {
               title={canAccessGowaSettings ? t.nav.settings : t.nav.roles}
               aria-label={canAccessGowaSettings ? t.nav.settings : t.nav.roles}
               onMouseEnter={expanded ? undefined : anchorTooltip}
+              onMouseLeave={expanded ? undefined : clearTooltip}
               onFocus={expanded ? undefined : anchorTooltip}
+              onBlur={expanded ? undefined : clearTooltip}
               className={() => {
                 const active = location.pathname.startsWith('/settings');
                 return cn(
@@ -513,7 +600,7 @@ export function AppShell() {
                 <span
                   data-testid="nav-tooltip"
                   aria-hidden="true"
-                  style={tooltipTop !== null ? {top: tooltipTop} : undefined}
+                  style={tooltipTop !== null ? {top: tooltipTop} : {visibility: 'hidden'}}
                   className="pointer-events-none fixed start-[4.25rem] z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground shadow-md group-hover:block group-focus-visible:block"
                 >
                   {canAccessGowaSettings ? t.nav.settings : t.nav.roles}
@@ -605,7 +692,12 @@ export function AppShell() {
             </div>
             <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 [scrollbar-width:thin]" aria-label={t.nav.ariaLabel}>
               {drawerGroups.map((group, groupIndex) => (
-                <div key={group.section} className="flex flex-col gap-1">
+                <div
+                  key={group.section}
+                  role="group"
+                  aria-label={group.label ?? t.nav.platformAdmin}
+                  className="flex flex-col gap-1"
+                >
                   {group.label && (
                     <p
                       className={cn(
@@ -739,7 +831,10 @@ export function AppShell() {
         </header>
 
         <main
+          ref={mainRef}
+          tabIndex={-1}
           className={cn(
+            'focus:outline-none',
             'min-h-0 flex-1',
             isWorkspaceRoute ? 'overflow-hidden p-0' : 'overflow-y-auto p-4 md:p-6',
           )}
