@@ -26,7 +26,13 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Switch} from '@/components/ui/switch';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
-import {planLimitsValid} from '@/lib/plan-limits';
+import {
+  bytesToGbInput,
+  expiryEndOfDayIso,
+  gbInputToBytes,
+  loweredLimitLabels,
+  planLimitsValid,
+} from '@/lib/plan-limits';
 import {ChangePasswordDialog} from '@/components/layout/change-password-dialog';
 import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
 import {wsClient} from '@/lib/ws';
@@ -69,8 +75,8 @@ interface PlanFormState {
   name: string;
   maxDevices: string;
   maxUsers: string;
-  storageQuotaBytes: string;
-  diskQuotaBytes: string;
+  storageQuotaGb: string;
+  diskQuotaGb: string;
   durationDays: string;
   // Landing display fields (spec D-L3). price is edited in major
   // units (149.50) and converted to minor units on save.
@@ -90,8 +96,8 @@ const emptyPlanForm: PlanFormState = {
   name: '',
   maxDevices: '0',
   maxUsers: '0',
-  storageQuotaBytes: '0',
-  diskQuotaBytes: '0',
+  storageQuotaGb: '0',
+  diskQuotaGb: '0',
   durationDays: '0',
   nameAr: '',
   nameEn: '',
@@ -109,8 +115,8 @@ interface TrialFormState {
   durationDays: string;
   maxDevices: string;
   maxUsers: string;
-  storageQuotaBytes: string;
-  diskQuotaBytes: string;
+  storageQuotaGb: string;
+  diskQuotaGb: string;
 }
 
 export default function PlatformAdminPage() {
@@ -196,8 +202,8 @@ export default function PlatformAdminPage() {
         durationDays: String(ts.duration_days),
         maxDevices: String(ts.max_devices),
         maxUsers: String(ts.max_users),
-        storageQuotaBytes: String(ts.storage_quota_bytes),
-        diskQuotaBytes: String(ts.disk_quota_bytes),
+        storageQuotaGb: bytesToGbInput(ts.storage_quota_bytes),
+        diskQuotaGb: bytesToGbInput(ts.disk_quota_bytes),
       });
     }
   }, [trialQuery.data, trialForm]);
@@ -224,8 +230,8 @@ export default function PlatformAdminPage() {
         name: form.name.trim(),
         max_devices: Number(form.maxDevices) || 0,
         max_users: Number(form.maxUsers) || 0,
-        storage_quota_bytes: Number(form.storageQuotaBytes) || 0,
-        disk_quota_bytes: Number(form.diskQuotaBytes) || 0,
+        storage_quota_bytes: gbInputToBytes(form.storageQuotaGb) ?? 0,
+        disk_quota_bytes: gbInputToBytes(form.diskQuotaGb) ?? 0,
         duration_days: Number(form.durationDays) || 0,
         name_ar: form.nameAr.trim(),
         name_en: form.nameEn.trim(),
@@ -263,8 +269,8 @@ export default function PlatformAdminPage() {
         duration_days: Number(form.durationDays) || 0,
         max_devices: Number(form.maxDevices) || 0,
         max_users: Number(form.maxUsers) || 0,
-        storage_quota_bytes: Number(form.storageQuotaBytes) || 0,
-        disk_quota_bytes: Number(form.diskQuotaBytes) || 0,
+        storage_quota_bytes: gbInputToBytes(form.storageQuotaGb) ?? 0,
+        disk_quota_bytes: gbInputToBytes(form.diskQuotaGb) ?? 0,
       }),
     onSuccess: (ts) => {
       setTrialForm({
@@ -272,8 +278,8 @@ export default function PlatformAdminPage() {
         durationDays: String(ts.duration_days),
         maxDevices: String(ts.max_devices),
         maxUsers: String(ts.max_users),
-        storageQuotaBytes: String(ts.storage_quota_bytes),
-        diskQuotaBytes: String(ts.disk_quota_bytes),
+        storageQuotaGb: bytesToGbInput(ts.storage_quota_bytes),
+        diskQuotaGb: bytesToGbInput(ts.disk_quota_bytes),
       });
       void queryClient.invalidateQueries({queryKey: ['platform-trial-settings']});
       toast.success(t.platformAdmin.savedToast);
@@ -286,7 +292,7 @@ export default function PlatformAdminPage() {
       createPlatformTenant({
         name: tenantName.trim(),
         plan_id: tenantPlanId || sellablePlans[0]?.id || '',
-        expires_at: tenantExpiry ? `${tenantExpiry}T00:00:00Z` : null,
+        expires_at: tenantExpiry ? expiryEndOfDayIso(tenantExpiry) : null,
         ...(adminUsername.trim()
           ? {
               admin_username: adminUsername.trim(),
@@ -316,7 +322,7 @@ export default function PlatformAdminPage() {
 
   const saveExpiry = useMutation({
     mutationFn: ({tenant, date}: {tenant: PlatformTenant; date: string}) =>
-      setPlatformTenantExpiry(tenant.id, date ? `${date}T00:00:00Z` : null),
+      setPlatformTenantExpiry(tenant.id, date ? expiryEndOfDayIso(date) : null),
     onSuccess: onSaved,
     onError,
   });
@@ -336,8 +342,8 @@ export default function PlatformAdminPage() {
       name: plan.name,
       maxDevices: String(plan.max_devices),
       maxUsers: String(plan.max_users),
-      storageQuotaBytes: String(plan.storage_quota_bytes),
-      diskQuotaBytes: String(plan.disk_quota_bytes),
+      storageQuotaGb: bytesToGbInput(plan.storage_quota_bytes),
+      diskQuotaGb: bytesToGbInput(plan.disk_quota_bytes),
       durationDays: String(plan.duration_days),
       nameAr: plan.name_ar ?? '',
       nameEn: plan.name_en ?? '',
@@ -352,20 +358,48 @@ export default function PlatformAdminPage() {
 
   // F-8: empty limit fields are rejected, never saved as 0/unlimited
   // (see planLimitsValid).
+  const limitLabels = {
+    maxDevices: t.platformAdmin.maxDevices,
+    maxUsers: t.platformAdmin.maxUsers,
+    storageQuotaBytes: t.platformAdmin.storageQuota,
+    diskQuotaBytes: t.platformAdmin.diskQuota,
+  };
+  // F-20: confirm before lowering limits on a live plan/trial.
+  const confirmLowering = (
+    oldValues: {max_devices: number; max_users: number; storage_quota_bytes: number; disk_quota_bytes: number} | undefined,
+    form: {maxDevices: string; maxUsers: string; storageQuotaGb: string; diskQuotaGb: string},
+  ): boolean => {
+    if (!oldValues) return true;
+    const lowered = loweredLimitLabels(
+      {
+        maxDevices: oldValues.max_devices,
+        maxUsers: oldValues.max_users,
+        storageQuotaBytes: oldValues.storage_quota_bytes,
+        diskQuotaBytes: oldValues.disk_quota_bytes,
+      },
+      {
+        maxDevices: Number(form.maxDevices) || 0,
+        maxUsers: Number(form.maxUsers) || 0,
+        storageQuotaBytes: gbInputToBytes(form.storageQuotaGb) ?? 0,
+        diskQuotaBytes: gbInputToBytes(form.diskQuotaGb) ?? 0,
+      },
+      limitLabels,
+    );
+    return lowered.length === 0 || window.confirm(t.platformAdmin.lowerLimitsConfirm(lowered.join('، ')));
+  };
+
   const handlePlanSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!planForm) return;
     if (
-      !planLimitsValid([
-        planForm.maxDevices,
-        planForm.maxUsers,
-        planForm.storageQuotaBytes,
-        planForm.diskQuotaBytes,
-      ])
+      !planLimitsValid([planForm.maxDevices, planForm.maxUsers]) ||
+      gbInputToBytes(planForm.storageQuotaGb) === null ||
+      gbInputToBytes(planForm.diskQuotaGb) === null
     ) {
       toast.error(t.platformAdmin.limitRequired);
       return;
     }
+    if (!confirmLowering(plans.find((plan) => plan.id === planForm.id), planForm)) return;
     savePlan.mutate(planForm);
   };
 
@@ -378,16 +412,14 @@ export default function PlatformAdminPage() {
     event.preventDefault();
     if (!trialForm) return;
     if (
-      !planLimitsValid([
-        trialForm.maxDevices,
-        trialForm.maxUsers,
-        trialForm.storageQuotaBytes,
-        trialForm.diskQuotaBytes,
-      ])
+      !planLimitsValid([trialForm.maxDevices, trialForm.maxUsers]) ||
+      gbInputToBytes(trialForm.storageQuotaGb) === null ||
+      gbInputToBytes(trialForm.diskQuotaGb) === null
     ) {
       toast.error(t.platformAdmin.limitRequired);
       return;
     }
+    if (!confirmLowering(trialQuery.data, trialForm)) return;
     saveTrial.mutate(trialForm);
   };
 
@@ -400,6 +432,7 @@ export default function PlatformAdminPage() {
     value: string,
     update: (value: string) => void,
     hint?: string,
+    step?: string,
   ) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
@@ -407,6 +440,7 @@ export default function PlatformAdminPage() {
         id={id}
         type="number"
         min={0}
+        step={step}
         dir="ltr"
         value={value}
         onChange={(e) => update(e.target.value)}
@@ -614,7 +648,18 @@ export default function PlatformAdminPage() {
                     aria-label={`${t.platformAdmin.plan} — ${tenant.name}`}
                     className={selectClass}
                     value={tenant.plan_id}
-                    onChange={(e) => assignPlan.mutate({tenant, planId: e.target.value})}
+                    onChange={(e) => {
+                      const next = plans.find((plan) => plan.id === e.target.value);
+                      const current = plans.find((plan) => plan.id === tenant.plan_id);
+                      if (
+                        next &&
+                        window.confirm(
+                          t.platformAdmin.assignPlanConfirm(tenant.name, current?.name ?? '', next.name),
+                        )
+                      ) {
+                        assignPlan.mutate({tenant, planId: next.id});
+                      }
+                    }}
                   >
                     {plans
                       .filter((plan) => !plan.is_trial || plan.id === tenant.plan_id)
@@ -726,16 +771,18 @@ export default function PlatformAdminPage() {
               {planNumberField(
                 'plan-storage-quota',
                 t.platformAdmin.storageQuota,
-                planForm.storageQuotaBytes,
-                (v) => setPlanForm({...planForm, storageQuotaBytes: v}),
+                planForm.storageQuotaGb,
+                (v) => setPlanForm({...planForm, storageQuotaGb: v}),
                 t.platformAdmin.zeroUnlimited,
+                'any',
               )}
               {planNumberField(
                 'plan-disk-quota',
                 t.platformAdmin.diskQuota,
-                planForm.diskQuotaBytes,
-                (v) => setPlanForm({...planForm, diskQuotaBytes: v}),
+                planForm.diskQuotaGb,
+                (v) => setPlanForm({...planForm, diskQuotaGb: v}),
                 t.platformAdmin.zeroUnlimited,
+                'any',
               )}
               {planNumberField('plan-duration', t.platformAdmin.durationDays, planForm.durationDays, (v) =>
                 setPlanForm({...planForm, durationDays: v}),
@@ -1020,20 +1067,18 @@ export default function PlatformAdminPage() {
               {planNumberField(
                 'trial-storage-quota',
                 t.platformAdmin.trialStorageQuota,
-                trialForm.storageQuotaBytes,
-                (v) => setTrialForm({...trialForm, storageQuotaBytes: v}),
-                Number(trialForm.storageQuotaBytes) > 0
-                  ? `= ${formatBytes(Number(trialForm.storageQuotaBytes), t.platformAdmin.unlimited)} · ${t.platformAdmin.zeroUnlimited}`
-                  : t.platformAdmin.zeroUnlimited,
+                trialForm.storageQuotaGb,
+                (v) => setTrialForm({...trialForm, storageQuotaGb: v}),
+                t.platformAdmin.zeroUnlimited,
+                'any',
               )}
               {planNumberField(
                 'trial-disk-quota',
                 t.platformAdmin.trialDiskQuota,
-                trialForm.diskQuotaBytes,
-                (v) => setTrialForm({...trialForm, diskQuotaBytes: v}),
-                Number(trialForm.diskQuotaBytes) > 0
-                  ? `= ${formatBytes(Number(trialForm.diskQuotaBytes), t.platformAdmin.unlimited)} · ${t.platformAdmin.zeroUnlimited}`
-                  : t.platformAdmin.zeroUnlimited,
+                trialForm.diskQuotaGb,
+                (v) => setTrialForm({...trialForm, diskQuotaGb: v}),
+                t.platformAdmin.zeroUnlimited,
+                'any',
               )}
             </div>
             {trialDurationInvalid && (

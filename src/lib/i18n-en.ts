@@ -240,8 +240,8 @@ const en: AppTranslations = {
     planName: 'Plan Name',
     maxDevices: 'Max WhatsApp Accounts',
     maxUsers: 'Max Users',
-    storageQuota: 'Storage Quota (bytes)',
-    diskQuota: 'Media Disk Quota (bytes)',
+    storageQuota: 'Storage Quota (GB)',
+    diskQuota: 'Media Disk Quota (GB)',
     durationDays: 'Duration (days)',
     zeroUnlimited: '0 = unlimited',
     limitRequired: 'Enter a number in every limit field — 0 means unlimited; an empty field will not be saved.',
@@ -258,6 +258,10 @@ const en: AppTranslations = {
     savedToast: 'Saved',
     deletedToast: 'Deleted',
     deleteTenantConfirm: (name: string) => `Permanently delete tenant “${name}”?`,
+    assignPlanConfirm: (tenant: string, from: string, to: string) =>
+      `Change “${tenant}” from plan “${from}” to “${to}”? The new limits apply immediately.`,
+    lowerLimitsConfirm: (fields: string) =>
+      `You are lowering limits that are live for real tenants: ${fields}. Continue?`,
     deletePlanConfirm: (name: string) => `Permanently delete plan “${name}”?`,
     deleteTenant: 'Delete Tenant',
     deletePlan: 'Delete Plan',
@@ -293,8 +297,8 @@ const en: AppTranslations = {
     trialDurationHint: 'From 1 to 3650 days; at least 1 day while trial signup is open.',
     trialMaxDevices: 'Max WhatsApp Accounts in Trial',
     trialMaxUsers: 'Max Users in Trial',
-    trialStorageQuota: 'Trial Storage Quota (bytes)',
-    trialDiskQuota: 'Trial Media Disk Quota (bytes)',
+    trialStorageQuota: 'Trial Storage Quota (GB)',
+    trialDiskQuota: 'Trial Media Disk Quota (GB)',
     trialLoadError: 'Failed to load trial settings.',
     trialDurationInvalid: 'Trial duration must be at least 1 day while trial signup is open.',
     // F-12: super-admin resets a tenant admin's password.
