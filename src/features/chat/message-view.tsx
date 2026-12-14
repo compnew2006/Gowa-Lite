@@ -23,6 +23,11 @@ import type {ContextDrawerTab} from '@/features/chat/chat-context-drawer';
 import {chatDisplayName} from '@/features/chat/display-name';
 import {MediaSelectionBar} from '@/features/chat/media-selection-bar';
 import {MessageComposer} from '@/features/chat/message-composer';
+import {
+  composerDraftKey,
+  getComposerDraft,
+  setComposerDraft,
+} from '@/features/chat/composer-drafts';
 import {buildScheduledTimelineEntries} from '@/features/chat/scheduled-timeline';
 import {useChatScheduleActions} from '@/features/chat/use-chat-schedule-actions';
 import {repliedToId} from '@/features/chat/message-reactions';
@@ -103,12 +108,25 @@ export function MessageView({
   });
   const canWriteSchedules = hasUserPermission(user, 'schedules:write');
   const canManageSchedules = hasUserPermission(user, 'schedules:manage');
-  const composerInputRef = useRef<HTMLInputElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [mediaOnly, setMediaOnly] = useState(false);
-  const [draft, setDraft] = useState('');
+  // F-20: the draft belongs to the chat, not the view — switching
+  // chats restores each chat's own unsent text instead of wiping it.
+  const draftKey = composerDraftKey(chat.connection_id, chat.device_id, chat.jid);
+  const [draft, setDraft] = useState(() => getComposerDraft(draftKey));
+  const updateDraft = useCallback(
+    (value: string) => {
+      setComposerDraft(draftKey, value);
+      setDraft(value);
+    },
+    [draftKey],
+  );
+  // The chat a send was started in: its draft is the one cleared on
+  // success, even if the agent switched chats while it was in flight.
+  const sendingDraftKeyRef = useRef<string | null>(null);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [replyingTo, setReplyingTo] = useState<MessageInfo | null>(null);
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
@@ -122,7 +140,7 @@ export function MessageView({
     setSearchOpen(false);
     setSearch('');
     setMediaOnly(false);
-    setDraft('');
+    setDraft(getComposerDraft(composerDraftKey(chat.connection_id, chat.device_id, chat.jid)));
     setAttachment(null);
     resetDragState();
     setReplyingTo(null);
@@ -131,7 +149,7 @@ export function MessageView({
     setAssignDialogOpen(false);
     setRevokingMessage(null);
     setForwardingMessage(null);
-  }, [chat.device_id, chat.jid]);
+  }, [chat.connection_id, chat.device_id, chat.jid]);
 
   const lowerJid = chat.jid.toLowerCase();
   const isLifecycleSupported =
@@ -295,7 +313,12 @@ export function MessageView({
     invalidateLifecycleScope,
     onSent: (hasAttachment) => {
       if (hasAttachment) setAttachment(null);
-      setDraft('');
+      if (sendingDraftKeyRef.current && sendingDraftKeyRef.current !== draftKey) {
+        setComposerDraft(sendingDraftKeyRef.current, '');
+      } else {
+        updateDraft('');
+      }
+      sendingDraftKeyRef.current = null;
       setReplyingTo(null);
       // Task 0.2 (U1): a successful send invalidates the history, so
       // the sent message shows up instead of only clearing the draft.
@@ -311,6 +334,7 @@ export function MessageView({
     event.preventDefault();
     if (!canWriteChats || !isDeviceReady || isAnySending || isSendingBlocked) return;
     const trimmed = draft.trim();
+    sendingDraftKeyRef.current = draftKey;
     if (attachment) {
       // Review fix 1 — sendMedia mints one idempotency key per press.
       sendMedia(attachment, trimmed || undefined);
@@ -524,7 +548,7 @@ export function MessageView({
           attachment={attachment}
           replyingTo={replyingTo}
           isSending={isAnySending}
-          onDraftChange={setDraft}
+          onDraftChange={updateDraft}
           onAttachmentChange={setAttachment}
           onCancelReply={() => setReplyingTo(null)}
           onOpenSchedule={() => setScheduleDialogOpen(true)}
@@ -566,7 +590,7 @@ export function MessageView({
             initialAttachment={attachment}
             onScheduled={(submittedMessage, hadAttachment) => {
               if (draft.trim() === submittedMessage) {
-                setDraft('');
+                updateDraft('');
                 setReplyingTo(null);
               }
               if (hadAttachment) {

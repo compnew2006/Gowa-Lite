@@ -587,7 +587,7 @@ describe('Phase 3 Path E — no regression in "أنت" (reply preview + reply ba
     await act(async () => {
       root!.render(
         el(MessageComposer, {
-          inputRef: createRef<HTMLInputElement>(),
+          inputRef: createRef<HTMLTextAreaElement>(),
           deviceDisplayName: 'Main Desk',
           isDeviceReady: true,
           draft: '',
@@ -622,7 +622,7 @@ describe('Phase 3 Path E — no regression in "أنت" (reply preview + reply ba
     await act(async () => {
       root!.render(
         el(MessageComposer, {
-          inputRef: createRef<HTMLInputElement>(),
+          inputRef: createRef<HTMLTextAreaElement>(),
           deviceDisplayName: 'Main Desk',
           isDeviceReady: true,
           draft: '',

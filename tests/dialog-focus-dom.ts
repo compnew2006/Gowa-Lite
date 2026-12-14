@@ -26,6 +26,7 @@ for (const key of [
   'DocumentFragment',
   'Text',
   'HTMLInputElement',
+  'HTMLTextAreaElement',
   'HTMLButtonElement',
   'HTMLDivElement',
   'HTMLSelectElement',
