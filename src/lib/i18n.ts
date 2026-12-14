@@ -27,6 +27,7 @@ const ar = {
   appSubtitle: PRODUCT.taglineAr,
   booting: bootingLabels.ar,
   close: 'إغلاق',
+  discardChangesConfirm: 'في تعديلات لسه ما اتحفظتش. تقفل وترميها؟',
   cancel: 'إلغاء',
   save: 'حفظ',
   saveChanges: 'حفظ التغييرات',

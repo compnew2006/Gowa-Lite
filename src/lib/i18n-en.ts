@@ -8,6 +8,7 @@ const en: AppTranslations = {
   appSubtitle: PRODUCT.taglineEn,
   booting: bootingLabels.en,
   close: 'Close',
+  discardChangesConfirm: 'You have unsaved changes. Close and discard them?',
   cancel: 'Cancel',
   save: 'Save',
   saveChanges: 'Save Changes',
