@@ -1,29 +1,26 @@
 import axios, {AxiosError, type AxiosResponse} from 'axios';
 import type {ApiError, ResponseData} from '@/api/types';
 import {useAuthStore} from '@/stores/auth';
+import {genericErrorLabels} from './error-codes';
 
-// Task 4.4/4.11 review fix (P3): the i18n keys `rateLimited` /
-// `uploadConcurrencyLimited` were added with the 429s but nothing used
-// them — the raw server message leaked through instead (Arabic for
-// every operator, even in the English UI). The 429 handler below maps
-// the server code to the localized string in the operator's current
-// language. The catalogue is loaded with a dynamic import so this
-// stays out of the entry chunk (English stays lazy, as everywhere
-// else); Arabic is the bundled catalogue. Unknown 429 codes keep the
-// server message.
-const RATE_LIMIT_MESSAGE_KEYS: Record<string, 'rateLimited' | 'uploadConcurrencyLimited'> = {
-  RATE_LIMITED: 'rateLimited',
-  UPLOAD_CONCURRENCY_LIMIT: 'uploadConcurrencyLimited',
-};
-
-async function localized429Message(code: string): Promise<string | null> {
-  const key = RATE_LIMIT_MESSAGE_KEYS[code];
-  if (!key) return null;
-  const i18n = await import('./i18n');
+// F-11: every server error is localized by its `code` — the raw
+// server message is ignored entirely (it is Arabic from some layers
+// and English from others, leaking into the opposite UI language,
+// and dynamic messages embed names/ids/upstream detail). Unknown
+// codes fall back to the generic localized message. This replaces
+// the old 429-only mapping (Task 4.4/4.11), which let every other
+// code's raw message through. The catalogue is loaded with a
+// dynamic import so this stays out of the entry chunk (English
+// stays lazy, as everywhere else); Arabic is the bundled catalogue.
+async function localizedErrorMessage(code: string): Promise<string> {
+  const [{localizedErrorMessage: byCode}, i18n] = await Promise.all([
+    import('./error-codes'),
+    import('./i18n'),
+  ]);
   if (useAuthStore.getState().language === 'en') {
-    return (await i18n.loadEnglishTranslations())[key];
+    return byCode((await i18n.loadEnglishTranslations()).errors, code);
   }
-  return i18n.arabicTranslations[key];
+  return byCode(i18n.arabicTranslations.errors, code);
 }
 
 export const http = axios.create({
@@ -83,13 +80,9 @@ http.interceptors.response.use(
         : undefined;
     if (isProxyCookieCheckPayload(response.data, reqUrl)) {
       tryRecoverProxyCookieCheck();
-      const proxyErr: ApiError = {
-        status: 401,
-        code: 'PROXY_COOKIE_CHECK',
-        message:
-          'بوابة المعاينة تطلب تأكيد ملفات تعريف الارتباط (Cookies). يرجى فتح رابط المعاينة في تبويب مستقل أو السماح بالـ Cookies ثم إعادة المحاولة.',
-      };
-      return Promise.reject(proxyErr);
+      return localizedErrorMessage('PROXY_COOKIE_CHECK').then((message) =>
+        Promise.reject({status: 401, code: 'PROXY_COOKIE_CHECK', message} satisfies ApiError),
+      );
     }
     return response;
   },
@@ -98,23 +91,10 @@ http.interceptors.response.use(
       const status = error.response?.status ?? 0;
       const data = error.response?.data as Partial<ResponseData<unknown>> | undefined;
       const code = typeof data?.code === 'string' ? data.code : status ? 'HTTP_ERROR' : 'NETWORK_ERROR';
-      const message =
-        typeof data?.message === 'string'
-          ? data.message
-          : status
-            ? `خطأ في الخادم (${status})`
-            : 'تعذر الاتصال بالخادم';
       const expiresAt =
         typeof (data as {expires_at?: unknown} | undefined)?.expires_at === 'string'
           ? ((data as {expires_at: string}).expires_at)
           : undefined;
-
-      if (status === 429) {
-        return localized429Message(code).then((localized) => {
-          const rateLimitErr: ApiError = {status, code, message: localized ?? message};
-          return Promise.reject(rateLimitErr);
-        });
-      }
 
       if (status === 401 && useAuthStore.getState().status === 'authenticated') {
         useAuthStore.getState().clearSession(false);
@@ -129,16 +109,15 @@ http.interceptors.response.use(
         useAuthStore.getState().setTenantExpired(expiresAt ?? null);
       }
 
-      const apiErr: ApiError = {status, code, message, expires_at: expiresAt};
-      return Promise.reject(apiErr);
+      // F-11: localize by code, ignore the raw server message.
+      return localizedErrorMessage(code).then((message) =>
+        Promise.reject({status, code, message, expires_at: expiresAt} satisfies ApiError),
+      );
     }
 
-    const fallback: ApiError = {
-      status: 0,
-      code: 'UNKNOWN',
-      message: error instanceof Error ? error.message : String(error),
-    };
-    return Promise.reject(fallback);
+    return localizedErrorMessage('UNKNOWN').then((message) =>
+      Promise.reject({status: 0, code: 'UNKNOWN', message} satisfies ApiError),
+    );
   },
 );
 
@@ -155,7 +134,7 @@ export function toApiError(error: unknown): ApiError {
   return {
     status: 0,
     code: 'UNKNOWN',
-    message: error instanceof Error ? error.message : String(error),
+    message: genericErrorLabels[useAuthStore.getState().language === 'en' ? 'en' : 'ar'],
   };
 }
 
@@ -164,8 +143,7 @@ export function unwrapApiResults<T>(payload: unknown, status = 502): T {
     const proxyErr: ApiError = {
       status: 401,
       code: 'PROXY_COOKIE_CHECK',
-      message:
-        'بوابة المعاينة تطلب تأكيد ملفات تعريف الارتباط (Cookies). يرجى فتح رابط المعاينة في تبويب مستقل أو السماح بالـ Cookies ثم إعادة المحاولة.',
+      message: genericErrorLabels[useAuthStore.getState().language === 'en' ? 'en' : 'ar'],
     };
     throw proxyErr;
   }
@@ -174,8 +152,7 @@ export function unwrapApiResults<T>(payload: unknown, status = 502): T {
     const htmlErr: ApiError = {
       status,
       code: 'INVALID_RESPONSE',
-      message:
-        'استجابة HTML غير متوقعة بدل JSON (قد تكون المهلة أو جلسة بوابة المعاينة انتهت) — يرجى تحديث الصفحة',
+      message: genericErrorLabels[useAuthStore.getState().language === 'en' ? 'en' : 'ar'],
     };
     throw htmlErr;
   }
@@ -184,7 +161,7 @@ export function unwrapApiResults<T>(payload: unknown, status = 502): T {
     const invalidErr: ApiError = {
       status,
       code: 'INVALID_RESPONSE',
-      message: 'استجابة غير صالحة من الخادم، يرجى تحديث الصفحة والمحاولة مجددًا',
+      message: genericErrorLabels[useAuthStore.getState().language === 'en' ? 'en' : 'ar'],
     };
     throw invalidErr;
   }
@@ -194,7 +171,7 @@ export function unwrapApiResults<T>(payload: unknown, status = 502): T {
     const invalidErr: ApiError = {
       status,
       code: 'INVALID_RESPONSE',
-      message: 'استجابة غير صالحة من الخادم، يرجى تحديث الصفحة والمحاولة مجددًا',
+      message: genericErrorLabels[useAuthStore.getState().language === 'en' ? 'en' : 'ar'],
     };
     throw invalidErr;
   }
@@ -204,5 +181,12 @@ export function unwrapApiResults<T>(payload: unknown, status = 502): T {
 
 export async function results<T>(request: Promise<AxiosResponse<ResponseData<T>>>): Promise<T> {
   const response = await request;
-  return unwrapApiResults<T>(response.data, response.status);
+  try {
+    return unwrapApiResults<T>(response.data, response.status);
+  } catch (error) {
+    // F-11: unwrapApiResults throws synchronously with the generic
+    // label; swap in the code's localized message here.
+    const apiErr = toApiError(error);
+    throw {...apiErr, message: await localizedErrorMessage(apiErr.code)} satisfies ApiError;
+  }
 }
