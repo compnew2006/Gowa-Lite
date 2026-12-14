@@ -304,6 +304,8 @@ const ar = {
     markAsRead: 'تحديد كمقروءة',
     messageDeletedBySender: 'تم حذف هذه الرسالة',
     messageDeletedNoContent: 'تم حذف محتوى هذه الرسالة قبل أرشفتها',
+    deletedMarker: 'محذوفة',
+    messageDeletedAt: (time: string) => `حُذفت ${time}`,
     scheduleMessageBtn: 'جدولة رسالة',
     scheduleMessageTitle: 'جدولة رسالة في هذه المحادثة',
     scheduleMessageDesc: 'اختر موعد الإرسال والتكرار لإرسال الرسالة تلقائيًا عبر هذا الحساب.',

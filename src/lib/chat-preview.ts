@@ -12,12 +12,14 @@
 // (P2-2a).
 
 export type ChatPreview =
-  | {kind: 'text'; text: string}
-  | {kind: 'media'; mediaType: string; label: string};
+  | {kind: 'text'; text: string; revoked?: boolean}
+  | {kind: 'media'; mediaType: string; label: string; revoked?: boolean};
 
 export interface ChatPreviewSource {
   last_message_text?: string | null;
   last_message_type?: string | null;
+  last_message_revoked?: boolean | null;
+  last_message_revoked_at?: string | null;
 }
 
 /** Collapse a message body to a single preview line. */
@@ -56,10 +58,16 @@ export function resolveChatPreview(
 ): ChatPreview | null {
   const text = normalizePreviewText(chat.last_message_text ?? '');
   const mediaType = (chat.last_message_type ?? '').trim();
+  // Deleted-for-everyone: the retained snippet stays readable and the
+  // row marks it deleted in red. A revoked placeholder (never cached,
+  // or text redacted for this user) has no text/type at all — it still
+  // previews, as the deleted marker alone, never invented content.
+  const revoked = chat.last_message_revoked === true;
+  const flag = revoked ? {revoked: true} : {};
   if (isCallMessage(text, mediaType)) {
-    return {kind: 'media', mediaType: 'call', label: mediaLabels.call ?? 'call'};
+    return {kind: 'media', mediaType: 'call', label: mediaLabels.call ?? 'call', ...flag};
   }
-  if (text) return {kind: 'text', text};
-  if (!mediaType) return null;
-  return {kind: 'media', mediaType, label: mediaLabels[mediaType] ?? mediaType};
+  if (text) return {kind: 'text', text, ...flag};
+  if (!mediaType) return revoked ? {kind: 'text', text: '', revoked: true} : null;
+  return {kind: 'media', mediaType, label: mediaLabels[mediaType] ?? mediaType, ...flag};
 }

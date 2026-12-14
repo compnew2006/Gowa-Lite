@@ -101,9 +101,17 @@ export function updateMessageReactions<TPage extends {data: MessageInfo[]; conte
   return changed ? {...oldData, pages} : oldData;
 }
 
-export function applyRevokeToMessagePages<TPage extends {data: MessageInfo[]}>(
+export function applyRevokeToMessagePages<
+  TPage extends {data: MessageInfo[]; content_redacted?: boolean},
+>(
   oldData: InfiniteMessagePagesShape<TPage> | undefined,
-  revoke: {messageId: string; revokedBy?: string; revokedAt?: string},
+  revoke: {
+    messageId: string;
+    revokedBy?: string;
+    revokedAt?: string;
+    chatJid?: string;
+    deleteForEveryone?: boolean;
+  },
 ): InfiniteMessagePagesShape<TPage> | undefined {
   if (!oldData || !Array.isArray(oldData.pages) || !revoke.messageId) {
     return oldData;
@@ -132,17 +140,77 @@ export function applyRevokeToMessagePages<TPage extends {data: MessageInfo[]}>(
     return changedPage ? {...page, data: nextMessages} : page;
   });
 
-  if (!changedAnyPage) return oldData;
-  return {...oldData, pages: nextPages};
+  if (changedAnyPage) return {...oldData, pages: nextPages};
+
+  // Live placeholder: a delete-for-everyone of a message this client
+  // never loaded (unknown to the cache) still shows immediately as an
+  // empty deleted bubble — no invented content — mirroring the
+  // server's retained placeholder row. Only for an explicit
+  // delete-for-everyone with a known chat, only into the first
+  // (newest) page, and never into a content-redacted page (the
+  // caller restricts this to unfiltered histories; search/media
+  // pages must not gain a row they never matched).
+  const firstPage = oldData.pages[0];
+  if (oldData.pages.some((page) => page.data?.some((msg) => msg.id === revoke.messageId))) {
+    return oldData;
+  }
+  if (
+    !revoke.deleteForEveryone ||
+    !revoke.chatJid ||
+    !firstPage ||
+    !Array.isArray(firstPage.data) ||
+    firstPage.content_redacted
+  ) {
+    return oldData;
+  }
+  const revokedAt = revoke.revokedAt || new Date().toISOString();
+  const placeholder: MessageInfo = {
+    id: revoke.messageId,
+    chat_jid: revoke.chatJid,
+    sender_jid: revoke.revokedBy ?? '',
+    content: '',
+    timestamp: revokedAt,
+    is_from_me: false,
+    media_type: '',
+    filename: '',
+    url: '',
+    file_length: 0,
+    is_revoked: true,
+    revoked_at: revokedAt,
+    ...(revoke.revokedBy ? {revoked_by: revoke.revokedBy} : {}),
+  };
+  const nextFirstPage = {...firstPage, data: [...firstPage.data, placeholder]};
+  return {...oldData, pages: [nextFirstPage, ...oldData.pages.slice(1)]};
 }
 
 export function patchRevokedMessage(client: QueryClient, revoke: WsRevokeTarget): void {
   if (!revoke.deviceId || !revoke.chatJid) return;
   const chatJid = toWhatsAppJid(revoke.chatJid) || revoke.chatJid;
-  client.setQueriesData<InfiniteMessagePagesShape>({
+  const filters = {
     queryKey: messageQueryKeys.device(revoke.connectionId ?? TRANSITIONAL_CONNECTION_ID, revoke.deviceId),
-    predicate: ({queryKey: [, , , rawJid]}) =>
+    predicate: ({queryKey: [, , , rawJid]}: {queryKey: readonly unknown[]}) =>
       typeof rawJid === 'string' && (toWhatsAppJid(rawJid) || rawJid) === chatJid,
+  };
+  // Marking a loaded message revoked is safe in every history shape.
+  client.setQueriesData<InfiniteMessagePagesShape>(filters, (data) =>
+    applyRevokeToMessagePages(data, {...revoke, deleteForEveryone: false}),
+  );
+  // The unknown-message placeholder goes only into unfiltered,
+  // non-redacted histories: a search/media page must not gain a row
+  // it never matched, and a redacted page must not gain content rows.
+  if (!revoke.deleteForEveryone) return;
+  client.setQueriesData<InfiniteMessagePagesShape>({
+    ...filters,
+    predicate: (query) => {
+      if (!filters.predicate(query)) return false;
+      const [, , , , search, mediaOnly] = query.queryKey;
+      if (typeof search === 'string' && search !== '') return false;
+      if (mediaOnly === true) return false;
+      const data = query.state.data as
+        | InfiniteMessagePagesShape<{data: MessageInfo[]; content_redacted?: boolean}>
+        | undefined;
+      return Boolean(data?.pages[0] && !data.pages[0].content_redacted);
+    },
   }, (data) => applyRevokeToMessagePages(data, revoke));
 }
 

@@ -6,6 +6,12 @@ export interface ChatInfo {
   last_message_time: string;
   last_message_text?: string;
   last_message_type?: string;
+  // Deleted-for-everyone snippet: text is the retained content (only
+  // when visible to this user); the flag/at are metadata and may be
+  // present even when the text is redacted or the message was never
+  // cached (empty placeholder). UI marks it deleted in red.
+  last_message_revoked?: boolean;
+  last_message_revoked_at?: string;
   ephemeral_expiration: number;
   created_at: string;
   updated_at: string;
