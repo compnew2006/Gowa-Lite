@@ -28,6 +28,7 @@ import {
   updateMyTheme,
 } from '@/api/client';
 import {LanguageToggle} from '@/components/language-toggle';
+import {ExpiryCountdownBanner} from '@/components/expiry-countdown-banner';
 import {AvatarMenu} from '@/components/layout/avatar-menu';
 import {WsStatusIndicator} from '@/components/ws-status-indicator';
 import {Button} from '@/components/ui/button';
@@ -829,6 +830,8 @@ export function AppShell() {
             </Button>
           </div>
         </header>
+
+        <ExpiryCountdownBanner />
 
         <main
           ref={mainRef}

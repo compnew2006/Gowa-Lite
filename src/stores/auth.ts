@@ -2,7 +2,7 @@ import {create} from 'zustand';
 import type {LanguagePreference, ThemePreference, User} from '@/api/types';
 import {queryClient} from '@/lib/query-client';
 
-export type AuthBootStatus = 'booting' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated';
+export type AuthBootStatus = 'booting' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated' | 'tenant_expired';
 
 interface AuthState {
   status: AuthBootStatus;
@@ -13,6 +13,8 @@ interface AuthState {
   // (gowa-unified D34): carried from /auth/status through the
   // needs_setup boot state into the Setup page's «رمز الإعداد» field.
   passcodeRequired: boolean;
+  // F-9: expiry instant for the expiry screen (boot/mid-session).
+  tenantExpiresAt: string | null;
   theme: ThemePreference;
   language: LanguagePreference;
   setSession: (token: string, user: User, gowaConfigured?: boolean) => void;
@@ -21,11 +23,13 @@ interface AuthState {
   setThemeLocal: (theme: ThemePreference) => void;
   setLanguageLocal: (language: LanguagePreference) => void;
   clearSession: (needsSetup?: boolean) => void;
+  setTenantExpired: (expiresAt: string | null) => void;
   setBootState: (payload: {
     status: AuthBootStatus;
     user?: User | null;
     gowaConfigured?: boolean;
     passcodeRequired?: boolean;
+    tenantExpiresAt?: string | null;
   }) => void;
 }
 
@@ -126,6 +130,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   user: null,
   gowaConfigured: false,
   passcodeRequired: false,
+  tenantExpiresAt: null,
   theme: 'dark',
   language: 'ar',
 
@@ -172,10 +177,18 @@ export const useAuthStore = create<AuthState>()((set) => ({
       status: needsSetup ? 'needs_setup' : 'unauthenticated',
       token: null,
       user: null,
+      tenantExpiresAt: null,
     });
   },
 
-  setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false}) => {
+  // F-9 mid-session expiry: keep token/user so the expiry
+  // screen's logout can still revoke the session server-side.
+  setTenantExpired: (expiresAt) => {
+    queryClient.clear();
+    set({status: 'tenant_expired', tenantExpiresAt: expiresAt});
+  },
+
+  setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false, tenantExpiresAt = null}) => {
     if (user) {
       applyThemeToDom(user.theme);
       applyLanguageToDom(user.language ?? 'ar');
@@ -185,6 +198,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
       user,
       gowaConfigured,
       passcodeRequired,
+      tenantExpiresAt,
       theme: user?.theme ?? state.theme,
       language: user?.language ?? state.language,
     }));

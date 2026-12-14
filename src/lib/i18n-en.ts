@@ -96,6 +96,19 @@ const en: AppTranslations = {
     incompleteSession: 'Could not complete sign-in due to an incomplete server response. Please refresh the page and try again.',
   },
 
+  expiry: {
+    title: 'Subscription expired',
+    body: 'This workspace subscription has expired, so sign-in, sending, scheduled messages and automatic replies are paused until it is renewed. Your data is kept as-is.',
+    expiredOn: 'The subscription expired on {date}.',
+    renew: 'To renew and restore service, contact the platform administrator.',
+    logout: 'Log out',
+    backToLogin: 'Back to sign in',
+    countdownOne: 'Your subscription expires tomorrow — renew so the service does not stop.',
+    countdownTwo: 'Your subscription expires in 2 days — renew so the service does not stop.',
+    countdownFew: 'Your subscription expires in {days} days — renew so the service does not stop.',
+    countdownMany: 'Your subscription expires in {days} days — renew so the service does not stop.',
+  },
+
   setup: {
     title: `Initial Setup — ${PRODUCT.nameEn}`,
     subtitle: 'Create the first administrator account and configure your gowa server connection.',
