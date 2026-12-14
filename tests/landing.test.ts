@@ -91,7 +91,8 @@ describe('landing (PR4)', () => {
     const mockup = readFileSync(new URL('../src/features/landing/inbox-mockup.tsx', import.meta.url), 'utf8');
     const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
     assert.ok(!/<img|background-image|url\(/.test(page + mockup), 'no images on the landing page');
-    assert.match(app, /path="\/" element=\{<LandingPage \/>\}/);
+    // F-13: landing at / unless an expired session routes to login.
+    assert.match(app, /path="\/" element=\{sessionExpiredNotice \? <Navigate to="\/login" replace \/> : <LandingPage \/>\}/);
     assert.match(app, /path="\/signup"/);
     assert.match(page, /getPublicPlans|submitSignup/);
   });

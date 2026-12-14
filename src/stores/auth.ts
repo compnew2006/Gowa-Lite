@@ -2,7 +2,7 @@ import {create} from 'zustand';
 import type {LanguagePreference, ThemePreference, User} from '@/api/types';
 import {queryClient} from '@/lib/query-client';
 
-export type AuthBootStatus = 'booting' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated' | 'tenant_expired';
+export type AuthBootStatus = 'booting' | 'boot_error' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated' | 'tenant_expired';
 
 interface AuthState {
   status: AuthBootStatus;
@@ -15,6 +15,11 @@ interface AuthState {
   passcodeRequired: boolean;
   // F-9: expiry instant for the expiry screen (boot/mid-session).
   tenantExpiresAt: string | null;
+  // F-13: the previous session expired/was revoked. Unauthenticated
+  // routing sends the user to login with this reason shown, never
+  // to the marketing landing, until they sign in or explicitly
+  // choose the landing/signup from the login screen.
+  sessionExpiredNotice: boolean;
   theme: ThemePreference;
   language: LanguagePreference;
   setSession: (token: string, user: User, gowaConfigured?: boolean) => void;
@@ -22,7 +27,8 @@ interface AuthState {
   setGowaConfigured: (configured: boolean) => void;
   setThemeLocal: (theme: ThemePreference) => void;
   setLanguageLocal: (language: LanguagePreference) => void;
-  clearSession: (needsSetup?: boolean) => void;
+  clearSession: (needsSetup?: boolean, sessionExpired?: boolean) => void;
+  clearSessionExpiredNotice: () => void;
   setTenantExpired: (expiresAt: string | null) => void;
   setBootState: (payload: {
     status: AuthBootStatus;
@@ -30,6 +36,7 @@ interface AuthState {
     gowaConfigured?: boolean;
     passcodeRequired?: boolean;
     tenantExpiresAt?: string | null;
+    sessionExpiredNotice?: boolean;
   }) => void;
 }
 
@@ -131,6 +138,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   gowaConfigured: false,
   passcodeRequired: false,
   tenantExpiresAt: null,
+  sessionExpiredNotice: false,
   theme: 'dark',
   language: 'ar',
 
@@ -139,6 +147,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     applyLanguageToDom(user.language ?? 'ar');
     set((state) => ({
       status: 'authenticated',
+      sessionExpiredNotice: false,
       token,
       user,
       theme: user.theme,
@@ -171,15 +180,18 @@ export const useAuthStore = create<AuthState>()((set) => ({
     }));
   },
 
-  clearSession: (needsSetup = false) => {
+  clearSession: (needsSetup = false, sessionExpired = false) => {
     queryClient.clear();
     set({
       status: needsSetup ? 'needs_setup' : 'unauthenticated',
       token: null,
       user: null,
       tenantExpiresAt: null,
+      sessionExpiredNotice: sessionExpired,
     });
   },
+
+  clearSessionExpiredNotice: () => set({sessionExpiredNotice: false}),
 
   // F-9 mid-session expiry: keep token/user so the expiry
   // screen's logout can still revoke the session server-side.
@@ -188,7 +200,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     set({status: 'tenant_expired', tenantExpiresAt: expiresAt});
   },
 
-  setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false, tenantExpiresAt = null}) => {
+  setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false, tenantExpiresAt = null, sessionExpiredNotice = false}) => {
     if (user) {
       applyThemeToDom(user.theme);
       applyLanguageToDom(user.language ?? 'ar');
@@ -199,6 +211,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
       gowaConfigured,
       passcodeRequired,
       tenantExpiresAt,
+      sessionExpiredNotice,
       theme: user?.theme ?? state.theme,
       language: user?.language ?? state.language,
     }));

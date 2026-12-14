@@ -105,6 +105,11 @@ export interface AuthStatus {
   // boot gate shows the expiry screen (with logout) instead of
   // treating it as a vanished session.
   tenant_expired?: boolean;
+  // F-13: a session token was supplied but is no longer valid
+  // (expired/revoked/inactive). Boot routes to login with the
+  // reason instead of the marketing landing. Optional: the
+  // standalone Lite server does not send it.
+  session_expired?: boolean;
   tenant_expires_at?: string | null;
   user: User | null;
   gowaConfigured: boolean;

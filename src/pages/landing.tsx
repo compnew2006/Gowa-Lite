@@ -5,7 +5,7 @@
 // terms from GET /api/public/trial, signup POST /api/public/signup
 // with auto-login into the app. Logged-in users never see this page:
 // App routes them into the app instead.
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {
   ArrowDown,
   Check,
@@ -65,6 +65,11 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
   );
   const [plans, setPlans] = useState<PublicPlan[] | null>(null);
   const [trial, setTrial] = useState<PublicTrial | null>(null);
+  // F-13: load failures are explicit, retryable states — a failed
+  // plans fetch is not "no plans", and a failed trial fetch must
+  // not leave a live signup form/CTA that can only fail on submit.
+  const [plansError, setPlansError] = useState(false);
+  const [trialError, setTrialError] = useState(false);
   const signupRef = useRef<HTMLElement | null>(null);
   const pricingRef = useRef<HTMLElement | null>(null);
 
@@ -102,26 +107,26 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
     document.title = `${copy.product} — ${copy.tagline}`;
   }, [copy.product, copy.tagline]);
 
-  useEffect(() => {
-    let active = true;
+  const loadPlans = useCallback(() => {
+    setPlansError(false);
+    setPlans(null);
     void getPublicPlans()
-      .then((list) => {
-        if (active) setPlans([...list].sort((a, b) => a.sort_order - b.sort_order));
-      })
-      .catch(() => {
-        if (active) setPlans([]);
-      });
-    void getPublicTrial()
-      .then((terms) => {
-        if (active) setTrial(terms);
-      })
-      .catch(() => {
-        if (active) setTrial(null);
-      });
-    return () => {
-      active = false;
-    };
+      .then((list) => setPlans([...list].sort((a, b) => a.sort_order - b.sort_order)))
+      .catch(() => setPlansError(true));
   }, []);
+
+  const loadTrial = useCallback(() => {
+    setTrialError(false);
+    setTrial(null);
+    void getPublicTrial()
+      .then((terms) => setTrial(terms))
+      .catch(() => setTrialError(true));
+  }, []);
+
+  useEffect(() => {
+    loadPlans();
+    loadTrial();
+  }, [loadPlans, loadTrial]);
 
   useEffect(() => {
     if (focusSignup) {
@@ -145,6 +150,10 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
   };
 
   const trialDisabled = trial !== null && !trial.enabled;
+  // F-13: CTA is live only once trial terms loaded AND enabled —
+  // disabled while loading, on load failure, and when the trial
+  // itself is disabled (header CTA included; it used to stay live).
+  const trialUnavailable = trial === null || !trial.enabled;
 
   const handleSignup = async (event: FormEvent) => {
     event.preventDefault();
@@ -219,7 +228,7 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
             >
               {copy.login}
             </Link>
-            <Button type="button" size="sm" onClick={scrollToSignup} className="hidden sm:inline-flex">
+            <Button type="button" size="sm" onClick={scrollToSignup} disabled={trialUnavailable} className="hidden sm:inline-flex">
               {copy.startTrial}
             </Button>
           </span>
@@ -239,7 +248,7 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
             </h1>
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">{copy.heroSub}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Button type="button" size="lg" onClick={scrollToSignup} disabled={trialDisabled}>
+              <Button type="button" size="lg" onClick={scrollToSignup} disabled={trialUnavailable}>
                 {copy.startTrial}
               </Button>
               <Button
@@ -253,6 +262,14 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
               </Button>
             </div>
             <p className="mt-4 text-sm text-muted-foreground">{copy.heroNote}</p>
+            {trialError && (
+              <div role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+                <p>{copy.trialLoadError}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-3" onClick={loadTrial}>
+                  {copy.retry}
+                </Button>
+              </div>
+            )}
             {trial?.enabled && (
               <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
                 {trialLimitLines(trial, lang).map((line) => (
@@ -317,7 +334,14 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         <section ref={pricingRef} id="pricing" className="scroll-mt-20 py-10">
           <h2 className="text-2xl font-bold">{copy.pricingTitle}</h2>
           <p className="mt-2 text-muted-foreground">{copy.pricingSub}</p>
-          {plans === null ? (
+          {plansError ? (
+            <div role="alert" className="mt-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+              <p>{copy.pricingError}</p>
+              <Button type="button" variant="outline" size="sm" className="mt-3" onClick={loadPlans}>
+                {copy.retry}
+              </Button>
+            </div>
+          ) : plans === null ? (
             <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
               {copy.pricingLoading}
@@ -348,7 +372,7 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
                       </li>
                     ))}
                   </ul>
-                  <Button type="button" className="mt-5 w-full" onClick={scrollToSignup} disabled={trialDisabled}>
+                  <Button type="button" className="mt-5 w-full" onClick={scrollToSignup} disabled={trialUnavailable}>
                     {copy.planCta}
                   </Button>
                 </article>
@@ -367,7 +391,19 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
                 {copy.trialDays(trial.duration_days)} · {trialLimitLines(trial, lang).join(' · ')}
               </p>
             )}
-            {trialDisabled ? (
+            {trialError ? (
+              <div role="alert" className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <p>{copy.trialLoadError}</p>
+                <Button type="button" variant="outline" size="sm" className="mt-3" onClick={loadTrial}>
+                  {copy.retry}
+                </Button>
+              </div>
+            ) : trial === null ? (
+              <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                {copy.trialLoading}
+              </p>
+            ) : trialDisabled ? (
               <p className="mt-4 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
                 {copy.trialDisabled}
               </p>

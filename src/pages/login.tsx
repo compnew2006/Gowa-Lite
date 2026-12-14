@@ -17,6 +17,9 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const {t} = useI18n();
   const setSession = useAuthStore((s) => s.setSession);
+  // F-13: arrived here because the previous session expired.
+  const sessionExpiredNotice = useAuthStore((s) => s.sessionExpiredNotice);
+  const clearSessionExpiredNotice = useAuthStore((s) => s.clearSessionExpiredNotice);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -88,6 +91,12 @@ export default function LoginPage() {
           <LanguageToggle />
         </div>
 
+        {sessionExpiredNotice && !error && (
+          <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {t.errors.SESSION_EXPIRED}
+          </p>
+        )}
+
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="login-username">{t.login.username}</Label>
@@ -127,7 +136,11 @@ export default function LoginPage() {
         </form>
         <p className="mt-4 text-center text-sm text-muted-foreground">
           {t.login.noAccount}{' '}
-          <Link to="/signup" className="font-semibold text-primary hover:underline">
+          <Link
+            to="/signup"
+            onClick={clearSessionExpiredNotice}
+            className="font-semibold text-primary hover:underline"
+          >
             {t.login.startTrial}
           </Link>
         </p>

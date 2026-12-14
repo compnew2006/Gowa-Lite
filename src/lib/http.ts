@@ -96,8 +96,16 @@ http.interceptors.response.use(
           ? ((data as {expires_at: string}).expires_at)
           : undefined;
 
-      if (status === 401 && useAuthStore.getState().status === 'authenticated') {
-        useAuthStore.getState().clearSession(false);
+      // F-13: only a session-invalid 401 ends the session (and
+      // routes to login with the expired reason). Other 401s —
+      // e.g. INVALID_CREDENTIALS for a wrong current password on
+      // change-password — must not log the user out.
+      if (
+        status === 401 &&
+        (code === 'SESSION_EXPIRED' || code === 'UNAUTHORIZED') &&
+        useAuthStore.getState().status === 'authenticated'
+      ) {
+        useAuthStore.getState().clearSession(false, true);
       }
 
       // F-9: the tenant expired mid-session — swap the whole app
