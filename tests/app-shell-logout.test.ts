@@ -10,12 +10,10 @@ import type {User} from '../src/api/types.ts';
 import {useAuthStore} from '../src/stores/auth.ts';
 
 /**
- * A visible sign-out control on every shell screen.
- *
- * The logout used to live only inside the avatar dropdown, so on desktop
- * (dashboard, chats, groups, accounts, users, roles, settings, …) there was
- * no logout button to press — the platform-admin page already got its own
- * one for the same reason (the avatar menu is easy to miss).
+ * One account entry point (owner 2026-12-15): the username/avatar row
+ * opens the account menu, and theme / change-password / logout live
+ * only inside it. No standalone logout button in the rail, drawer,
+ * mobile header, or platform-admin page.
  *
  * No JSX here: tsx does not parse JSX in .ts test files, and the `npm
  * test` glob only matches `*.test.ts`.
@@ -90,60 +88,36 @@ afterEach(async () => {
   window.localStorage.clear();
 });
 
-describe('visible sign-out control in the app shell', () => {
-  it('shows a logout button on the desktop rail without opening any menu', async () => {
+describe('unified account menu in the app shell', () => {
+  it('has no standalone logout button; logout lives once in the account menu', async () => {
     await render('/dashboard');
-    const railLogout = document.querySelector('[data-testid="rail-logout"]');
-    assert.ok(railLogout instanceof HTMLButtonElement, 'the rail carries a logout button');
-    assert.equal(railLogout.getAttribute('aria-label'), 'تسجيل الخروج');
-    assert.ok(
-      (railLogout.textContent ?? '').includes('تسجيل الخروج'),
-      'the expanded rail shows the logout label',
-    );
-    // The avatar dropdown keeps its own entry, but the button must exist
-    // before any menu is opened — that is the whole point of the fix.
-    assert.equal(document.querySelectorAll('[role="menu"]').length, 0, 'no menu is open');
-    assert.ok(
-      railLogout.closest('[role="menu"]') === null,
-      'the logout button is not buried in the avatar menu',
-    );
+    assert.equal(document.querySelector('[data-testid="rail-logout"]'), null);
+    assert.equal(document.querySelector('[data-testid="drawer-logout"]'), null);
+    const accountButtons = [...document.querySelectorAll('button[aria-label="قائمة الحساب"]')];
+    assert.ok(accountButtons.length >= 1, 'username/avatar account entry renders');
+    await act(async () => { (accountButtons[0] as HTMLButtonElement).click(); });
+    const menus = document.querySelectorAll('[role="menu"]');
+    assert.equal(menus.length, 1, 'exactly one account menu opens');
+    const items = [...menus[0].querySelectorAll('[role="menuitem"]')].map((i) => i.textContent?.trim());
+    assert.equal(items.filter((i) => i?.includes('تسجيل الخروج')).length, 1, 'one logout entry');
+    assert.equal(items.filter((i) => i?.includes('تغيير كلمة المرور')).length, 1, 'one change-password entry');
   });
 
-  it('keeps the logout control reachable in the collapsed rail', async () => {
-    window.localStorage.setItem('gowa-lite:nav-rail-expanded', '0');
-    await render('/dashboard');
-    const railLogout = document.querySelector('[data-testid="rail-logout"]');
-    assert.ok(railLogout instanceof HTMLButtonElement, 'the collapsed rail keeps the logout button');
-    assert.equal(railLogout.getAttribute('aria-label'), 'تسجيل الخروج');
-    assert.equal(railLogout.getAttribute('title'), 'تسجيل الخروج');
-  });
-
-  it('shows a logout button inside the mobile drawer', async () => {
+  it('mobile drawer uses the same username account menu, no duplicate buttons', async () => {
     await render('/dashboard');
     const menuButton = document.querySelector('button[aria-label="فتح القائمة"]');
-    assert.ok(menuButton instanceof HTMLButtonElement, 'mobile menu button renders');
+    assert.ok(menuButton instanceof HTMLButtonElement);
     await act(async () => { menuButton.click(); });
-    const drawerLogout = document.querySelector('[data-testid="drawer-logout"]');
-    assert.ok(drawerLogout instanceof HTMLButtonElement, 'the drawer carries a logout button');
-    assert.ok(
-      (drawerLogout.textContent ?? '').includes('تسجيل الخروج'),
-      'the drawer logout shows its label',
-    );
-  });
-
-  it('keeps the sign-out control on screen in a short window', async () => {
-    await render('/dashboard');
-    const railLogout = document.querySelector('[data-testid="rail-logout"]');
-    assert.ok(railLogout instanceof HTMLButtonElement, 'the rail carries a logout button');
-    // The rail is a flex column: the page list scrolls, the utility group
-    // (with the sign-out button) stays pinned at the bottom — otherwise the
-    // button is pushed below the fold on a short window.
-    const bottomGroup = railLogout.parentElement;
-    assert.ok(bottomGroup?.className.includes('shrink-0'), 'the utility group does not shrink');
-    const topGroup = bottomGroup?.previousElementSibling;
-    assert.ok(
-      topGroup?.className.includes('overflow-y-auto'),
-      'the page list scrolls instead of pushing the utility group out',
-    );
+    assert.equal(document.querySelector('[data-testid="drawer-logout"]'), null);
+    const drawer = document.querySelector('#mobile-nav-drawer');
+    assert.ok(drawer, 'drawer renders');
+    const account = drawer.querySelector('button[aria-label="قائمة الحساب"]');
+    assert.ok(account instanceof HTMLButtonElement, 'drawer username opens account menu');
+    assert.ok((account.textContent ?? '').includes('Shop Admin'));
+    const logoutButtons = [...drawer.querySelectorAll('button')].filter((b) => (b.textContent ?? '').includes('تسجيل الخروج'));
+    assert.equal(logoutButtons.length, 0, 'no logout button before opening the menu');
+    await act(async () => { account.click(); });
+    const items = [...drawer.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent?.trim());
+    assert.equal(items.filter((i) => i?.includes('تسجيل الخروج')).length, 1);
   });
 });
