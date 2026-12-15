@@ -25,6 +25,7 @@ import {MediaSelectionBar} from '@/features/chat/media-selection-bar';
 import {MessageComposer} from '@/features/chat/message-composer';
 import {
   composerDraftKey,
+  composerDraftsPersisted,
   getComposerDraft,
   setComposerDraft,
 } from '@/features/chat/composer-drafts';
@@ -530,6 +531,13 @@ export function MessageView({
           />
         )}
 
+        {draft.trim() !== '' && !composerDraftsPersisted() && (
+          <p className="px-3 pb-1 text-xs text-muted-foreground" role="status">
+            {lang === 'ar'
+              ? 'المسودة محفوظة في هذه الجلسة فقط ولن تبقى بعد تحديث الصفحة (وضع التصفح الخاص أو التخزين ممتلئ).'
+              : 'Draft is kept for this session only and will not survive a page reload (private mode or storage full).'}
+          </p>
+        )}
         <MessageComposer
           inputRef={composerInputRef}
           deviceDisplayName={chat.device_display_name}

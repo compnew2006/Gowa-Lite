@@ -90,3 +90,21 @@ export function setComposerDraft(key: string, value: string): void {
     // quota/private mode: memory copy above still applies
   }
 }
+
+// composerDraftsPersisted reports whether drafts survive a reload
+// in this browser (private mode / quota / storage disabled =>
+// memory-only). Probe writes+removes a throwaway key; a failed
+// setItem (private mode) or read-back mismatch means not persisted.
+export function composerDraftsPersisted(): boolean {
+  const store = storage();
+  if (!store) return false;
+  const probe = `${PREFIX}probe`;
+  try {
+    store.setItem(probe, '1');
+    const ok = store.getItem(probe) === '1';
+    store.removeItem(probe);
+    return ok;
+  } catch {
+    return false;
+  }
+}

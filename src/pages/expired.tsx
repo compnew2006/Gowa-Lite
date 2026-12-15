@@ -4,6 +4,7 @@ import {useNavigate} from 'react-router-dom';
 import {logoutUser} from '@/api/client';
 import {LanguageToggle} from '@/components/language-toggle';
 import {Button} from '@/components/ui/button';
+import {formatDay} from '@/lib/format';
 import {useI18n} from '@/lib/i18n';
 import {wsClient} from '@/lib/ws';
 import {useAuthStore} from '@/stores/auth';
@@ -29,11 +30,7 @@ export function TenantExpiredScreen({
   const clearSession = useAuthStore((s) => s.clearSession);
   const [leaving, setLeaving] = useState(false);
 
-  const expiredOn = expiresAt
-    ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-GB', {
-        dateStyle: 'long',
-      }).format(new Date(expiresAt))
-    : null;
+  const expiredOn = expiresAt ? formatDay(expiresAt, lang) : null;
 
   const handleLogout = async () => {
     setLeaving(true);

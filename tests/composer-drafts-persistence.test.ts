@@ -3,6 +3,7 @@ import {beforeEach, describe, it} from 'node:test';
 import {
   clearComposerDrafts,
   composerDraftKey,
+  composerDraftsPersisted,
   getComposerDraft,
   setComposerDraft,
   setComposerDraftScope,
@@ -70,5 +71,25 @@ describe('composer draft persistence', () => {
     setComposerDraft(key, 'orphan');
     assert.equal(getComposerDraft(key), '');
     assert.equal(storage.length, 0);
+  });
+
+  it('private-mode storage: memory-only draft, persisted probe false', () => {
+    const throwing = {
+      getItem: () => null,
+      setItem: () => { throw new Error('QuotaExceeded'); },
+      removeItem: () => {},
+      key: () => null,
+      length: 0,
+    };
+    (globalThis as Record<string, unknown>).localStorage = throwing;
+    try {
+      setComposerDraftScope('tenant-a:7');
+      setComposerDraft(key, 'session only');
+      assert.equal(getComposerDraft(key), 'session only');
+      assert.equal(composerDraftsPersisted(), false);
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = storage;
+    }
+    assert.equal(composerDraftsPersisted(), true);
   });
 });
