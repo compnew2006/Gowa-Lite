@@ -95,7 +95,7 @@ async function render(element: React.ReactElement, seed?: (qc: QueryClient) => v
   document.body.appendChild(container);
   root = createRoot(container);
   queryClient = new QueryClient({
-    defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 0}},
+    defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: 60_000}},
   });
   seed?.(queryClient);
   await act(async () => {
