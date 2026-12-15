@@ -87,7 +87,7 @@ export function createUnifiedChatsQueryOptions({
   return {
     queryKey,
     queryFn: () => listUnifiedChats(params),
-    staleTime: isDefaultPage ? 25_000 : undefined,
+    staleTime: 25_000,
     refetchInterval: isDefaultPage
       ? (false as const)
       : (query: {state: {error: unknown}}) => (query.state.error ? (false as const) : 30_000),
