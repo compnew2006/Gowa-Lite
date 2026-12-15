@@ -102,7 +102,7 @@ async function render(element: React.ReactElement, seed?: (qc: QueryClient) => v
     root!.render(el(QueryClientProvider, {client: queryClient!},
       el(MemoryRouter, {}, element)));
   });
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
 }
 
 type ListProps = Partial<React.ComponentProps<typeof ChatList>>;

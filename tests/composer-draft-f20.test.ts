@@ -5,10 +5,12 @@ import {
   composerDraftKey,
   getComposerDraft,
   setComposerDraft,
+  setComposerDraftScope,
 } from '../src/features/chat/composer-drafts.ts';
 
 describe('F-20 composer drafts', () => {
   it('keeps a separate draft per connection+device+chat', () => {
+    setComposerDraftScope('tenant-a:7');
     const a = composerDraftKey('c1', 'd1', '9665@s.whatsapp.net');
     const b = composerDraftKey('c1', 'd1', '2010@s.whatsapp.net');
     const sameChatOtherGateway = composerDraftKey('c2', 'd1', '9665@s.whatsapp.net');
