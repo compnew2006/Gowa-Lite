@@ -722,7 +722,7 @@ export function AppShell() {
               ))}
             </nav>
             {user && (
-              <div className="border-t border-border/70 p-3 text-xs">
+              <div className="relative z-10 border-t border-border/70 bg-rail p-3 text-xs">
                 {/* Task 2.4 (U5): the WS state, next to the user block. */}
                 <WsStatusIndicator className="mb-2" />
                 {/* One account entry point everywhere (owner 2026-12-15):
