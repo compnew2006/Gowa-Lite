@@ -105,7 +105,7 @@ describe('inbox query state', () => {
       'unified-chats', [{connectionId: '', deviceId: 'device-1'}], 'Alice', true, true, false, 'open', 'me', 'include',
     ]);
     assert.equal(Object.hasOwn(filteredOptions, 'staleTime'), true);
-    assert.equal(filteredOptions.staleTime, undefined);
+    assert.equal(filteredOptions.staleTime, 25_000);
   });
 
   it('clears only the matching device and JID once in every inbox cache, leaving groups untouched', () => {
