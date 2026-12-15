@@ -6,15 +6,12 @@ import {
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
-  LogOut,
   Menu,
   MessagesSquare,
-  Moon,
   Radio,
   Settings,
   ShieldCheck,
   Smartphone,
-  Sun,
   UserCog,
   Users,
   UsersRound,
@@ -625,15 +622,6 @@ export function AppShell() {
           >
             <NotificationControls />
             <LanguageToggle compact />
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              title={isDark ? t.nav.lightMode : t.nav.darkMode}
-              aria-label={isDark ? t.nav.activateLight : t.nav.activateDark}
-              className="flex size-11 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
-            </button>
           </div>
 
           {user && (
@@ -647,27 +635,6 @@ export function AppShell() {
             />
           )}
 
-          {/* A visible sign-out control: the avatar menu alone is easy to
-              miss (same reason the platform-admin page carries its own
-              logout button), and this rail is on every screen. */}
-          <button
-            type="button"
-            onClick={handleLogout}
-            title={t.nav.logout}
-            aria-label={t.nav.logout}
-            data-testid="rail-logout"
-            className={cn(
-              'flex cursor-pointer items-center text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-              expanded
-                ? 'min-h-11 w-full gap-3 rounded-lg px-3'
-                : 'size-11 justify-center rounded-full',
-            )}
-          >
-            <LogOut className="size-5 shrink-0" />
-            {expanded && (
-              <span className="min-w-0 flex-1 truncate text-start text-sm font-medium">{t.nav.logout}</span>
-            )}
-          </button>
         </div>
       </aside>
 
@@ -755,38 +722,23 @@ export function AppShell() {
               ))}
             </nav>
             {user && (
-              <div className="border-t border-border/70 p-3 text-xs">
+              <div className="relative z-10 border-t border-border/70 bg-rail p-3 text-xs">
                 {/* Task 2.4 (U5): the WS state, next to the user block. */}
                 <WsStatusIndicator className="mb-2" />
-                <p className="truncate text-sm font-semibold text-foreground">{user.display_name}</p>
-                <p className="mt-0.5 text-muted-foreground">{roleDisplayName}</p>
-                {/* The drawer covers the compact header, so theme and
-                    language stay reachable from here too. */}
-                <div className="mt-3 flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleToggleTheme}
-                    aria-label={isDark ? t.nav.activateLight : t.nav.activateDark}
-                    className="flex-1"
-                  >
-                    {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                    <span>{isDark ? t.nav.lightMode : t.nav.darkMode}</span>
-                  </Button>
+                {/* One account entry point everywhere (owner 2026-12-15):
+                    username row opens the same menu as the desktop rail —
+                    theme, change password, logout live only there. */}
+                <AvatarMenu
+                  displayName={user.display_name}
+                  roleDisplayName={roleDisplayName}
+                  isDark={isDark}
+                  expanded
+                  onToggleTheme={handleToggleTheme}
+                  onLogout={handleLogout}
+                />
+                <div className="mt-2 flex items-center">
                   <LanguageToggle className="flex-1" />
                 </div>
-                {/* The drawer covers the compact header, so the sign-out
-                    control has to be reachable from here too. */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleLogout}
-                  className="mt-2 w-full"
-                  data-testid="drawer-logout"
-                >
-                  <LogOut className="size-4" />
-                  <span>{t.nav.logout}</span>
-                </Button>
               </div>
             )}
           </aside>
@@ -816,25 +768,6 @@ export function AppShell() {
             {/* Task 2.4 (U5): the WS state, in the compact header. */}
             <WsStatusIndicator compact />
             <NotificationControls compactMobile />
-            <LanguageToggle compact />
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleToggleTheme}
-              title={isDark ? t.nav.lightMode : t.nav.darkMode}
-              aria-label={isDark ? t.nav.activateLight : t.nav.activateDark}
-            >
-              {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleLogout}
-              title={t.nav.logout}
-              aria-label={t.nav.logout}
-            >
-              <LogOut className="size-4" />
-            </Button>
           </div>
         </header>
 

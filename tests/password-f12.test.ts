@@ -22,9 +22,10 @@ describe('F-12 password surfaces', () => {
     assert.match(dialog, /setSession\(token, user\)/);
     assert.match(dialog, /wsClient\.stop\(\)/);
     assert.match(dialog, /wsClient\.sync\(\)/);
-    // Reachable from the account menu and the platform-admin header.
+    // Reachable only from the unified account menu (owner 2026-12-15):
+    // no duplicate button on the platform-admin page.
     assert.match(read('src/components/layout/avatar-menu.tsx'), /ChangePasswordDialog/);
-    assert.match(read('src/pages/platform-admin.tsx'), /ChangePasswordDialog/);
+    assert.doesNotMatch(read('src/pages/platform-admin.tsx'), /ChangePasswordDialog/);
   });
 
   it('super-admin reset targets the tenant-admin route, admins only', () => {

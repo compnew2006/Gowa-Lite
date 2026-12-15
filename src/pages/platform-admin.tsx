@@ -1,7 +1,6 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Building2, KeyRound, Loader2, LogOut, Pencil, Plus, ShieldCheck, Sparkles, Trash2} from 'lucide-react';
-import {useNavigate} from 'react-router-dom';
+import {Building2, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {
   assignPlatformTenantPlan,
@@ -12,7 +11,6 @@ import {
   getPlatformTrialSettings,
   listPlatformPlans,
   listPlatformTenants,
-  logoutUser,
   setPlatformTenantExpiry,
   updatePlatformPlan,
   updatePlatformTrialSettings,
@@ -33,10 +31,7 @@ import {
   loweredLimitLabels,
   planLimitsValid,
 } from '@/lib/plan-limits';
-import {ChangePasswordDialog} from '@/components/layout/change-password-dialog';
 import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
-import {wsClient} from '@/lib/ws';
-import {useAuthStore} from '@/stores/auth';
 
 /**
  * Platform admin area (gowa-unified D23 R-L1): tenants + plans for
@@ -122,26 +117,8 @@ interface TrialFormState {
 export default function PlatformAdminPage() {
   const {t} = useI18n();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const clearSession = useAuthStore((state) => state.clearSession);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-
-  // The platform admin area is the super-admin's only screen, so it gets
-  // its own visible sign-out control (same sequence as the app shell):
-  // the rail's avatar menu is easy to miss here.
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await logoutUser();
-    } catch {
-      // Ignore a failed logout call — the local session is cleared anyway.
-    } finally {
-      wsClient.stop();
-      clearSession(false);
-      navigate('/login', {replace: true});
-    }
-  };
+  // Account actions (theme, change password, logout) live only in the
+  // shell account menu — no duplicate buttons on this page (owner 2026-12-15).
   const [planForm, setPlanForm] = useState<PlanFormState | null>(null);
   const [tenantFormOpen, setTenantFormOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
@@ -461,17 +438,6 @@ export default function PlatformAdminPage() {
             <p className="text-xs text-muted-foreground">{t.platformAdmin.subtitle}</p>
           </div>
         </div>
-        <span className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setChangePasswordOpen(true)}>
-            <KeyRound className="size-4" />
-            <span>{t.nav.changePassword}</span>
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleLogout} disabled={loggingOut}>
-            <LogOut className="size-4" />
-            <span>{t.nav.logout}</span>
-          </Button>
-        </span>
-        <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       </div>
 
       {loadError && (
