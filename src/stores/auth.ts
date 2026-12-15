@@ -1,6 +1,13 @@
 import {create} from 'zustand';
 import type {LanguagePreference, ThemePreference, User} from '@/api/types';
 import {queryClient} from '@/lib/query-client';
+import {clearComposerDrafts, setComposerDraftScope} from '@/features/chat/composer-drafts';
+
+// Draft persistence scope: tenant+user, so persisted composer
+// drafts never cross users/tenants on one browser.
+function draftScope(user: User | null | undefined): string | null {
+  return user ? `${user.tenant_id ?? 'platform'}:${user.id}` : null;
+}
 
 export type AuthBootStatus = 'booting' | 'boot_error' | 'needs_setup' | 'setup_disabled' | 'unauthenticated' | 'authenticated' | 'tenant_expired';
 
@@ -143,6 +150,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   language: 'ar',
 
   setSession: (token, user, gowaConfigured) => {
+    setComposerDraftScope(draftScope(user));
     applyThemeToDom(user.theme);
     applyLanguageToDom(user.language ?? 'ar');
     set((state) => ({
@@ -181,6 +189,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   },
 
   clearSession: (needsSetup = false, sessionExpired = false) => {
+    clearComposerDrafts();
     queryClient.clear();
     set({
       status: needsSetup ? 'needs_setup' : 'unauthenticated',
@@ -201,6 +210,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   },
 
   setBootState: ({status, user = null, gowaConfigured = false, passcodeRequired = false, tenantExpiresAt = null, sessionExpiredNotice = false}) => {
+    setComposerDraftScope(draftScope(user));
     if (user) {
       applyThemeToDom(user.theme);
       applyLanguageToDom(user.language ?? 'ar');
