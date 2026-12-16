@@ -1,4 +1,5 @@
 import {http, results} from '@/lib/http';
+import {getDeleteOpKey, releaseDeleteOpKey} from '@/features/chat/delete-op-key';
 import type {
   ChatInfo,
   ChatListSummary,
@@ -260,32 +261,13 @@ export async function deleteUnifiedChat(
   deviceId: string,
   chatJid: string,
 ): Promise<{chat_jid: string; deleted_at_ms: number; local_state: string; whatsapp_state: string}> {
-  // One operation identity per delete attempt, kept in
-  // sessionStorage until the server reply arrives: if the
-  // response is lost, the retry reuses the same Idempotency-Key
-  // and the server re-declares the outcome instead of blindly
-  // re-deleting on WhatsApp.
-  const storageKey = `chat-delete-op:${deviceId}:${chatJid}`;
-  let opKey = '';
-  try {
-    opKey = window.sessionStorage.getItem(storageKey) || '';
-    if (!opKey) {
-      opKey = crypto.randomUUID();
-      window.sessionStorage.setItem(storageKey, opKey);
-    }
-  } catch {
-    opKey = crypto.randomUUID();
-  }
+  const opKey = getDeleteOpKey(window.sessionStorage, deviceId, chatJid);
   const res = await results<{chat_jid: string; deleted_at_ms: number; local_state: string; whatsapp_state: string}>(
     http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/delete`, undefined, {
       headers: {'Idempotency-Key': opKey},
     }),
   );
-  try {
-    window.sessionStorage.removeItem(storageKey);
-  } catch {
-    // Reply received; a stale key only re-declares, never re-deletes.
-  }
+  releaseDeleteOpKey(window.sessionStorage, deviceId, chatJid);
   return res;
 }
 
