@@ -21,7 +21,9 @@ import {
   listGroupParticipantRequests,
   listGroupParticipants,
   setGroupAnnounce,
+  setGroupJoinApproval,
   setGroupLocked,
+  setGroupMemberAddMode,
   setGroupName,
   setGroupPhoto,
   setGroupTopic,
@@ -317,6 +319,35 @@ export function GroupWorkspacePanel({
     onError: (err) => toast.error(toApiError(err).message),
   });
 
+  const joinApprovalMutation = useMutation({
+    mutationFn: (joinApproval: boolean) => setGroupJoinApproval(deviceId, groupId, joinApproval),
+    onSuccess: () => {
+      toastWithView(t.groups.settingUpdatedToast, {
+        label: t.scheduled.viewAction,
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
+        navigate,
+      });
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
+      onChanged();
+    },
+    onError: (err) => toast.error(toApiError(err).message),
+  });
+
+  const memberAddModeMutation = useMutation({
+    mutationFn: (mode: 'admin_add' | 'all_member_add') =>
+      setGroupMemberAddMode(deviceId, groupId, mode),
+    onSuccess: () => {
+      toastWithView(t.groups.settingUpdatedToast, {
+        label: t.scheduled.viewAction,
+        to: buildGroupDeepLink(deviceId, groupId, connectionId),
+        navigate,
+      });
+      void queryClient.invalidateQueries({queryKey: ['group-info', scopedDeviceKey(connectionId, deviceId), groupId]});
+      onChanged();
+    },
+    onError: (err) => toast.error(toApiError(err).message),
+  });
+
   const handleCopyInviteLink = async () => {
     if (!inviteLink) return;
     const ok = await copyTextWithFallback(inviteLink);
@@ -509,6 +540,12 @@ export function GroupWorkspacePanel({
               isAnnouncePending={announceMutation.isPending}
               onLockedChange={(checked) => lockedMutation.mutate(checked)}
               onAnnounceChange={(checked) => announceMutation.mutate(checked)}
+              isJoinApproval={Boolean(activeGroup.IsJoinApprovalRequired)}
+              isJoinApprovalPending={joinApprovalMutation.isPending}
+              onJoinApprovalChange={(checked) => joinApprovalMutation.mutate(checked)}
+              memberAddMode={activeGroup.MemberAddMode ?? 'admin_add'}
+              isMemberAddModePending={memberAddModeMutation.isPending}
+              onMemberAddModeChange={(mode) => memberAddModeMutation.mutate(mode)}
             />
           )}
         </div>

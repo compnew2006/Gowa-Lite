@@ -192,6 +192,32 @@ export function setGroupAnnounce(
   );
 }
 
+export function setGroupMemberAddMode(
+  deviceId: string,
+  groupId: string,
+  memberAddMode: 'admin_add' | 'all_member_add',
+): Promise<unknown> {
+  return results(
+    http.post(`/devices/${enc(deviceId)}/groups/member-add-mode`, {
+      group_id: groupId,
+      member_add_mode: memberAddMode,
+    }),
+  );
+}
+
+export function setGroupJoinApproval(
+  deviceId: string,
+  groupId: string,
+  joinApproval: boolean,
+): Promise<unknown> {
+  return results(
+    http.post(`/devices/${enc(deviceId)}/groups/join-approval`, {
+      group_id: groupId,
+      join_approval: joinApproval,
+    }),
+  );
+}
+
 export function getGroupInviteLink(
   deviceId: string,
   groupId: string,

@@ -52,6 +52,17 @@ export async function changeAccountPushName(
   });
 }
 
+export async function changeAccountAbout(
+  deviceId: string,
+  about: string,
+  connectionId?: string,
+): Promise<void> {
+  await http.post(`/devices/${enc(deviceId)}/user/about`, {
+    about,
+    ...(connectionId ? {connection_id: connectionId} : {}),
+  });
+}
+
 export async function changeAccountAvatar(
   deviceId: string,
   upload: ImageUploadPayload,
