@@ -259,7 +259,7 @@ export function clearUnifiedChat(
 export function deleteUnifiedChat(
   deviceId: string,
   chatJid: string,
-): Promise<{chat_jid: string; deleted_before_ms: number}> {
+): Promise<{chat_jid: string; deleted_at_ms: number; local_state: string; whatsapp_state: string}> {
   return results(http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/delete`));
 }
 

@@ -169,8 +169,10 @@ export function useChatRowActions({
         invalidateChats();
         onChatCleared?.(chat);
       } else if (kind === 'delete') {
-        await deleteUnifiedChat(chat.device_id, chat.jid);
-        toastWithView(t.chats.deletedToast, {
+        const del = await deleteUnifiedChat(chat.device_id, chat.jid);
+        toastWithView(
+          del.whatsapp_state === 'unconfirmed' ? t.chats.deletedUnconfirmedToast : t.chats.deletedToast,
+          {
           label: t.scheduled.viewAction,
           to: '/chats',
           navigate,
