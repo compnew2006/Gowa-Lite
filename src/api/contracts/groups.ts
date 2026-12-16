@@ -20,6 +20,7 @@ export interface MyGroup {
   IsAnnounce?: boolean;
   IsEphemeral?: boolean;
   IsJoinApprovalRequired?: boolean;
+  MemberAddMode?: string;
   GroupCreated?: string;
   ParticipantCount?: number;
   Participants?: GroupParticipant[];

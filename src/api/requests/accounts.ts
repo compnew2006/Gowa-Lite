@@ -31,7 +31,7 @@ export function getAccountCloseRatings(
 
 export function saveAccountCloseRatings(
   deviceId: string,
-  payload: {enabled?: boolean; prompt_message?: string},
+  payload: {enabled?: boolean; prompt_message?: string; mode?: 'text' | 'poll'; cooldown_days?: number},
   // Review fix (2.7 residue): see getAccountCloseRatings above.
   connectionId?: string,
 ): Promise<AccountCloseRatings> {

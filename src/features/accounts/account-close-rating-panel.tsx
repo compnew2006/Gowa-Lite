@@ -70,6 +70,20 @@ export function AccountCloseRatingPanel({
     onError: (error) => toast.error(toApiError(error).message),
   });
 
+  const modeSave = useMutation({
+    mutationFn: (payload: {mode?: 'text' | 'poll'; cooldown_days?: number}) =>
+      saveAccountCloseRatings(deviceId, payload, connectionId),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKey, data);
+      toastWithView(copy.saved, {
+        label: t.scheduled.viewAction,
+        to: '/account',
+        navigate,
+      });
+    },
+    onError: (error) => toast.error(toApiError(error).message),
+  });
+
   const promptSave = useMutation({
     mutationFn: (payload: {prompt_message: string; isReset?: boolean}) =>
       saveAccountCloseRatings(deviceId, {prompt_message: payload.prompt_message}, connectionId),
@@ -129,6 +143,43 @@ export function AccountCloseRatingPanel({
           {data.enabled && !data.webhook_configured && (
             <p className="mb-4 text-xs text-muted-foreground">{copy.webhookHint}</p>
           )}
+
+          <div className="mb-5 space-y-2 border-t border-border pt-4">
+            <Label htmlFor={`close-rating-mode-${deviceId}`}>{copy.modeLabel}</Label>
+            <select
+              id={`close-rating-mode-${deviceId}`}
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+              value={data.mode ?? 'text'}
+              disabled={!canWrite || modeSave.isPending}
+              onChange={(event) =>
+                modeSave.mutate({mode: event.target.value as 'text' | 'poll'})
+              }
+            >
+              <option value="text">{copy.modeText}</option>
+              <option value="poll">{copy.modePoll}</option>
+            </select>
+            {(data.mode ?? 'text') === 'poll' && (
+              <>
+                <p className="text-xs leading-relaxed text-destructive">{copy.modePollHint}</p>
+                <Label htmlFor={`close-rating-cooldown-${deviceId}`}>{copy.cooldownLabel}</Label>
+                <input
+                  id={`close-rating-cooldown-${deviceId}`}
+                  type="number"
+                  min={0}
+                  max={365}
+                  className="w-28 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+                  defaultValue={data.cooldown_days ?? 7}
+                  disabled={!canWrite || modeSave.isPending}
+                  onBlur={(event) => {
+                    const days = Number(event.target.value);
+                    if (Number.isInteger(days) && days >= 0 && days <= 365 && days !== (data.cooldown_days ?? 7)) {
+                      modeSave.mutate({cooldown_days: days});
+                    }
+                  }}
+                />
+              </>
+            )}
+          </div>
 
           <form onSubmit={handleSavePrompt} className="mb-5 space-y-2 border-t border-border pt-4">
             <div className="flex items-center justify-between gap-2">

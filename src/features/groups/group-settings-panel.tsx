@@ -28,6 +28,12 @@ export function GroupSettingsPanel({
   isAnnouncePending,
   onLockedChange,
   onAnnounceChange,
+  isJoinApproval,
+  isJoinApprovalPending,
+  onJoinApprovalChange,
+  memberAddMode,
+  isMemberAddModePending,
+  onMemberAddModeChange,
 }: {
   nameInput: string;
   onNameChange: (value: string) => void;
@@ -46,6 +52,12 @@ export function GroupSettingsPanel({
   isAnnouncePending: boolean;
   onLockedChange: (checked: boolean) => void;
   onAnnounceChange: (checked: boolean) => void;
+  isJoinApproval: boolean;
+  isJoinApprovalPending: boolean;
+  onJoinApprovalChange: (checked: boolean) => void;
+  memberAddMode: string;
+  isMemberAddModePending: boolean;
+  onMemberAddModeChange: (mode: 'admin_add' | 'all_member_add') => void;
 }) {
   const {t} = useI18n();
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -153,6 +165,32 @@ export function GroupSettingsPanel({
             disabled={isAnnouncePending}
             onCheckedChange={onAnnounceChange}
           />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <Label htmlFor="group-join-approval-switch" className="cursor-pointer">
+            {t.groups.joinApprovalSettingLabel}
+          </Label>
+          <Switch
+            id="group-join-approval-switch"
+            checked={isJoinApproval}
+            disabled={isJoinApprovalPending}
+            onCheckedChange={onJoinApprovalChange}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label htmlFor="group-member-add-mode">{t.groups.memberAddModeLabel}</Label>
+          <select
+            id="group-member-add-mode"
+            className="rounded-lg border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            value={memberAddMode === 'all_member_add' ? 'all_member_add' : 'admin_add'}
+            disabled={isMemberAddModePending}
+            onChange={(e) =>
+              onMemberAddModeChange(e.target.value as 'admin_add' | 'all_member_add')
+            }
+          >
+            <option value="admin_add">{t.groups.memberAddAdminOnly}</option>
+            <option value="all_member_add">{t.groups.memberAddAllMembers}</option>
+          </select>
         </div>
       </div>
     </div>

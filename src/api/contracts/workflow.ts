@@ -10,6 +10,8 @@ export interface InboxPolicy {
 
 export interface AccountCloseRatings {
   enabled: boolean;
+  mode?: 'text' | 'poll';
+  cooldown_days?: number;
   webhook_configured: boolean;
   prompt_message: string;
   default_prompt: string;

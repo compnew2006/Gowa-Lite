@@ -5,6 +5,7 @@ import {Camera, Shield, UserRound} from 'lucide-react';
 import {toast} from 'sonner';
 import {useNavigate} from 'react-router-dom';
 import {
+  changeAccountAbout,
   changeAccountAvatar,
   changeAccountPushName,
   fileToImageUpload,
@@ -37,6 +38,8 @@ export function AccountProfilePanel({
   const canWriteAccounts = hasUserPermission(user, 'accounts:write');
   const [pushName, setPushName] = useState('');
   const [pushNameError, setPushNameError] = useState(false);
+  const [about, setAbout] = useState('');
+  const [aboutError, setAboutError] = useState(false);
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -62,6 +65,20 @@ export function AccountProfilePanel({
       onDeviceUpdated();
     },
     onError: (err) => toast.error(accountErrorMessage(err, t, t.account.pushNameUpdateError)),
+  });
+
+  const aboutMutation = useMutation({
+    mutationFn: () => changeAccountAbout(device.id, about.trim(), connectionId),
+    onSuccess: () => {
+      toastWithView(t.account.aboutUpdatedToast, {
+        label: t.scheduled.viewAction,
+        to: '/account',
+        navigate,
+      });
+      setAbout('');
+      onDeviceUpdated();
+    },
+    onError: (err) => toast.error(accountErrorMessage(err, t, t.account.aboutUpdateError)),
   });
 
   const avatarMutation = useMutation({
@@ -214,6 +231,45 @@ export function AccountProfilePanel({
             {pushNameError && (
               <p id="workspace-push-name-error" role="alert" className="mt-1.5 text-xs text-destructive">
                 {t.account.pushNameRequired}
+              </p>
+            )}
+          </form>
+        )}
+
+        {canWriteAccounts && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!about.trim() || [...about.trim()].length > 139) {
+                setAboutError(true);
+                return;
+              }
+              aboutMutation.mutate();
+            }}
+            className="border-t border-border pt-4"
+          >
+            <Label htmlFor="workspace-about-input">{t.account.aboutLabel}</Label>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <Input
+                id="workspace-about-input"
+                className="min-w-[200px] flex-1"
+                value={about}
+                maxLength={139}
+                onChange={(e) => {
+                  setAbout(e.target.value);
+                  setAboutError(false);
+                }}
+                placeholder={t.account.aboutPlaceholder}
+                aria-invalid={aboutError || undefined}
+                aria-describedby={aboutError ? 'workspace-about-error' : undefined}
+              />
+              <Button type="submit" disabled={aboutMutation.isPending}>
+                {t.account.updateAbout}
+              </Button>
+            </div>
+            {aboutError && (
+              <p id="workspace-about-error" role="alert" className="mt-1.5 text-xs text-destructive">
+                {t.account.aboutRequired}
               </p>
             )}
           </form>
