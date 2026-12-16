@@ -521,7 +521,7 @@ describe('P2-10 toast generalisation (source wiring)', () => {
   it('the deleted-chat toast links to /chats (the list, since the chat itself is gone)', () => {
     // Phase 5: the deleted-chat toast moved verbatim to use-chat-row-actions.ts.
     const src = readSource('src/features/chat/use-chat-row-actions.ts');
-    assert.ok(src.includes("toastWithView(t.chats.deletedToast"), 'deleted toast is generalised');
+    assert.ok(src.includes('deletedUnconfirmedToast') && src.includes('t.chats.deletedToast'), 'deleted toast distinguishes confirmed vs unconfirmed WhatsApp deletion');
     assert.ok(src.includes("'/chats'"), 'deleted toast links to the /chats page');
   });
 });
