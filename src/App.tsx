@@ -19,7 +19,6 @@ import {
 } from '@/stores/auth';
 
 const AccountPage = lazy(() => import('@/pages/account'));
-const BlastPage = lazy(() => import('@/pages/blast'));
 const AccountsPage = lazy(() => import('@/pages/accounts'));
 const loadChatsPage = () => import('@/pages/chats');
 const ChatsPage = lazy(loadChatsPage);
@@ -279,14 +278,9 @@ export default function App() {
               </RequirePermission>
             }
           />
-          <Route
-            path="/blast"
-            element={
-              <RequirePermission perms={['blast:read']}>
-                <BlastPage />
-              </RequirePermission>
-            }
-          />
+          {/* No tenant Blast route (system-admin only): Blast is
+              managed inside /admin for a selected tenant; a tenant
+              direct-linking /blast falls through to DefaultRedirect. */}
           <Route
             path="/groups"
             element={

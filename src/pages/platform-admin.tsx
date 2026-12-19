@@ -32,13 +32,22 @@ import {
   planLimitsValid,
 } from '@/lib/plan-limits';
 import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
-import {blastPlanCapsValid} from '@/features/blast/blast-utils';
+import {
+  blastEnabledForSave,
+  blastPlanCapsValid,
+  isBlastGateLocked,
+} from '@/features/blast/blast-utils';
+import {PlatformBlastSection} from '@/features/blast/platform-blast-section';
 
 /**
  * Platform admin area (gowa-unified D23 R-L1): tenants + plans for
  * the platform super-admin (مسؤول المنصة), consuming /api/admin.
  * Deliberately NOT a cross-tenant dashboard — no tenant numbers
- * here; each tenant's data stays behind its own gates (R20).
+ * here; each tenant's data stays behind its own gates (R20). The
+ * one exception is restricted Blast (system-admin only): it is
+ * managed here for one explicitly selected tenant at a time via
+ * /api/admin/blast/*?tenant_id=…, behind the fail-closed review
+ * gate. There is no tenant Blast surface.
  */
 
 const selectClass =
@@ -88,6 +97,10 @@ interface PlanFormState {
   // Restricted Blast: zero cap = blocked (not unlimited); enabling
   // requires positive caps — enforced in handlePlanSubmit.
   blastEnabled: boolean;
+  // Review gate (fail-closed): locked unless the plan API said
+  // gate_locked === false. While locked the switch is disabled
+  // and no enable is ever saved.
+  blastGateLocked: boolean;
   blastDailyCapPerDevice: string;
   blastDailyCapTenant: string;
   blastMaxRecipientsPerCampaign: string;
@@ -111,6 +124,7 @@ const emptyPlanForm: PlanFormState = {
   visibleOnLanding: false,
   sortOrder: '0',
   blastEnabled: false,
+  blastGateLocked: true,
   blastDailyCapPerDevice: '0',
   blastDailyCapTenant: '0',
   blastMaxRecipientsPerCampaign: '0',
@@ -151,7 +165,8 @@ export default function PlatformAdminPage() {
     queryKey: ['platform-tenants'],
     queryFn: listPlatformTenants,
   });
-  const plans = plansQuery.data ?? [];
+  const plans = plansQuery.data?.plans ?? [];
+  const blastGateLocked = isBlastGateLocked(plansQuery.data?.gate_locked);
   const tenants = tenantsQuery.data ?? [];
   // Trial snapshot rows (one per signup, spec D-L8) are not sellable
   // plans: hidden from the plan list and the tenant plan pickers
@@ -171,7 +186,7 @@ export default function PlatformAdminPage() {
   const needPlanFirst = !isLoading && sellablePlans.length === 0;
   const showFirstRun = !isLoading && (sellablePlans.length === 0 || tenants.length === 0);
   const openPlanForm = () => {
-    setPlanForm({...emptyPlanForm});
+    setPlanForm({...emptyPlanForm, blastGateLocked});
     requestAnimationFrame(() => {
       document
         .getElementById('platform-plans')
@@ -230,7 +245,7 @@ export default function PlatformAdminPage() {
         price_period: form.pricePeriod,
         visible_on_landing: form.visibleOnLanding,
         sort_order: Number(form.sortOrder) || 0,
-        blast_enabled: form.blastEnabled,
+        blast_enabled: blastEnabledForSave(form.blastGateLocked, form.blastEnabled),
         blast_daily_cap_per_device: Number(form.blastDailyCapPerDevice) || 0,
         blast_daily_cap_tenant: Number(form.blastDailyCapTenant) || 0,
         blast_max_recipients_per_campaign: Number(form.blastMaxRecipientsPerCampaign) || 0,
@@ -346,7 +361,11 @@ export default function PlatformAdminPage() {
       pricePeriod: plan.price_period ?? '',
       visibleOnLanding: plan.visible_on_landing ?? false,
       sortOrder: String(plan.sort_order ?? 0),
-      blastEnabled: plan.blast_enabled ?? false,
+      blastEnabled: blastEnabledForSave(
+        plan.gate_locked ?? plansQuery.data?.gate_locked,
+        plan.blast_enabled ?? false,
+      ),
+      blastGateLocked: isBlastGateLocked(plan.gate_locked ?? plansQuery.data?.gate_locked),
       blastDailyCapPerDevice: String(plan.blast_daily_cap_per_device ?? 0),
       blastDailyCapTenant: String(plan.blast_daily_cap_tenant ?? 0),
       blastMaxRecipientsPerCampaign: String(plan.blast_max_recipients_per_campaign ?? 0),
@@ -396,7 +415,7 @@ export default function PlatformAdminPage() {
       return;
     }
     if (
-      !blastPlanCapsValid(planForm.blastEnabled, {
+      !blastPlanCapsValid(blastEnabledForSave(planForm.blastGateLocked, planForm.blastEnabled), {
         dailyPerDevice: planForm.blastDailyCapPerDevice,
         dailyTenant: planForm.blastDailyCapTenant,
         maxRecipientsPerCampaign: planForm.blastMaxRecipientsPerCampaign,
@@ -909,7 +928,8 @@ export default function PlatformAdminPage() {
               <div className="flex items-center gap-3">
                 <Switch
                   id="plan-blast-enabled"
-                  checked={planForm.blastEnabled}
+                  checked={planForm.blastEnabled && !planForm.blastGateLocked}
+                  disabled={planForm.blastGateLocked}
                   onCheckedChange={(checked) =>
                     setPlanForm({...planForm, blastEnabled: checked})
                   }
@@ -920,6 +940,11 @@ export default function PlatformAdminPage() {
                   <span className="text-xs text-muted-foreground">
                     {t.platformAdmin.blastEnabledHint}
                   </span>
+                  {planForm.blastGateLocked && (
+                    <span role="note" className="text-xs font-medium text-destructive">
+                      {t.platformAdmin.blastGateLocked}
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
@@ -946,6 +971,7 @@ export default function PlatformAdminPage() {
                 )}
               </div>
               {planForm.blastEnabled &&
+                !planForm.blastGateLocked &&
                 !blastPlanCapsValid(true, {
                   dailyPerDevice: planForm.blastDailyCapPerDevice,
                   dailyTenant: planForm.blastDailyCapTenant,
@@ -994,6 +1020,11 @@ export default function PlatformAdminPage() {
                     {plan.visible_on_landing && (
                       <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                         {t.platformAdmin.onLandingBadge}
+                      </span>
+                    )}
+                    {plan.blast_enabled && isBlastGateLocked(plan.gate_locked ?? plansQuery.data?.gate_locked) && (
+                      <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-semibold text-destructive">
+                        {t.platformAdmin.blastGateLockedBadge}
                       </span>
                     )}
                     {plan.blast_enabled && (
@@ -1063,6 +1094,10 @@ export default function PlatformAdminPage() {
           </ul>
         )}
       </section>
+
+      {/* Restricted Blast (system-admin only, fail-closed gate):
+          explicit tenant selection, /api/admin/blast/* calls. */}
+      <PlatformBlastSection tenants={tenants} />
 
       {/* Trial settings (spec D-L4): terms for NEW trial signups. */}
       <section aria-label={t.platformAdmin.trialSettings} className="flex flex-col gap-3">

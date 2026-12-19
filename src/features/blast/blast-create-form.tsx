@@ -1,23 +1,26 @@
 import {useMemo, useRef, useState} from 'react';
-import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {AlertTriangle, Eye, Loader2, Rocket, Upload} from 'lucide-react';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {AlertTriangle, ChevronLeft, ChevronRight, Eye, Loader2, Rocket, Upload} from 'lucide-react';
 import {toast} from 'sonner';
-import {createBlastCampaign, previewBlast} from '@/api/client';
+import {createBlastCampaign, listBlastDevices, previewBlast} from '@/api/client';
 import type {BlastCampaign, BlastPreview, BlastStatus} from '@/api/types';
-import {useDevicesQuery} from '@/components/device-selector-bar';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {
+  acceptPreviewResponse,
   attemptFor,
+  blastPageSlice,
   defaultIntervalSeconds,
   estimatedDurationSeconds,
   exclusionSummary,
   isIntervalValid,
+  isPreviewCurrent,
   launchFingerprint,
   missingCsvColumns,
   newIdempotencyKey,
-  previewFingerprint,
+  previewAfterDraftEdit,
+  previewDraftHash,
   templateVariables,
   type BlastAttempt,
 } from '@/features/blast/blast-utils';
@@ -30,7 +33,10 @@ const selectClass =
 const textareaClass =
   'w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50';
 
-const EXCLUDED_RENDER_LIMIT = 100;
+// Exclusion details page size: the server returns every excluded
+// row (within the CSV limits) and the operator pages through all
+// of them — never a silent first-hundred cut.
+const EXCLUDED_PAGE_SIZE = 50;
 
 /**
  * Create flow: draft → server preview (opt-in/caps/opt-outs are the
@@ -39,15 +45,23 @@ const EXCLUDED_RENDER_LIMIT = 100;
  * idempotency key per attempt, so a retry never double-creates.
  */
 export function BlastCreateForm({
+  tenantId,
   status,
   onCreated,
 }: {
+  // The tenant the super-admin explicitly selected; every call
+  // carries it as tenant_id. The section remounts this form per
+  // tenant, so a draft/preview/ack never crosses tenants.
+  tenantId: string;
   status: BlastStatus;
   onCreated: (campaign: BlastCampaign) => void;
 }) {
   const {t, lang} = useI18n();
   const queryClient = useQueryClient();
-  const devicesQuery = useDevicesQuery();
+  const devicesQuery = useQuery({
+    queryKey: ['blast-devices', tenantId],
+    queryFn: () => listBlastDevices(tenantId),
+  });
   const devices = devicesQuery.data ?? [];
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -61,7 +75,14 @@ export function BlastCreateForm({
   );
   const [scheduledAtLocal, setScheduledAtLocal] = useState('');
   const [riskAck, setRiskAck] = useState(false);
-  const [preview, setPreview] = useState<{fingerprint: string; data: BlastPreview} | null>(null);
+  const [preview, setPreview] = useState<{hash: string; data: BlastPreview} | null>(null);
+  const [previewInvalidated, setPreviewInvalidated] = useState(false);
+  const [excludedOffset, setExcludedOffset] = useState(0);
+  // Hash of the draft as of the latest edit, updated synchronously
+  // in the edit handlers (not in an effect), so a preview response
+  // arriving after an edit is compared against the edited draft —
+  // never against a stale render closure.
+  const currentHashRef = useRef(previewDraftHash({deviceId: '', messageTemplate: '', csvText: ''}));
   const [attempt, setAttempt] = useState<BlastAttempt | null>(null);
 
   const intervalSeconds = Number(interval);
@@ -80,9 +101,9 @@ export function BlastCreateForm({
     intervalSeconds,
     scheduledAt: scheduledAtLocal,
   };
-  const currentPreviewFingerprint = previewFingerprint(draft);
-  const previewFresh = preview !== null && preview.fingerprint === currentPreviewFingerprint;
-  const previewStale = preview !== null && !previewFresh;
+  const currentPreviewHash = previewDraftHash(draft);
+  const previewFresh = isPreviewCurrent(preview, currentPreviewHash);
+  const previewStale = previewInvalidated || (preview !== null && !previewFresh);
   const canPreview =
     Boolean(deviceId) && template.trim().length > 0 && csvText.trim().length > 0;
   const canLaunch =
@@ -93,18 +114,59 @@ export function BlastCreateForm({
     (preview?.data.valid_count ?? 0) > 0 &&
     riskAck;
 
+  // The request carries its own snapshot + hash as variables: the
+  // response is accepted only if that hash is still the current
+  // draft hash when it arrives. A late response for an edited
+  // draft is ignored outright — it is never relabelled as the new
+  // draft's preview.
   const previewMutation = useMutation({
-    mutationFn: () =>
-      previewBlast({device_id: deviceId, message_template: template, csv_text: csvText}),
-    onSuccess: (data) => {
-      setPreview({fingerprint: currentPreviewFingerprint, data});
+    mutationFn: (request: {hash: string; deviceId: string; template: string; csvText: string}) =>
+      previewBlast(tenantId, {
+        device_id: request.deviceId,
+        message_template: request.template,
+        csv_text: request.csvText,
+      }),
+    onSuccess: (data, request) => {
+      const accepted = acceptPreviewResponse(currentHashRef.current, request.hash, data);
+      if (!accepted) return;
+      setPreview(accepted);
+      setPreviewInvalidated(false);
+      setExcludedOffset(0);
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
 
+  const requestPreview = () => {
+    setPreviewInvalidated(false);
+    previewMutation.mutate({
+      hash: currentPreviewHash,
+      deviceId,
+      template,
+      csvText,
+    });
+  };
+
+  // Any edit to the hashed draft (device/template/CSV) immediately
+  // invalidates the stored preview and the risk acknowledgement —
+  // including while a preview request is still in flight, whose
+  // late response then fails the hash check above.
+  const applyDraftEdit = (next: {deviceId: string; template: string; csvText: string}) => {
+    const nextHash = previewDraftHash({
+      deviceId: next.deviceId,
+      messageTemplate: next.template,
+      csvText: next.csvText,
+    });
+    if (nextHash === currentHashRef.current) return;
+    currentHashRef.current = nextHash;
+    if (preview !== null) setPreviewInvalidated(true);
+    setPreview(previewAfterDraftEdit(preview, nextHash));
+    if (previewMutation.isPending) setPreviewInvalidated(true);
+    setRiskAck(false);
+  };
+
   const createMutation = useMutation({
     mutationFn: (key: string) =>
-      createBlastCampaign({
+      createBlastCampaign(tenantId, {
         name: name.trim(),
         device_id: deviceId,
         message_template: template,
@@ -119,14 +181,16 @@ export function BlastCreateForm({
       toast.success(t.blast.createdToast);
       setAttempt(null);
       setPreview(null);
+      setPreviewInvalidated(false);
+      currentHashRef.current = previewDraftHash({deviceId, messageTemplate: '', csvText: ''});
       setRiskAck(false);
       setName('');
       setTemplate('');
       setCsvText('');
       setCsvFileName('');
       setScheduledAtLocal('');
-      void queryClient.invalidateQueries({queryKey: ['blast-campaigns']});
-      void queryClient.invalidateQueries({queryKey: ['blast-status']});
+      void queryClient.invalidateQueries({queryKey: ['blast-campaigns', tenantId]});
+      void queryClient.invalidateQueries({queryKey: ['blast-status', tenantId]});
       onCreated(campaign);
     },
     // On error the attempt (and its key) is kept: pressing launch
@@ -143,7 +207,9 @@ export function BlastCreateForm({
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     // Read locally; only the text travels, as csv_text.
-    setCsvText(await file.text());
+    const text = await file.text();
+    applyDraftEdit({deviceId, template, csvText: text});
+    setCsvText(text);
     setCsvFileName(file.name);
   };
 
@@ -154,6 +220,12 @@ export function BlastCreateForm({
     durationSeconds < 60
       ? t.blast.durationUnderMinute
       : t.blast.durationMinutes(Math.ceil(durationSeconds / 60));
+  // Every excluded row the server returned, one page at a time.
+  const excludedPage = blastPageSlice(
+    previewFresh ? preview.data.excluded : [],
+    EXCLUDED_PAGE_SIZE,
+    excludedOffset,
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -173,15 +245,14 @@ export function BlastCreateForm({
             id="blast-device"
             className={selectClass}
             value={deviceId}
-            onChange={(e) => setDeviceId(e.target.value)}
+            onChange={(e) => { applyDraftEdit({deviceId: e.target.value, template, csvText}); setDeviceId(e.target.value); }}
           >
             <option value="">{t.blast.devicePlaceholder}</option>
             {devices.map((device) => {
-              const title =
-                device.resolved_name || device.alias || device.display_name || device.id;
-              const offline = device.state !== 'logged_in';
+              const title = device.display_name || device.id;
+              const offline = device.state !== undefined && device.state !== 'logged_in';
               return (
-                <option key={`${device.connection_id ?? ''}:${device.id}`} value={device.id}>
+                <option key={device.id} value={device.id}>
                   {title} ({device.phone_number || device.id})
                   {offline ? ` · ${t.blast.deviceOffline}` : ''}
                 </option>
@@ -200,7 +271,7 @@ export function BlastCreateForm({
           id="blast-template"
           rows={4}
           value={template}
-          onChange={(e) => setTemplate(e.target.value)}
+          onChange={(e) => { applyDraftEdit({deviceId, template: e.target.value, csvText}); setTemplate(e.target.value); }}
           placeholder={t.blast.templatePlaceholder}
           className={textareaClass}
         />
@@ -260,6 +331,7 @@ export function BlastCreateForm({
             dir="ltr"
             value={csvText}
             onChange={(e) => {
+              applyDraftEdit({deviceId, template, csvText: e.target.value});
               setCsvText(e.target.value);
               setCsvFileName('');
             }}
@@ -316,7 +388,7 @@ export function BlastCreateForm({
         <Button
           variant="outline"
           disabled={!canPreview || previewMutation.isPending}
-          onClick={() => previewMutation.mutate()}
+          onClick={requestPreview}
         >
           {previewMutation.isPending ? (
             <Loader2 className="size-4 animate-spin" />
@@ -380,7 +452,7 @@ export function BlastCreateForm({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {preview.data.excluded.slice(0, EXCLUDED_RENDER_LIMIT).map((row, index) => (
+                    {excludedPage.rows.map((row, index) => (
                       <tr key={`${row.row}-${row.phone}-${index}`}>
                         <td dir="ltr" className="px-3 py-1.5 text-start tabular-nums">
                           {row.row}
@@ -396,10 +468,46 @@ export function BlastCreateForm({
                   </tbody>
                 </table>
               </div>
-              {preview.data.excluded.length > EXCLUDED_RENDER_LIMIT && (
-                <p className="text-xs text-muted-foreground">
-                  {t.blast.excludedMore(preview.data.excluded.length - EXCLUDED_RENDER_LIMIT)}
-                </p>
+              {(excludedPage.info.hasPrev || excludedPage.info.hasNext) && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!excludedPage.info.hasPrev}
+                    onClick={() =>
+                      setExcludedOffset(
+                        Math.max(0, excludedPage.offset - EXCLUDED_PAGE_SIZE),
+                      )
+                    }
+                  >
+                    {lang === 'ar' ? (
+                      <ChevronRight className="size-4" />
+                    ) : (
+                      <ChevronLeft className="size-4" />
+                    )}
+                    <span>{t.blast.prevPage}</span>
+                  </Button>
+                  <span dir="ltr" className="text-xs tabular-nums text-muted-foreground">
+                    {t.blast.pageRangeOf(
+                      excludedPage.info.from,
+                      excludedPage.info.to,
+                      excludedPage.info.total,
+                    )}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!excludedPage.info.hasNext}
+                    onClick={() => setExcludedOffset(excludedPage.offset + EXCLUDED_PAGE_SIZE)}
+                  >
+                    <span>{t.blast.nextPage}</span>
+                    {lang === 'ar' ? (
+                      <ChevronLeft className="size-4" />
+                    ) : (
+                      <ChevronRight className="size-4" />
+                    )}
+                  </Button>
+                </div>
               )}
             </div>
           )}
@@ -442,10 +550,16 @@ export function BlastCreateForm({
         >
           {t.blast.riskBodyOther}
         </p>
-        <label className="mt-1 flex cursor-pointer items-start gap-2 text-sm font-medium text-foreground">
+        <label
+          className={cn(
+            'mt-1 flex items-start gap-2 text-sm font-medium text-foreground',
+            previewFresh ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+          )}
+        >
           <input
             type="checkbox"
-            checked={riskAck}
+            checked={riskAck && previewFresh}
+            disabled={!previewFresh}
             onChange={(e) => setRiskAck(e.target.checked)}
             className="mt-0.5 size-4 shrink-0 accent-primary"
           />
