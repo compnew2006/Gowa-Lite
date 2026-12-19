@@ -29,6 +29,13 @@ export interface PlatformPlan {
   price_period: string;
   visible_on_landing: boolean;
   sort_order: number;
+  // Restricted Blast (owner decision 2026-12-19). Unlike every
+  // other plan limit, a zero cap here means BLOCKED, never
+  // unlimited; blast_enabled with any zero cap is invalid.
+  blast_enabled: boolean;
+  blast_daily_cap_per_device: number;
+  blast_daily_cap_tenant: number;
+  blast_max_recipients_per_campaign: number;
   is_trial: boolean;
   created_at: string;
   updated_at: string;
@@ -55,6 +62,12 @@ export interface PlatformPlanPayload {
   price_period: string;
   visible_on_landing: boolean;
   sort_order: number;
+  // Sent explicitly on every save (like the display fields) so an
+  // edit can never silently enable Blast or reset its caps.
+  blast_enabled: boolean;
+  blast_daily_cap_per_device: number;
+  blast_daily_cap_tenant: number;
+  blast_max_recipients_per_campaign: number;
 }
 
 // Platform trial terms (spec D-L4): one settings row, super-admin

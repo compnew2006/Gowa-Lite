@@ -19,6 +19,7 @@ import {
 } from '@/stores/auth';
 
 const AccountPage = lazy(() => import('@/pages/account'));
+const BlastPage = lazy(() => import('@/pages/blast'));
 const AccountsPage = lazy(() => import('@/pages/accounts'));
 const loadChatsPage = () => import('@/pages/chats');
 const ChatsPage = lazy(loadChatsPage);
@@ -275,6 +276,14 @@ export default function App() {
             element={
               <RequirePermission perms={['schedules:read', 'schedules:write', 'schedules:manage']}>
                 <ScheduledPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/blast"
+            element={
+              <RequirePermission perms={['blast:read']}>
+                <BlastPage />
               </RequirePermission>
             }
           />

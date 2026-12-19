@@ -11,7 +11,8 @@ export type PermissionResource =
   | 'misc'
   | 'users'
   | 'roles'
-  | 'settings';
+  | 'settings'
+  | 'blast';
 
 export interface PermissionItem {
   key: string;

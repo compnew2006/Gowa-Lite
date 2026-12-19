@@ -1,0 +1,286 @@
+import {useState} from 'react';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Ban, ChevronLeft, ChevronRight, Loader2, Pause, Play} from 'lucide-react';
+import {toast} from 'sonner';
+import {actionBlastCampaign, getBlastCampaign, listBlastCampaigns} from '@/api/client';
+import type {BlastCampaign, BlastCampaignAction} from '@/api/types';
+import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
+import {campaignActions, isCampaignActive} from '@/features/blast/blast-utils';
+import {formatDate} from '@/lib/format';
+import {toApiError} from '@/lib/http';
+import {useI18n} from '@/lib/i18n';
+import {cn} from '@/lib/utils';
+
+const PAGE_SIZE = 50;
+// Light polling only while something is actually sending.
+const POLL_MS = 15_000;
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'running':
+      return 'bg-primary/10 text-primary';
+    case 'paused':
+    case 'scheduled':
+      return 'bg-secondary text-secondary-foreground';
+    case 'completed':
+      return 'bg-accent text-accent-foreground';
+    case 'cancelled':
+    case 'failed':
+      return 'bg-destructive/10 text-destructive';
+    default:
+      return 'bg-secondary text-secondary-foreground';
+  }
+}
+
+export function BlastCampaignsPanel({
+  canManage,
+  selectedId,
+  onSelect,
+}: {
+  canManage: boolean;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+}) {
+  const {t, lang} = useI18n();
+  const queryClient = useQueryClient();
+  const [offset, setOffset] = useState(0);
+
+  const campaignsQuery = useQuery({
+    queryKey: ['blast-campaigns'],
+    queryFn: listBlastCampaigns,
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((campaign) => isCampaignActive(campaign.status))
+        ? POLL_MS
+        : false,
+  });
+  const campaigns = campaignsQuery.data ?? [];
+  const selected = campaigns.find((campaign) => campaign.id === selectedId) ?? null;
+
+  const detailQuery = useQuery({
+    queryKey: ['blast-campaign', selectedId, offset],
+    queryFn: () => getBlastCampaign(selectedId!, PAGE_SIZE, offset),
+    enabled: Boolean(selectedId),
+    refetchInterval: (query) =>
+      query.state.data && isCampaignActive(query.state.data.status) ? POLL_MS : false,
+  });
+
+  const actionMutation = useMutation({
+    mutationFn: ({id, action}: {id: string; action: BlastCampaignAction}) =>
+      actionBlastCampaign(id, action),
+    onSuccess: () => {
+      toast.success(t.blast.actionDoneToast);
+      void queryClient.invalidateQueries({queryKey: ['blast-campaigns']});
+      void queryClient.invalidateQueries({queryKey: ['blast-campaign']});
+      void queryClient.invalidateQueries({queryKey: ['blast-status']});
+    },
+    onError: (err) => toast.error(toApiError(err).message),
+  });
+
+  const runAction = (campaign: BlastCampaign, action: BlastCampaignAction) => {
+    if (action === 'cancel' && !window.confirm(t.blast.cancelConfirm(campaign.name))) return;
+    actionMutation.mutate({id: campaign.id, action});
+  };
+
+  const actionButton = (campaign: BlastCampaign, action: BlastCampaignAction) => {
+    const busy =
+      actionMutation.isPending &&
+      actionMutation.variables?.id === campaign.id &&
+      actionMutation.variables?.action === action;
+    const label =
+      action === 'pause' ? t.blast.pause : action === 'resume' ? t.blast.resume : t.blast.cancelCampaign;
+    const Icon = action === 'pause' ? Pause : action === 'resume' ? Play : Ban;
+    return (
+      <Button
+        key={action}
+        variant={action === 'cancel' ? 'ghost' : 'outline'}
+        size="sm"
+        disabled={actionMutation.isPending}
+        onClick={() => runAction(campaign, action)}
+        className={action === 'cancel' ? 'text-destructive' : undefined}
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5" />}
+        <span>{label}</span>
+      </Button>
+    );
+  };
+
+  const countsLine = (campaign: BlastCampaign) => (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      {[
+        {label: t.blast.countTotal, value: campaign.counts.total},
+        {label: t.blast.countPending, value: campaign.counts.pending},
+        {label: t.blast.countSent, value: campaign.counts.sent},
+        {label: t.blast.countFailed, value: campaign.counts.failed},
+        {label: t.blast.countSkipped, value: campaign.counts.skipped},
+      ].map((count) => (
+        <span key={count.label}>
+          {count.label}:{' '}
+          <bdi dir="ltr" className="font-semibold tabular-nums text-foreground">
+            {count.value}
+          </bdi>
+        </span>
+      ))}
+    </span>
+  );
+
+  if (campaignsQuery.isLoading) return <Skeleton className="h-32 w-full" />;
+  if (campaignsQuery.error) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+        <span>{t.blast.campaignsLoadError}</span>
+        <Button variant="outline" size="sm" onClick={() => void campaignsQuery.refetch()}>
+          {t.retry}
+        </Button>
+      </div>
+    );
+  }
+  if (campaigns.length === 0) {
+    return (
+      <p className="rounded-xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
+        {t.blast.campaignsEmpty}
+      </p>
+    );
+  }
+
+  const detail = detailQuery.data;
+  const recipients = detail?.recipients ?? [];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ul className="flex flex-col gap-2">
+        {campaigns.map((campaign) => (
+          <li
+            key={campaign.id}
+            className={cn(
+              'flex flex-col gap-2 rounded-xl border bg-card px-4 py-3',
+              campaign.id === selectedId ? 'border-primary/60' : 'border-border',
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelect(campaign.id === selectedId ? null : campaign.id);
+                  setOffset(0);
+                }}
+                aria-expanded={campaign.id === selectedId}
+                className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {campaign.name}
+              </button>
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                  statusBadgeClass(campaign.status),
+                )}
+              >
+                {t.blast.campaignStatus[campaign.status] ?? campaign.status}
+              </span>
+            </div>
+            {countsLine(campaign)}
+            <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+              <span>
+                {t.blast.device}: <bdi dir="ltr">{campaign.device_id}</bdi>
+              </span>
+              <span>{t.blast.intervalEvery(campaign.interval_seconds)}</span>
+              <span>
+                {t.blast.createdAt}: {formatDate(campaign.created_at, lang)}
+              </span>
+              {campaign.scheduled_at && (
+                <span>
+                  {t.blast.scheduledFor}: {formatDate(campaign.scheduled_at, lang)}
+                </span>
+              )}
+            </p>
+            {canManage && campaignActions(campaign.status).length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {campaignActions(campaign.status).map((action) => actionButton(campaign, action))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {selected && (
+        <section
+          aria-label={`${t.blast.recipientsTitle} — ${selected.name}`}
+          className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+        >
+          <h3 className="truncate text-sm font-bold text-foreground">
+            {t.blast.recipientsTitle} — {selected.name}
+          </h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t.blast.sentMeaning}</p>
+          {detailQuery.isLoading ? (
+            <Skeleton className="h-24 w-full" />
+          ) : detailQuery.error ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+              <span>{t.blast.detailLoadError}</span>
+              <Button variant="outline" size="sm" onClick={() => void detailQuery.refetch()}>
+                {t.retry}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[28rem] text-start text-xs">
+                  <thead className="bg-secondary text-secondary-foreground">
+                    <tr>
+                      <th className="px-3 py-2 text-start font-semibold">{t.blast.colPhone}</th>
+                      <th className="px-3 py-2 text-start font-semibold">{t.blast.colStatus}</th>
+                      <th className="px-3 py-2 text-start font-semibold">{t.blast.colSentAt}</th>
+                      <th className="px-3 py-2 text-start font-semibold">{t.blast.colError}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {recipients.map((recipient, index) => (
+                      <tr key={`${recipient.phone}-${index}`}>
+                        <td dir="ltr" className="px-3 py-1.5 text-start tabular-nums">
+                          {recipient.phone}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {t.blast.recipientStatus[recipient.status] ?? recipient.status}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {recipient.sent_at ? formatDate(recipient.sent_at, lang) : '—'}
+                        </td>
+                        <td className="max-w-56 truncate px-3 py-1.5" title={recipient.error ?? undefined}>
+                          {recipient.error ?? '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={offset === 0 || detailQuery.isFetching}
+                  onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
+                >
+                  {lang === 'ar' ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+                  <span>{t.blast.prevPage}</span>
+                </Button>
+                <span dir="ltr" className="text-xs tabular-nums text-muted-foreground">
+                  {recipients.length > 0
+                    ? t.blast.pageRange(offset + 1, offset + recipients.length)
+                    : t.blast.pageRange(0, 0)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={recipients.length < PAGE_SIZE || detailQuery.isFetching}
+                  onClick={() => setOffset((value) => value + PAGE_SIZE)}
+                >
+                  <span>{t.blast.nextPage}</span>
+                  {lang === 'ar' ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
