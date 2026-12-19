@@ -175,6 +175,19 @@ export interface BlastOptOut {
   created_at: string;
 }
 
+// DELETE /admin/blast/opt-outs/:phone outcome (wasla rounds
+// 16-17): normal removal answers 200 with this shape; a mixed
+// state (record removed but a STOP on an unproven identity link
+// still blocks) or a file-side refusal (nothing removed) answers
+// 409 BLAST_OPT_OUT_STILL_SUPPRESSED carrying the same shape in
+// results. The UI must state removed/still_suppressed honestly —
+// never a bare success or a generic error.
+export interface BlastOptOutRemoval {
+  removed: boolean;
+  still_suppressed: boolean;
+  warning?: string;
+}
+
 // One WhatsApp account of the selected tenant, as the super-admin
 // picker sees it (GET /api/admin/blast/devices?tenant_id=… answers
 // {results: {devices: [...]}}). The sender identity is the

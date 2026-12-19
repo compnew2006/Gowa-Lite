@@ -50,6 +50,10 @@ export const SERVER_ERROR_CODES = [
   'IDEMPOTENCY_KEY_CONFLICT',
   // Blast preview proof no longer matches the submitted draft
   'PREVIEW_STALE',
+  // Blast opt-out removal: recipient still suppressed by a STOP
+  // on an unproven identity link (409 carries removed /
+  // still_suppressed in results; the panel states it honestly)
+  'BLAST_OPT_OUT_STILL_SUPPRESSED',
   'INTERNAL_ERROR',
   // Dynamic-message codes (raw text embeds names/ids/upstream detail)
   'CHAT_ASSIGNED_TO_OTHER',

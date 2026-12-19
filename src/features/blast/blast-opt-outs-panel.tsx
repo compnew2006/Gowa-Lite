@@ -60,8 +60,20 @@ export function BlastOptOutsPanel({tenantId}: {tenantId: string}) {
 
   const deleteMutation = useMutation({
     mutationFn: (value: string) => deleteBlastOptOut(tenantId, value),
-    onSuccess: () => {
-      toast.success(t.blast.optOutDeletedToast);
+    onSuccess: (removal) => {
+      // State the server outcome honestly (rounds 16-17): a
+      // still-suppressed recipient is never a bare success, and
+      // a refusal (removed=false) never claims a deletion. The
+      // list always refetches so it matches what happened.
+      if (removal.still_suppressed) {
+        toast.warning(
+          removal.removed
+            ? t.blast.optOutRemovedStillSuppressedToast
+            : t.blast.optOutNotRemovedStillSuppressedToast,
+        );
+      } else {
+        toast.success(t.blast.optOutDeletedToast);
+      }
       invalidate();
     },
     onError: (err) => toast.error(toApiError(err).message),

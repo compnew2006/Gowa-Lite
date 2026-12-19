@@ -1,4 +1,4 @@
-import {http, results} from '@/lib/http';
+import {http, results, toApiError} from '@/lib/http';
 import type {
   BlastCampaign,
   BlastCampaignAction,
@@ -6,6 +6,7 @@ import type {
   BlastCampaignPayload,
   BlastDevice,
   BlastOptOut,
+  BlastOptOutRemoval,
   BlastPage,
   BlastPreview,
   BlastPreviewPayload,
@@ -115,8 +116,29 @@ export function addBlastOptOut(tenantId: string, phone: string): Promise<BlastOp
   );
 }
 
-export async function deleteBlastOptOut(tenantId: string, phone: string): Promise<void> {
-  await http.delete(`/admin/blast/opt-outs/${enc(phone)}`, {
-    params: {tenant_id: tenantId},
-  });
+export async function deleteBlastOptOut(
+  tenantId: string,
+  phone: string,
+): Promise<BlastOptOutRemoval> {
+  try {
+    return await results<BlastOptOutRemoval>(
+      http.delete(`/admin/blast/opt-outs/${enc(phone)}`, {
+        params: {tenant_id: tenantId},
+      }),
+    );
+  } catch (err) {
+    // 409 still-suppressed carries the honest outcome in results
+    // (removed true = mixed removal, false = refusal, nothing
+    // deleted) — surface it as a result, not a generic error.
+    const apiErr = toApiError(err);
+    const outcome = apiErr.results as Partial<BlastOptOutRemoval> | undefined;
+    if (
+      apiErr.code === 'BLAST_OPT_OUT_STILL_SUPPRESSED' &&
+      typeof outcome?.removed === 'boolean' &&
+      typeof outcome?.still_suppressed === 'boolean'
+    ) {
+      return outcome as BlastOptOutRemoval;
+    }
+    throw err;
+  }
 }

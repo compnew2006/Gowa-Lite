@@ -119,7 +119,9 @@ http.interceptors.response.use(
 
       // F-11: localize by code, ignore the raw server message.
       return localizedErrorMessage(code).then((message) =>
-        Promise.reject({status, code, message, expires_at: expiresAt} satisfies ApiError),
+        Promise.reject(
+          {status, code, message, expires_at: expiresAt, results: data?.results} satisfies ApiError,
+        ),
       );
     }
 
