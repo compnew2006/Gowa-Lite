@@ -1,4 +1,4 @@
-// Restricted Blast (owner decision 2026-12-19; Instinct round 2):
+// Restricted Blast (owner decision 2026-12-19; Instinct rounds 2+3):
 // opt-in-only bulk sending behind plan caps, SYSTEM-ADMIN ONLY.
 // There is no tenant Blast surface — no tenant route, nav item, or
 // tenant-admin access. The platform super-admin manages Blast for
@@ -19,6 +19,9 @@ export interface BlastCaps {
 }
 
 export interface BlastDeviceUsage {
+  // Usage is per sender pair: the same device_id on two gateways
+  // is two senders with separate daily usage.
+  connection_id?: string;
   device_id: string;
   used: number;
 }
@@ -59,6 +62,13 @@ export interface BlastPreviewSample {
 }
 
 export interface BlastPreview {
+  // Server proof of preview (round 3): minted for exactly the
+  // previewed draft. The UI stores both with its local draft hash
+  // and sends preview_token on create; a create whose draft no
+  // longer matches the token is rejected PREVIEW_STALE. A preview
+  // response without this proof can never launch (fail-closed).
+  preview_token: string;
+  draft_hash: string;
   total_rows: number;
   valid_count: number;
   excluded_count: number;
@@ -67,9 +77,19 @@ export interface BlastPreview {
 }
 
 export interface BlastPreviewPayload {
+  // Sender pair, always both: a bare device_id is ambiguous when
+  // the same device exists on several gateways ('' = transitional
+  // single gateway).
+  connection_id: string;
   device_id: string;
   message_template: string;
   csv_text: string;
+  // The proof binds pace + schedule as well: preview carries the
+  // exact interval and start the create will use (scheduled_at
+  // null = start immediately), so editing either after previewing
+  // invalidates the token like any other draft edit.
+  interval_seconds: number;
+  scheduled_at: string | null;
 }
 
 // Known lifecycle states; the (string & {}) arm keeps an unknown
@@ -94,6 +114,7 @@ export interface BlastCampaignCounts {
 export interface BlastCampaign {
   id: string;
   name: string;
+  connection_id?: string;
   device_id: string;
   status: BlastCampaignStatus;
   interval_seconds: number;
@@ -123,7 +144,11 @@ export interface BlastCampaignDetail extends BlastCampaign {
 
 export interface BlastCampaignPayload {
   name: string;
+  // Sender pair + the preview proof for exactly this draft; the
+  // server answers PREVIEW_STALE when they do not match.
+  connection_id: string;
   device_id: string;
+  preview_token: string;
   message_template: string;
   csv_text: string;
   scheduled_at?: string;
@@ -152,12 +177,17 @@ export interface BlastOptOut {
 
 // One WhatsApp account of the selected tenant, as the super-admin
 // picker sees it (GET /api/admin/blast/devices?tenant_id=… answers
-// {results: {devices: [...]}}). Only `id` is guaranteed; the rest
-// is display
-// sugar and `state` mirrors the tenant device states
-// ('logged_in' = sendable now).
+// {results: {devices: [...]}}). The sender identity is the
+// (connection_id, id) pair — the same device id on several
+// gateways appears once per connection, told apart by
+// connection_name/connection_id. Only `id` is guaranteed; a row
+// without connection_id is the transitional single gateway ('').
+// The rest is display sugar and `state` mirrors the tenant device
+// states ('logged_in' = sendable now).
 export interface BlastDevice {
   id: string;
+  connection_id?: string;
+  connection_name?: string;
   display_name?: string;
   phone_number?: string;
   state?: string;
