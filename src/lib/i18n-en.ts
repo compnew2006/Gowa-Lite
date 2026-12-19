@@ -126,7 +126,6 @@ const en: AppTranslations = {
     dashboard: 'Dashboard',
     chats: 'Chats',
     scheduled: 'Scheduled',
-    blast: 'Bulk Sending',
     groups: 'Groups',
     account: 'Profile & Lookup',
     misc: 'Status, Channels & Calls',
@@ -317,7 +316,7 @@ const en: AppTranslations = {
     // (the opposite of every other limit on this form).
     blastSection: 'Restricted bulk sending (Blast)',
     blastEnabled: 'Enable bulk sending on this plan',
-    blastEnabledHint: 'When off, the tenant cannot send bulk campaigns at all, whatever the caps say.',
+    blastEnabledHint: 'When off, you cannot run bulk campaigns for tenants on this plan at all, whatever the caps say — platform-admin managed only.',
     blastDailyCapPerDevice: 'Daily cap per WhatsApp account',
     blastDailyCapTenant: 'Daily cap for the whole tenant',
     blastMaxRecipients: 'Max recipients per campaign',
@@ -1200,7 +1199,6 @@ const en: AppTranslations = {
       users: 'Users',
       roles: 'Roles & Permissions',
       settings: 'System Settings',
-      blast: 'Restricted Bulk Sending',
     } as Record<string, string>,
     actions: {
       'chats:read': 'View chats & messages',
@@ -1233,9 +1231,6 @@ const en: AppTranslations = {
       'roles:delete': 'Delete custom roles',
       'settings:read': 'View gowa server settings',
       'settings:write': 'Update gowa server settings',
-      'blast:read': 'View bulk campaigns, their status, and the opt-out list',
-      'blast:write': 'Create bulk campaigns for people who opted in',
-      'blast:manage': 'Pause, resume & cancel campaigns and manage the opt-out list',
     } as Record<string, string>,
   },
 
@@ -1618,15 +1613,20 @@ const en: AppTranslations = {
   // caps, slow interval. Copy must never claim WhatsApp policy
   // compliance — the ban risk warning is explicit in both languages.
   blast: {
-    title: 'Restricted Bulk Sending',
-    subtitle: 'Campaigns only to people who opted in, with daily caps and a slow interval between messages.',
+    title: 'Restricted Bulk Sending (Blast) — platform admin only',
+    subtitle: 'Campaigns only to people who opted in, with daily caps and a slow interval between messages. Managed here by the platform admin only, for one explicitly selected tenant at a time.',
+    selectTenant: 'Tenant',
+    selectTenantPlaceholder: 'Select a tenant',
+    selectTenantHint: 'Everything below belongs to the selected tenant only — campaigns, caps, and the opt-out list.',
+    selectTenantFirst: 'Select a tenant first to see their bulk-sending status and manage their campaigns.',
+    noTenants: 'No tenants yet — create one in the tenants section above first.',
     loadError: 'Could not load the bulk sending status.',
-    disabledTitle: 'Bulk sending is not enabled on your plan',
+    disabledTitle: 'Bulk sending is not enabled on this tenant’s plan',
     disabledBody:
-      'This feature is locked on your account right now, so you cannot create campaigns. The platform admin enables it on the plan with fixed daily caps — a zero cap means blocked, not unlimited.',
-    capsTitle: 'Plan caps and today’s usage',
+      'This feature is locked for the selected tenant right now, so you cannot create campaigns for them. It is enabled on their plan in the plans section above, with fixed daily caps — a zero cap means blocked, not unlimited.',
+    capsTitle: 'Selected tenant’s plan caps and usage today',
     capDailyPerDevice: 'Per WhatsApp account per day',
-    capDailyTenant: 'Whole account per day',
+    capDailyTenant: 'Whole tenant per day',
     capMaxRecipients: 'Max recipients per campaign',
     usageOf: (used: number, cap: number) => `${used} of ${cap}`,
     usagePerDevice: 'Usage per account today',
@@ -1635,12 +1635,11 @@ const en: AppTranslations = {
     tabCampaigns: 'Campaigns',
     tabNew: 'New campaign',
     tabOptOuts: 'Opt-out list',
-    readOnlyNote: 'You have view-only access — creating campaigns needs the write permission, and pausing, cancelling, and managing the opt-out list need the manage permission.',
     name: 'Campaign name',
     namePlaceholder: 'e.g. Weekend offers',
     device: 'Sending WhatsApp account',
     devicePlaceholder: 'Choose the account',
-    noDevices: 'No WhatsApp accounts are allowed for you — ask an admin to add an account or grant you access to one.',
+    noDevices: 'This tenant has no WhatsApp accounts — you cannot create a campaign for them until they add one.',
     deviceOffline: 'currently offline',
     template: 'Message text',
     templatePlaceholder: 'Hi {{name}}, we have a new offer...',
@@ -1673,7 +1672,6 @@ const en: AppTranslations = {
     excludedRow: 'Row',
     excludedPhone: 'Phone',
     excludedReason: 'Reason',
-    excludedMore: (count: number) => `and ${count} more excluded rows not shown here.`,
     sampleTitle: 'Sample rendered messages',
     reasons: {
       invalid_phone: 'Invalid phone number',
@@ -1741,7 +1739,7 @@ const en: AppTranslations = {
     pageRangeOf: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
     gateLockedTitle: 'Bulk sending is locked until the review is accepted',
     gateLockedBody:
-      'This feature is still under review and locked for everyone — you cannot create campaigns yet, even if your plan has caps. It opens only after the review is accepted and a platform admin enables it.',
+      'This feature is still under review and locked for everyone — you cannot create campaigns yet, even if the tenant’s plan has caps, and the plan enable switch is disabled so no enable can be saved. It opens only after the review is accepted.',
     optOutsHint:
       'Any number here is excluded from every campaign automatically, even if it appears in a CSV with an older opt-in.',
     optOutPhone: 'Phone number in international format',

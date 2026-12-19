@@ -224,6 +224,31 @@ export function blastLastPageOffset(total: number, limit: number): number {
   return Math.floor((total - 1) / limit) * limit;
 }
 
+/**
+ * One page of a list the server already returned in full — the
+ * preview exclusion details: the server returns every excluded row
+ * (within the CSV limits), and the UI pages through ALL of them
+ * instead of rendering only the first hundred. An offset past the
+ * end (a shorter new preview under an old page) clamps back to the
+ * last page with rows, so no row is ever unreachable.
+ */
+export function blastPageSlice<T>(
+  items: readonly T[],
+  limit: number,
+  offset: number,
+): {rows: T[]; offset: number; info: BlastPageInfo} {
+  const clampedOffset = Math.min(
+    Math.max(0, offset),
+    blastLastPageOffset(items.length, limit),
+  );
+  const rows = items.slice(clampedOffset, clampedOffset + limit);
+  return {
+    rows,
+    offset: clampedOffset,
+    info: blastPageInfo(items.length, limit, clampedOffset, rows.length),
+  };
+}
+
 export interface BlastAttempt {
   fingerprint: string;
   idempotencyKey: string;

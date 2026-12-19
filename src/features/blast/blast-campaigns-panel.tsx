@@ -39,11 +39,14 @@ function statusBadgeClass(status: string): string {
 }
 
 export function BlastCampaignsPanel({
-  canManage,
+  tenantId,
   selectedId,
   onSelect,
 }: {
-  canManage: boolean;
+  // Explicitly selected tenant (super-admin only surface); every
+  // call carries it as tenant_id and every query key is scoped by
+  // it, so one tenant's campaigns never render under another.
+  tenantId: string;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }) {
@@ -55,8 +58,8 @@ export function BlastCampaignsPanel({
   // Paged contract {data, total, limit, offset}: page through the
   // full total instead of silently stopping at a server cap.
   const campaignsQuery = useQuery({
-    queryKey: ['blast-campaigns', listOffset],
-    queryFn: () => listBlastCampaigns(PAGE_SIZE, listOffset),
+    queryKey: ['blast-campaigns', tenantId, listOffset],
+    queryFn: () => listBlastCampaigns(tenantId, PAGE_SIZE, listOffset),
     refetchInterval: (query) =>
       (query.state.data?.data ?? []).some((campaign) => isCampaignActive(campaign.status))
         ? POLL_MS
@@ -77,8 +80,8 @@ export function BlastCampaignsPanel({
   }, [campaignsQuery.data, campaignsTotal, listOffset]);
 
   const detailQuery = useQuery({
-    queryKey: ['blast-campaign', selectedId, offset],
-    queryFn: () => getBlastCampaign(selectedId!, PAGE_SIZE, offset),
+    queryKey: ['blast-campaign', tenantId, selectedId, offset],
+    queryFn: () => getBlastCampaign(tenantId, selectedId!, PAGE_SIZE, offset),
     enabled: Boolean(selectedId),
     refetchInterval: (query) =>
       query.state.data && isCampaignActive(query.state.data.status) ? POLL_MS : false,
@@ -86,12 +89,12 @@ export function BlastCampaignsPanel({
 
   const actionMutation = useMutation({
     mutationFn: ({id, action}: {id: string; action: BlastCampaignAction}) =>
-      actionBlastCampaign(id, action),
+      actionBlastCampaign(tenantId, id, action),
     onSuccess: () => {
       toast.success(t.blast.actionDoneToast);
-      void queryClient.invalidateQueries({queryKey: ['blast-campaigns']});
-      void queryClient.invalidateQueries({queryKey: ['blast-campaign']});
-      void queryClient.invalidateQueries({queryKey: ['blast-status']});
+      void queryClient.invalidateQueries({queryKey: ['blast-campaigns', tenantId]});
+      void queryClient.invalidateQueries({queryKey: ['blast-campaign', tenantId]});
+      void queryClient.invalidateQueries({queryKey: ['blast-status', tenantId]});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
@@ -212,7 +215,7 @@ export function BlastCampaignsPanel({
                 </span>
               )}
             </p>
-            {canManage && campaignActions(campaign.status).length > 0 && (
+            {campaignActions(campaign.status).length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {campaignActions(campaign.status).map((action) => actionButton(campaign, action))}
               </div>

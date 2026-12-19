@@ -37,12 +37,17 @@ import {
   blastPlanCapsValid,
   isBlastGateLocked,
 } from '@/features/blast/blast-utils';
+import {PlatformBlastSection} from '@/features/blast/platform-blast-section';
 
 /**
  * Platform admin area (gowa-unified D23 R-L1): tenants + plans for
  * the platform super-admin (مسؤول المنصة), consuming /api/admin.
  * Deliberately NOT a cross-tenant dashboard — no tenant numbers
- * here; each tenant's data stays behind its own gates (R20).
+ * here; each tenant's data stays behind its own gates (R20). The
+ * one exception is restricted Blast (system-admin only): it is
+ * managed here for one explicitly selected tenant at a time via
+ * /api/admin/blast/*?tenant_id=…, behind the fail-closed review
+ * gate. There is no tenant Blast surface.
  */
 
 const selectClass =
@@ -1089,6 +1094,10 @@ export default function PlatformAdminPage() {
           </ul>
         )}
       </section>
+
+      {/* Restricted Blast (system-admin only, fail-closed gate):
+          explicit tenant selection, /api/admin/blast/* calls. */}
+      <PlatformBlastSection tenants={tenants} />
 
       {/* Trial settings (spec D-L4): terms for NEW trial signups. */}
       <section aria-label={t.platformAdmin.trialSettings} className="flex flex-col gap-3">

@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
-  Megaphone,
   Menu,
   MessagesSquare,
   Radio,
@@ -255,15 +254,6 @@ export function AppShell() {
       label: t.nav.scheduled,
       icon: CalendarClock,
       perms: ['schedules:read', 'schedules:write', 'schedules:manage'],
-      section: 'work' as const,
-    },
-    {
-      // Restricted Blast: visible only with blast:read (write/manage
-      // alone do not open the page — the route gate matches).
-      to: '/blast',
-      label: t.nav.blast,
-      icon: Megaphone,
-      perms: ['blast:read'],
       section: 'work' as const,
     },
     {

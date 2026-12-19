@@ -13,13 +13,13 @@ import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 
 /**
- * Opt-out list: anyone here is excluded from every campaign, even
- * with an older opt-in in the CSV. Reading needs blast:read (the
- * page gate); adding/removing needs blast:manage.
+ * Opt-out list of the selected tenant: anyone here is excluded
+ * from every campaign, even with an older opt-in in the CSV.
+ * Super-admin only surface — every call carries tenant_id.
  */
 const PAGE_SIZE = 50;
 
-export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
+export function BlastOptOutsPanel({tenantId}: {tenantId: string}) {
   const {t, lang} = useI18n();
   const queryClient = useQueryClient();
   const [phone, setPhone] = useState('');
@@ -28,8 +28,8 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
   // Paged contract {data, total, limit, offset}: page through the
   // full total instead of silently stopping at a server cap.
   const optOutsQuery = useQuery({
-    queryKey: ['blast-opt-outs', offset],
-    queryFn: () => listBlastOptOuts(PAGE_SIZE, offset),
+    queryKey: ['blast-opt-outs', tenantId, offset],
+    queryFn: () => listBlastOptOuts(tenantId, PAGE_SIZE, offset),
   });
   const optOuts = optOutsQuery.data?.data ?? [];
   const optOutsTotal = optOutsQuery.data?.total ?? 0;
@@ -44,11 +44,11 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
   }, [optOutsQuery.data, optOutsTotal, offset]);
 
   const invalidate = () => {
-    void queryClient.invalidateQueries({queryKey: ['blast-opt-outs']});
+    void queryClient.invalidateQueries({queryKey: ['blast-opt-outs', tenantId]});
   };
 
   const addMutation = useMutation({
-    mutationFn: (value: string) => addBlastOptOut(value),
+    mutationFn: (value: string) => addBlastOptOut(tenantId, value),
     onSuccess: () => {
       toast.success(t.blast.optOutAddedToast);
       setPhone('');
@@ -59,7 +59,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (value: string) => deleteBlastOptOut(value),
+    mutationFn: (value: string) => deleteBlastOptOut(tenantId, value),
     onSuccess: () => {
       toast.success(t.blast.optOutDeletedToast);
       invalidate();
@@ -77,8 +77,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
     <div className="flex flex-col gap-4">
       <p className="text-xs leading-relaxed text-muted-foreground">{t.blast.optOutsHint}</p>
 
-      {canManage && (
-        <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-2">
+      <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-2">
           <div className="flex min-w-52 flex-1 flex-col gap-1.5">
             <Label htmlFor="blast-opt-out-phone">{t.blast.optOutPhone}</Label>
             <Input
@@ -97,9 +96,8 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
               <Plus className="size-4" />
             )}
             <span>{t.blast.optOutAdd}</span>
-          </Button>
-        </form>
-      )}
+        </Button>
+      </form>
 
       {optOutsQuery.isLoading ? (
         <Skeleton className="h-24 w-full" />
@@ -122,7 +120,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
                 <th className="px-3 py-2 text-start text-xs font-semibold">{t.blast.colPhone}</th>
                 <th className="px-3 py-2 text-start text-xs font-semibold">{t.blast.optOutSource}</th>
                 <th className="px-3 py-2 text-start text-xs font-semibold">{t.blast.optOutCreatedAt}</th>
-                {canManage && <th className="px-3 py-2" aria-label={t.deleteAction} />}
+                <th className="px-3 py-2" aria-label={t.deleteAction} />
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -133,8 +131,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
                   </td>
                   <td className="px-3 py-2">{optOut.source}</td>
                   <td className="px-3 py-2">{formatDate(optOut.created_at, lang)}</td>
-                  {canManage && (
-                    <td className="px-3 py-2 text-end">
+                  <td className="px-3 py-2 text-end">
                       <Button
                         variant="ghost"
                         size="icon"
@@ -148,9 +145,8 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
                         }}
                       >
                         <Trash2 className="size-4 text-destructive" />
-                      </Button>
-                    </td>
-                  )}
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
