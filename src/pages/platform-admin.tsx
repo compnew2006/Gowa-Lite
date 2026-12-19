@@ -32,6 +32,7 @@ import {
   planLimitsValid,
 } from '@/lib/plan-limits';
 import {ResetTenantAdminPassword} from '@/features/platform-admin/reset-tenant-admin-password';
+import {blastPlanCapsValid} from '@/features/blast/blast-utils';
 
 /**
  * Platform admin area (gowa-unified D23 R-L1): tenants + plans for
@@ -84,6 +85,12 @@ interface PlanFormState {
   pricePeriod: string;
   visibleOnLanding: boolean;
   sortOrder: string;
+  // Restricted Blast: zero cap = blocked (not unlimited); enabling
+  // requires positive caps — enforced in handlePlanSubmit.
+  blastEnabled: boolean;
+  blastDailyCapPerDevice: string;
+  blastDailyCapTenant: string;
+  blastMaxRecipientsPerCampaign: string;
 }
 
 const emptyPlanForm: PlanFormState = {
@@ -103,6 +110,10 @@ const emptyPlanForm: PlanFormState = {
   pricePeriod: '',
   visibleOnLanding: false,
   sortOrder: '0',
+  blastEnabled: false,
+  blastDailyCapPerDevice: '0',
+  blastDailyCapTenant: '0',
+  blastMaxRecipientsPerCampaign: '0',
 };
 
 interface TrialFormState {
@@ -219,6 +230,10 @@ export default function PlatformAdminPage() {
         price_period: form.pricePeriod,
         visible_on_landing: form.visibleOnLanding,
         sort_order: Number(form.sortOrder) || 0,
+        blast_enabled: form.blastEnabled,
+        blast_daily_cap_per_device: Number(form.blastDailyCapPerDevice) || 0,
+        blast_daily_cap_tenant: Number(form.blastDailyCapTenant) || 0,
+        blast_max_recipients_per_campaign: Number(form.blastMaxRecipientsPerCampaign) || 0,
       };
       return form.id ? updatePlatformPlan(form.id, payload) : createPlatformPlan(payload);
     },
@@ -331,6 +346,10 @@ export default function PlatformAdminPage() {
       pricePeriod: plan.price_period ?? '',
       visibleOnLanding: plan.visible_on_landing ?? false,
       sortOrder: String(plan.sort_order ?? 0),
+      blastEnabled: plan.blast_enabled ?? false,
+      blastDailyCapPerDevice: String(plan.blast_daily_cap_per_device ?? 0),
+      blastDailyCapTenant: String(plan.blast_daily_cap_tenant ?? 0),
+      blastMaxRecipientsPerCampaign: String(plan.blast_max_recipients_per_campaign ?? 0),
     });
 
   // F-8: empty limit fields are rejected, never saved as 0/unlimited
@@ -374,6 +393,16 @@ export default function PlatformAdminPage() {
       gbInputToBytes(planForm.diskQuotaGb) === null
     ) {
       toast.error(t.platformAdmin.limitRequired);
+      return;
+    }
+    if (
+      !blastPlanCapsValid(planForm.blastEnabled, {
+        dailyPerDevice: planForm.blastDailyCapPerDevice,
+        dailyTenant: planForm.blastDailyCapTenant,
+        maxRecipientsPerCampaign: planForm.blastMaxRecipientsPerCampaign,
+      })
+    ) {
+      toast.error(t.platformAdmin.blastCapsRequired);
       return;
     }
     if (!confirmLowering(plans.find((plan) => plan.id === planForm.id), planForm)) return;
@@ -873,6 +902,60 @@ export default function PlatformAdminPage() {
                 </div>
               </div>
             </div>
+            <div className="flex flex-col gap-3 border-t border-border pt-3">
+              <p className="text-sm font-semibold text-foreground">
+                {t.platformAdmin.blastSection}
+              </p>
+              <div className="flex items-center gap-3">
+                <Switch
+                  id="plan-blast-enabled"
+                  checked={planForm.blastEnabled}
+                  onCheckedChange={(checked) =>
+                    setPlanForm({...planForm, blastEnabled: checked})
+                  }
+                  ariaLabel={t.platformAdmin.blastEnabled}
+                />
+                <span className="flex flex-col">
+                  <Label htmlFor="plan-blast-enabled">{t.platformAdmin.blastEnabled}</Label>
+                  <span className="text-xs text-muted-foreground">
+                    {t.platformAdmin.blastEnabledHint}
+                  </span>
+                </span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {planNumberField(
+                  'plan-blast-daily-per-device',
+                  t.platformAdmin.blastDailyCapPerDevice,
+                  planForm.blastDailyCapPerDevice,
+                  (v) => setPlanForm({...planForm, blastDailyCapPerDevice: v}),
+                  t.platformAdmin.blastZeroBlocked,
+                )}
+                {planNumberField(
+                  'plan-blast-daily-tenant',
+                  t.platformAdmin.blastDailyCapTenant,
+                  planForm.blastDailyCapTenant,
+                  (v) => setPlanForm({...planForm, blastDailyCapTenant: v}),
+                  t.platformAdmin.blastZeroBlocked,
+                )}
+                {planNumberField(
+                  'plan-blast-max-recipients',
+                  t.platformAdmin.blastMaxRecipients,
+                  planForm.blastMaxRecipientsPerCampaign,
+                  (v) => setPlanForm({...planForm, blastMaxRecipientsPerCampaign: v}),
+                  t.platformAdmin.blastZeroBlocked,
+                )}
+              </div>
+              {planForm.blastEnabled &&
+                !blastPlanCapsValid(true, {
+                  dailyPerDevice: planForm.blastDailyCapPerDevice,
+                  dailyTenant: planForm.blastDailyCapTenant,
+                  maxRecipientsPerCampaign: planForm.blastMaxRecipientsPerCampaign,
+                }) && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {t.platformAdmin.blastCapsRequired}
+                  </p>
+                )}
+            </div>
             <div className="flex gap-2">
               <Button type="submit" size="sm" disabled={savePlan.isPending}>
                 {savePlan.isPending && <Loader2 className="size-4 animate-spin" />}
@@ -911,6 +994,15 @@ export default function PlatformAdminPage() {
                     {plan.visible_on_landing && (
                       <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                         {t.platformAdmin.onLandingBadge}
+                      </span>
+                    )}
+                    {plan.blast_enabled && (
+                      <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                        {t.platformAdmin.blastOnBadge(
+                          plan.blast_daily_cap_per_device ?? 0,
+                          plan.blast_daily_cap_tenant ?? 0,
+                          plan.blast_max_recipients_per_campaign ?? 0,
+                        )}
                       </span>
                     )}
                   </span>

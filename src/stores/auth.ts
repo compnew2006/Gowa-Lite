@@ -123,6 +123,7 @@ export function firstAllowedRoute(user: User | null | undefined): string {
   if (hasUserAnyPermission(user, ['groups:read', 'groups:write', 'groups:manage'])) {
     return '/groups';
   }
+  if (hasUserPermission(user, 'blast:read')) return '/blast';
   if (hasUserAnyPermission(user, ['accounts:read', 'accounts:write'])) return '/account';
   if (hasUserAnyPermission(user, ['misc:status.read', 'misc:channels.manage', 'misc:calls.reject'])) {
     return '/misc';

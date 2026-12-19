@@ -17,4 +17,5 @@ export * from '@/api/requests/calls';
 export * from '@/api/requests/canned-responses';
 export * from '@/api/requests/statuses';
 export * from '@/api/requests/platform-admin';
+export * from '@/api/requests/blast';
 export * from '@/api/requests/public';
