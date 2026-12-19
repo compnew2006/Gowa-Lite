@@ -1,12 +1,13 @@
-import {useState, type FormEvent} from 'react';
+import {useEffect, useState, type FormEvent} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Loader2, Plus, Trash2} from 'lucide-react';
+import {ChevronLeft, ChevronRight, Loader2, Plus, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {addBlastOptOut, deleteBlastOptOut, listBlastOptOuts} from '@/api/client';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Skeleton} from '@/components/ui/skeleton';
+import {blastLastPageOffset, blastPageInfo} from '@/features/blast/blast-utils';
 import {formatDate} from '@/lib/format';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
@@ -16,16 +17,31 @@ import {useI18n} from '@/lib/i18n';
  * with an older opt-in in the CSV. Reading needs blast:read (the
  * page gate); adding/removing needs blast:manage.
  */
+const PAGE_SIZE = 50;
+
 export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
   const {t, lang} = useI18n();
   const queryClient = useQueryClient();
   const [phone, setPhone] = useState('');
+  const [offset, setOffset] = useState(0);
 
+  // Paged contract {data, total, limit, offset}: page through the
+  // full total instead of silently stopping at a server cap.
   const optOutsQuery = useQuery({
-    queryKey: ['blast-opt-outs'],
-    queryFn: listBlastOptOuts,
+    queryKey: ['blast-opt-outs', offset],
+    queryFn: () => listBlastOptOuts(PAGE_SIZE, offset),
   });
-  const optOuts = optOutsQuery.data ?? [];
+  const optOuts = optOutsQuery.data?.data ?? [];
+  const optOutsTotal = optOutsQuery.data?.total ?? 0;
+  const page = blastPageInfo(optOutsTotal, PAGE_SIZE, offset, optOuts.length);
+
+  // Deleting the last row of a page steps back to the last page
+  // with rows instead of stranding the operator on an empty page.
+  useEffect(() => {
+    if (optOutsQuery.data && offset > 0 && offset >= optOutsTotal) {
+      setOffset(blastLastPageOffset(optOutsTotal, PAGE_SIZE));
+    }
+  }, [optOutsQuery.data, optOutsTotal, offset]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({queryKey: ['blast-opt-outs']});
@@ -36,6 +52,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
     onSuccess: () => {
       toast.success(t.blast.optOutAddedToast);
       setPhone('');
+      setOffset(0);
       invalidate();
     },
     onError: (err) => toast.error(toApiError(err).message),
@@ -93,7 +110,7 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
             {t.retry}
           </Button>
         </div>
-      ) : optOuts.length === 0 ? (
+      ) : optOutsTotal === 0 ? (
         <p className="rounded-xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
           {t.blast.optOutsEmpty}
         </p>
@@ -138,6 +155,32 @@ export function BlastOptOutsPanel({canManage}: {canManage: boolean}) {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {(page.hasPrev || page.hasNext) && (
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!page.hasPrev || optOutsQuery.isFetching}
+            onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
+          >
+            {lang === 'ar' ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+            <span>{t.blast.prevPage}</span>
+          </Button>
+          <span dir="ltr" className="text-xs tabular-nums text-muted-foreground">
+            {t.blast.pageRangeOf(page.from, page.to, page.total)}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!page.hasNext || optOutsQuery.isFetching}
+            onClick={() => setOffset((value) => value + PAGE_SIZE)}
+          >
+            <span>{t.blast.nextPage}</span>
+            {lang === 'ar' ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+          </Button>
         </div>
       )}
     </div>

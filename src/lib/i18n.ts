@@ -343,6 +343,8 @@ const ar = {
     blastMaxRecipients: 'أقصى مستلمين في الحملة الواحدة',
     blastZeroBlocked: 'صفر هنا يعني ممنوع، مش غير محدود — عكس باقي حدود الباقة.',
     blastCapsRequired: 'تفعيل الإرسال الجماعي يتطلب سقوفًا موجبة في الخانات الثلاث — صفر يعني ممنوع.',
+    blastGateLocked: 'مقفل لحد قبول المراجعة — التفعيل مش متاح دلوقتي، ومش هيتحفظ أي تفعيل. تقدر تجهز السقوف بس.',
+    blastGateLockedBadge: 'Blast مقفل (مراجعة)',
     blastOnBadge: (perDevice: number, tenant: number, maxRecipients: number) =>
       `جماعي: ${perDevice}/حساب/يوم · ${tenant}/يوم · ${maxRecipients}/حملة`,
   },
@@ -1753,6 +1755,10 @@ const ar = {
     prevPage: 'السابق',
     nextPage: 'التالي',
     pageRange: (from: number, to: number) => `${from}–${to}`,
+    pageRangeOf: (from: number, to: number, total: number) => `${from}–${to} من ${total}`,
+    gateLockedTitle: 'الإرسال الجماعي مقفل لحد قبول المراجعة',
+    gateLockedBody:
+      'الميزة لسه تحت المراجعة ومقفولة على الكل — مش هتقدر تنشئ حملات دلوقتي حتى لو الباقة فيها سقوف. هتتفتح بس بعد قبول المراجعة وتفعيلها من مسؤول المنصة.',
     optOutsHint:
       'أي رقم هنا هيتستبعد من كل الحملات تلقائيًا، حتى لو موجود في ملف CSV بموافقة قديمة.',
     optOutPhone: 'رقم الهاتف بصيغة دولية',

@@ -67,6 +67,19 @@ export default function BlastPage() {
             {t.retry}
           </Button>
         </div>
+      ) : status.gate_locked === true ? (
+        <section
+          aria-label={t.blast.gateLockedTitle}
+          className="flex flex-col items-start gap-3 rounded-xl border border-border bg-card px-5 py-6"
+        >
+          <span className="flex size-11 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+            <Lock className="size-5" />
+          </span>
+          <h2 className="text-base font-bold text-foreground">{t.blast.gateLockedTitle}</h2>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            {t.blast.gateLockedBody}
+          </p>
+        </section>
       ) : !status.enabled ? (
         <section
           aria-label={t.blast.disabledTitle}

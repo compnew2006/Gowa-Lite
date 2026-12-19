@@ -13,9 +13,17 @@ import type {
 // these read response.data directly instead of results(). Errors
 // still arrive as {code, message} and surface through toApiError.
 
-export async function listPlatformPlans(): Promise<PlatformPlan[]> {
-  const res = await http.get<{plans: PlatformPlan[]}>('/admin/plans');
-  return res.data.plans ?? [];
+export interface PlatformPlansPage {
+  plans: PlatformPlan[];
+  // Blast review gate for the whole platform. May also ride on
+  // each plan; absent everywhere stays absent — the UI treats
+  // that as locked (fail-closed).
+  gate_locked?: boolean;
+}
+
+export async function listPlatformPlans(): Promise<PlatformPlansPage> {
+  const res = await http.get<{plans: PlatformPlan[]; gate_locked?: boolean}>('/admin/plans');
+  return {plans: res.data.plans ?? [], gate_locked: res.data.gate_locked};
 }
 
 export async function createPlatformPlan(payload: PlatformPlanPayload): Promise<PlatformPlan> {

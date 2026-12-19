@@ -96,6 +96,134 @@ export function previewFingerprint(draft: Pick<BlastLaunchDraft, 'deviceId' | 'm
   return JSON.stringify([draft.deviceId, draft.messageTemplate, draft.csvText]);
 }
 
+/**
+ * Stable hash of exactly what a preview request sends
+ * (device_id + message_template + csv_text). The preview is stored
+ * with the hash it was requested for; any later edit changes the
+ * current hash, so a stored preview — or a late response for an
+ * older draft — can never be shown or launched as if it belonged
+ * to the edited draft. cyrb53 over the JSON tuple: field
+ * boundaries are unambiguous (["ab","c"] ≠ ["a","bc"]) and the
+ * result is identical across renders and sessions for the same
+ * draft. This binds the UI to the previewed draft; it is not a
+ * security digest (the server re-validates on create).
+ */
+export function previewDraftHash(
+  draft: Pick<BlastLaunchDraft, 'deviceId' | 'messageTemplate' | 'csvText'>,
+): string {
+  const text = previewFingerprint(draft);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hash = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return `blast-preview-${hash.toString(36)}-${text.length.toString(36)}`;
+}
+
+export interface BlastPreviewState<T> {
+  hash: string;
+  data: T;
+}
+
+/**
+ * Accept a preview response only for the draft that is current
+ * when it arrives. A late response whose request hash no longer
+ * matches the current draft hash is dropped (null), never stored
+ * under the new draft.
+ */
+export function acceptPreviewResponse<T>(
+  currentHash: string,
+  requestHash: string,
+  data: T,
+): BlastPreviewState<T> | null {
+  if (requestHash !== currentHash) return null;
+  return {hash: requestHash, data};
+}
+
+/** A stored preview is usable only while its hash is the current one. */
+export function isPreviewCurrent<T>(
+  preview: BlastPreviewState<T> | null,
+  currentHash: string,
+): preview is BlastPreviewState<T> {
+  return preview !== null && preview.hash === currentHash;
+}
+
+/**
+ * Editing device/template/CSV invalidates the preview (and with it
+ * the risk acknowledgement, which the form clears alongside).
+ * Returns the preview to keep: the same one only if the edit did
+ * not actually change the hashed draft.
+ */
+export function previewAfterDraftEdit<T>(
+  preview: BlastPreviewState<T> | null,
+  nextHash: string,
+): BlastPreviewState<T> | null {
+  return isPreviewCurrent(preview, nextHash) ? preview : null;
+}
+
+/**
+ * Review gate (Instinct): Blast stays locked until the review is
+ * accepted. The status/plan API carries `gate_locked`; only an
+ * explicit `false` unlocks — a missing field is locked
+ * (fail-closed), so an older server can never enable Blast by
+ * omission.
+ */
+export function isBlastGateLocked(gateLocked: boolean | null | undefined): boolean {
+  return gateLocked !== false;
+}
+
+/**
+ * What a plan save may send as blast_enabled: while the gate is
+ * locked an enable is never saved, whatever the form state says.
+ */
+export function blastEnabledForSave(
+  gateLocked: boolean | null | undefined,
+  requested: boolean,
+): boolean {
+  return isBlastGateLocked(gateLocked) ? false : requested;
+}
+
+export interface BlastPageInfo {
+  /** 1-based first row on this page, 0 when the page is empty. */
+  from: number;
+  /** 1-based last row on this page, 0 when the page is empty. */
+  to: number;
+  total: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+}
+
+/**
+ * Pagination over the {data, total, limit, offset} list contract:
+ * hasNext comes from the server total, never from guessing that a
+ * short page means the end (the old silent stop at the server cap).
+ */
+export function blastPageInfo(
+  total: number,
+  limit: number,
+  offset: number,
+  pageCount: number,
+): BlastPageInfo {
+  return {
+    from: pageCount > 0 ? offset + 1 : 0,
+    to: pageCount > 0 ? offset + pageCount : 0,
+    total,
+    hasPrev: offset > 0,
+    hasNext: offset + pageCount < total,
+  };
+}
+
+/** Offset of the last page holding rows; 0 for an empty list. */
+export function blastLastPageOffset(total: number, limit: number): number {
+  if (total <= 0 || limit <= 0) return 0;
+  return Math.floor((total - 1) / limit) * limit;
+}
+
 export interface BlastAttempt {
   fingerprint: string;
   idempotencyKey: string;

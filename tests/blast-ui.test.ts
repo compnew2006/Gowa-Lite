@@ -2,16 +2,24 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {describe, it} from 'node:test';
 import {
+  acceptPreviewResponse,
   attemptFor,
+  blastEnabledForSave,
+  blastLastPageOffset,
+  blastPageInfo,
   blastPlanCapsValid,
   campaignActions,
   defaultIntervalSeconds,
   estimatedDurationSeconds,
   exclusionSummary,
+  isBlastGateLocked,
   isCampaignActive,
   isIntervalValid,
+  isPreviewCurrent,
   launchFingerprint,
   missingCsvColumns,
+  previewAfterDraftEdit,
+  previewDraftHash,
   previewFingerprint,
   templateVariables,
 } from '../src/features/blast/blast-utils.ts';
@@ -229,6 +237,151 @@ describe('blast page wiring', () => {
     ]) {
       assert.ok(arabicTranslations.blast.reasons[reason], `ar ${reason}`);
       assert.ok(en.blast.reasons[reason], `en ${reason}`);
+    }
+  });
+});
+
+describe('blast preview draft hash binding', () => {
+  const draft = {
+    deviceId: 'dev-1',
+    messageTemplate: 'Hi {{name}}',
+    csvText: 'phone,opt_in_source,opt_in_at\n2010,form,2026-12-01',
+  };
+
+  it('is stable for the same draft and changes with any hashed field', () => {
+    const hash = previewDraftHash(draft);
+    assert.equal(previewDraftHash({...draft}), hash);
+    assert.notEqual(previewDraftHash({...draft, deviceId: 'dev-2'}), hash);
+    assert.notEqual(previewDraftHash({...draft, messageTemplate: 'Hello'}), hash);
+    assert.notEqual(previewDraftHash({...draft, csvText: `${draft.csvText}\n2011,form,2026-12-01`}), hash);
+  });
+
+  it('does not collide across field boundaries', () => {
+    const a = previewDraftHash({deviceId: 'ab', messageTemplate: 'c', csvText: ''});
+    const b = previewDraftHash({deviceId: 'a', messageTemplate: 'bc', csvText: ''});
+    assert.notEqual(a, b);
+  });
+
+  it('ignores a late preview response for an edited draft', () => {
+    const requestHash = previewDraftHash(draft);
+    const editedHash = previewDraftHash({...draft, csvText: 'phone\n2011'});
+    // Response arrives after the edit: dropped, never relabelled.
+    assert.equal(acceptPreviewResponse(editedHash, requestHash, {valid_count: 1}), null);
+    // Response for the still-current draft is accepted with its hash.
+    const accepted = acceptPreviewResponse(requestHash, requestHash, {valid_count: 1});
+    assert.deepEqual(accepted, {hash: requestHash, data: {valid_count: 1}});
+  });
+
+  it('invalidates the stored preview on any hashed edit', () => {
+    const hash = previewDraftHash(draft);
+    const preview = {hash, data: {valid_count: 2}};
+    assert.equal(isPreviewCurrent(preview, hash), true);
+    for (const edited of [
+      {...draft, deviceId: 'dev-2'},
+      {...draft, messageTemplate: 'Other'},
+      {...draft, csvText: 'x'},
+    ]) {
+      const nextHash = previewDraftHash(edited);
+      assert.equal(isPreviewCurrent(preview, nextHash), false);
+      assert.equal(previewAfterDraftEdit(preview, nextHash), null);
+    }
+    // A no-op edit (same hash) keeps the preview.
+    assert.equal(previewAfterDraftEdit(preview, hash), preview);
+    assert.equal(previewAfterDraftEdit(null, hash), null);
+  });
+
+  it('wires the form to snapshot + hash-check, not a render closure', () => {
+    const form = read('src/features/blast/blast-create-form.tsx');
+    assert.match(form, /acceptPreviewResponse\(currentHashRef\.current, request\.hash, data\)/);
+    assert.match(form, /applyDraftEdit/);
+    // Launch stays gated on a hash-current preview + acknowledgement.
+    assert.match(form, /previewFresh &&/);
+    assert.match(form, /disabled=\{!previewFresh\}/);
+  });
+});
+
+describe('blast list pagination ({data,total,limit,offset})', () => {
+  it('derives hasNext from the server total, past any page cap', () => {
+    assert.deepEqual(blastPageInfo(250, 50, 0, 50), {
+      from: 1, to: 50, total: 250, hasPrev: false, hasNext: true,
+    });
+    assert.deepEqual(blastPageInfo(250, 50, 200, 50), {
+      from: 201, to: 250, total: 250, hasPrev: true, hasNext: false,
+    });
+    // Short last page still reports the true total.
+    assert.deepEqual(blastPageInfo(123, 50, 100, 23), {
+      from: 101, to: 123, total: 123, hasPrev: true, hasNext: false,
+    });
+    assert.deepEqual(blastPageInfo(0, 50, 0, 0), {
+      from: 0, to: 0, total: 0, hasPrev: false, hasNext: false,
+    });
+  });
+
+  it('steps back to the last page with rows when the total shrinks', () => {
+    assert.equal(blastLastPageOffset(250, 50), 200);
+    assert.equal(blastLastPageOffset(251, 50), 250);
+    assert.equal(blastLastPageOffset(50, 50), 0);
+    assert.equal(blastLastPageOffset(0, 50), 0);
+  });
+
+  it('sends limit/offset for campaigns and opt-outs', () => {
+    const requests = read('src/api/requests/blast.ts');
+    assert.match(requests, /listBlastCampaigns\(\s*limit: number,\s*offset: number,?\s*\): Promise<BlastPage<BlastCampaign>>/);
+    assert.match(requests, /listBlastOptOuts\(\s*limit: number,\s*offset: number,?\s*\): Promise<BlastPage<BlastOptOut>>/);
+    assert.match(requests, /http\.get\('\/blast\/campaigns', \{params: \{limit, offset\}\}\)/);
+    assert.match(requests, /http\.get\('\/blast\/opt-outs', \{params: \{limit, offset\}\}\)/);
+    for (const panel of [
+      'src/features/blast/blast-campaigns-panel.tsx',
+      'src/features/blast/blast-opt-outs-panel.tsx',
+    ]) {
+      const source = read(panel);
+      assert.match(source, /blastPageInfo/);
+      assert.match(source, /pageRangeOf/);
+    }
+  });
+});
+
+describe('blast review gate (fail-closed)', () => {
+  it('locks unless gate_locked is explicitly false', () => {
+    assert.equal(isBlastGateLocked(true), true);
+    assert.equal(isBlastGateLocked(undefined), true);
+    assert.equal(isBlastGateLocked(null), true);
+    assert.equal(isBlastGateLocked(false), false);
+  });
+
+  it('never saves an enable while the gate is locked', () => {
+    assert.equal(blastEnabledForSave(true, true), false);
+    assert.equal(blastEnabledForSave(undefined, true), false);
+    assert.equal(blastEnabledForSave(false, true), true);
+    assert.equal(blastEnabledForSave(false, false), false);
+  });
+
+  it('disables the platform-admin switch and explains the lock in both languages', async () => {
+    const page = read('src/pages/platform-admin.tsx');
+    assert.match(page, /disabled=\{planForm\.blastGateLocked\}/);
+    assert.match(page, /blast_enabled: blastEnabledForSave\(form\.blastGateLocked, form\.blastEnabled\)/);
+    const en = await loadEnglishTranslations();
+    assert.match(arabicTranslations.platformAdmin.blastGateLocked, /مقفل لحد قبول المراجعة/);
+    assert.match(en.platformAdmin.blastGateLocked, /Locked until the review is accepted/);
+    assert.match(arabicTranslations.blast.gateLockedTitle, /مقفل لحد قبول المراجعة/);
+    assert.match(en.blast.gateLockedTitle, /locked until the review is accepted/);
+  });
+
+  it('keeps the approved contract field names', () => {
+    const contract = read('src/api/contracts/blast.ts');
+    for (const field of [
+      'daily_per_device',
+      'daily_tenant',
+      'max_recipients_per_campaign',
+      'used: number',
+      'total: number',
+      'pending: number',
+      'sent: number',
+      'failed: number',
+      'skipped: number',
+      'gate_locked',
+    ]) {
+      assert.ok(contract.includes(field), field);
     }
   });
 });

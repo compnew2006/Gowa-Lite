@@ -323,6 +323,8 @@ const en: AppTranslations = {
     blastMaxRecipients: 'Max recipients per campaign',
     blastZeroBlocked: 'Zero here means blocked, not unlimited — the opposite of the other plan limits.',
     blastCapsRequired: 'Enabling bulk sending requires positive caps in all three fields — zero means blocked.',
+    blastGateLocked: 'Locked until the review is accepted — enabling is not available yet, and no enable will be saved. You can prepare the caps only.',
+    blastGateLockedBadge: 'Blast locked (review)',
     blastOnBadge: (perDevice: number, tenant: number, maxRecipients: number) =>
       `Bulk: ${perDevice}/account/day · ${tenant}/day · ${maxRecipients}/campaign`,
   },
@@ -1736,6 +1738,10 @@ const en: AppTranslations = {
     prevPage: 'Previous',
     nextPage: 'Next',
     pageRange: (from: number, to: number) => `${from}–${to}`,
+    pageRangeOf: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
+    gateLockedTitle: 'Bulk sending is locked until the review is accepted',
+    gateLockedBody:
+      'This feature is still under review and locked for everyone — you cannot create campaigns yet, even if your plan has caps. It opens only after the review is accepted and a platform admin enables it.',
     optOutsHint:
       'Any number here is excluded from every campaign automatically, even if it appears in a CSV with an older opt-in.',
     optOutPhone: 'Phone number in international format',

@@ -9,15 +9,18 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {
+  acceptPreviewResponse,
   attemptFor,
   defaultIntervalSeconds,
   estimatedDurationSeconds,
   exclusionSummary,
   isIntervalValid,
+  isPreviewCurrent,
   launchFingerprint,
   missingCsvColumns,
   newIdempotencyKey,
-  previewFingerprint,
+  previewAfterDraftEdit,
+  previewDraftHash,
   templateVariables,
   type BlastAttempt,
 } from '@/features/blast/blast-utils';
@@ -61,7 +64,13 @@ export function BlastCreateForm({
   );
   const [scheduledAtLocal, setScheduledAtLocal] = useState('');
   const [riskAck, setRiskAck] = useState(false);
-  const [preview, setPreview] = useState<{fingerprint: string; data: BlastPreview} | null>(null);
+  const [preview, setPreview] = useState<{hash: string; data: BlastPreview} | null>(null);
+  const [previewInvalidated, setPreviewInvalidated] = useState(false);
+  // Hash of the draft as of the latest edit, updated synchronously
+  // in the edit handlers (not in an effect), so a preview response
+  // arriving after an edit is compared against the edited draft —
+  // never against a stale render closure.
+  const currentHashRef = useRef(previewDraftHash({deviceId: '', messageTemplate: '', csvText: ''}));
   const [attempt, setAttempt] = useState<BlastAttempt | null>(null);
 
   const intervalSeconds = Number(interval);
@@ -80,9 +89,9 @@ export function BlastCreateForm({
     intervalSeconds,
     scheduledAt: scheduledAtLocal,
   };
-  const currentPreviewFingerprint = previewFingerprint(draft);
-  const previewFresh = preview !== null && preview.fingerprint === currentPreviewFingerprint;
-  const previewStale = preview !== null && !previewFresh;
+  const currentPreviewHash = previewDraftHash(draft);
+  const previewFresh = isPreviewCurrent(preview, currentPreviewHash);
+  const previewStale = previewInvalidated || (preview !== null && !previewFresh);
   const canPreview =
     Boolean(deviceId) && template.trim().length > 0 && csvText.trim().length > 0;
   const canLaunch =
@@ -93,14 +102,54 @@ export function BlastCreateForm({
     (preview?.data.valid_count ?? 0) > 0 &&
     riskAck;
 
+  // The request carries its own snapshot + hash as variables: the
+  // response is accepted only if that hash is still the current
+  // draft hash when it arrives. A late response for an edited
+  // draft is ignored outright — it is never relabelled as the new
+  // draft's preview.
   const previewMutation = useMutation({
-    mutationFn: () =>
-      previewBlast({device_id: deviceId, message_template: template, csv_text: csvText}),
-    onSuccess: (data) => {
-      setPreview({fingerprint: currentPreviewFingerprint, data});
+    mutationFn: (request: {hash: string; deviceId: string; template: string; csvText: string}) =>
+      previewBlast({
+        device_id: request.deviceId,
+        message_template: request.template,
+        csv_text: request.csvText,
+      }),
+    onSuccess: (data, request) => {
+      const accepted = acceptPreviewResponse(currentHashRef.current, request.hash, data);
+      if (!accepted) return;
+      setPreview(accepted);
+      setPreviewInvalidated(false);
     },
     onError: (err) => toast.error(toApiError(err).message),
   });
+
+  const requestPreview = () => {
+    setPreviewInvalidated(false);
+    previewMutation.mutate({
+      hash: currentPreviewHash,
+      deviceId,
+      template,
+      csvText,
+    });
+  };
+
+  // Any edit to the hashed draft (device/template/CSV) immediately
+  // invalidates the stored preview and the risk acknowledgement —
+  // including while a preview request is still in flight, whose
+  // late response then fails the hash check above.
+  const applyDraftEdit = (next: {deviceId: string; template: string; csvText: string}) => {
+    const nextHash = previewDraftHash({
+      deviceId: next.deviceId,
+      messageTemplate: next.template,
+      csvText: next.csvText,
+    });
+    if (nextHash === currentHashRef.current) return;
+    currentHashRef.current = nextHash;
+    if (preview !== null) setPreviewInvalidated(true);
+    setPreview(previewAfterDraftEdit(preview, nextHash));
+    if (previewMutation.isPending) setPreviewInvalidated(true);
+    setRiskAck(false);
+  };
 
   const createMutation = useMutation({
     mutationFn: (key: string) =>
@@ -119,6 +168,8 @@ export function BlastCreateForm({
       toast.success(t.blast.createdToast);
       setAttempt(null);
       setPreview(null);
+      setPreviewInvalidated(false);
+      currentHashRef.current = previewDraftHash({deviceId, messageTemplate: '', csvText: ''});
       setRiskAck(false);
       setName('');
       setTemplate('');
@@ -143,7 +194,9 @@ export function BlastCreateForm({
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     // Read locally; only the text travels, as csv_text.
-    setCsvText(await file.text());
+    const text = await file.text();
+    applyDraftEdit({deviceId, template, csvText: text});
+    setCsvText(text);
     setCsvFileName(file.name);
   };
 
@@ -173,7 +226,7 @@ export function BlastCreateForm({
             id="blast-device"
             className={selectClass}
             value={deviceId}
-            onChange={(e) => setDeviceId(e.target.value)}
+            onChange={(e) => { applyDraftEdit({deviceId: e.target.value, template, csvText}); setDeviceId(e.target.value); }}
           >
             <option value="">{t.blast.devicePlaceholder}</option>
             {devices.map((device) => {
@@ -200,7 +253,7 @@ export function BlastCreateForm({
           id="blast-template"
           rows={4}
           value={template}
-          onChange={(e) => setTemplate(e.target.value)}
+          onChange={(e) => { applyDraftEdit({deviceId, template: e.target.value, csvText}); setTemplate(e.target.value); }}
           placeholder={t.blast.templatePlaceholder}
           className={textareaClass}
         />
@@ -260,6 +313,7 @@ export function BlastCreateForm({
             dir="ltr"
             value={csvText}
             onChange={(e) => {
+              applyDraftEdit({deviceId, template, csvText: e.target.value});
               setCsvText(e.target.value);
               setCsvFileName('');
             }}
@@ -316,7 +370,7 @@ export function BlastCreateForm({
         <Button
           variant="outline"
           disabled={!canPreview || previewMutation.isPending}
-          onClick={() => previewMutation.mutate()}
+          onClick={requestPreview}
         >
           {previewMutation.isPending ? (
             <Loader2 className="size-4 animate-spin" />
@@ -442,10 +496,16 @@ export function BlastCreateForm({
         >
           {t.blast.riskBodyOther}
         </p>
-        <label className="mt-1 flex cursor-pointer items-start gap-2 text-sm font-medium text-foreground">
+        <label
+          className={cn(
+            'mt-1 flex items-start gap-2 text-sm font-medium text-foreground',
+            previewFresh ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+          )}
+        >
           <input
             type="checkbox"
-            checked={riskAck}
+            checked={riskAck && previewFresh}
+            disabled={!previewFresh}
             onChange={(e) => setRiskAck(e.target.checked)}
             className="mt-0.5 size-4 shrink-0 accent-primary"
           />

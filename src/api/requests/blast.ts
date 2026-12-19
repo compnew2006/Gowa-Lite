@@ -5,6 +5,7 @@ import type {
   BlastCampaignDetail,
   BlastCampaignPayload,
   BlastOptOut,
+  BlastPage,
   BlastPreview,
   BlastPreviewPayload,
   BlastStatus,
@@ -24,8 +25,15 @@ export function createBlastCampaign(payload: BlastCampaignPayload): Promise<Blas
   return results(http.post('/blast/campaigns', payload));
 }
 
-export function listBlastCampaigns(): Promise<BlastCampaign[]> {
-  return results(http.get('/blast/campaigns'));
+// Paged list contract: {data, total, limit, offset} inside the
+// usual {code, results} envelope. Always send limit/offset — the
+// UI pages with the returned total, never stops silently at a
+// server cap.
+export function listBlastCampaigns(
+  limit: number,
+  offset: number,
+): Promise<BlastPage<BlastCampaign>> {
+  return results(http.get('/blast/campaigns', {params: {limit, offset}}));
 }
 
 export function getBlastCampaign(
@@ -43,8 +51,11 @@ export function actionBlastCampaign(
   return results(http.post(`/blast/campaigns/${enc(id)}/${action}`));
 }
 
-export function listBlastOptOuts(): Promise<BlastOptOut[]> {
-  return results(http.get('/blast/opt-outs'));
+export function listBlastOptOuts(
+  limit: number,
+  offset: number,
+): Promise<BlastPage<BlastOptOut>> {
+  return results(http.get('/blast/opt-outs', {params: {limit, offset}}));
 }
 
 export function addBlastOptOut(phone: string): Promise<BlastOptOut> {

@@ -36,6 +36,10 @@ export interface PlatformPlan {
   blast_daily_cap_per_device: number;
   blast_daily_cap_tenant: number;
   blast_max_recipients_per_campaign: number;
+  // Review gate: while locked (anything but explicit false,
+  // including absent) the UI disables the blast_enabled switch
+  // and never saves an enable. Server-side gate is authoritative.
+  gate_locked?: boolean;
   is_trial: boolean;
   created_at: string;
   updated_at: string;

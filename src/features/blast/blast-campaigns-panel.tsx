@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Ban, ChevronLeft, ChevronRight, Loader2, Pause, Play} from 'lucide-react';
 import {toast} from 'sonner';
@@ -6,7 +6,12 @@ import {actionBlastCampaign, getBlastCampaign, listBlastCampaigns} from '@/api/c
 import type {BlastCampaign, BlastCampaignAction} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
-import {campaignActions, isCampaignActive} from '@/features/blast/blast-utils';
+import {
+  blastLastPageOffset,
+  blastPageInfo,
+  campaignActions,
+  isCampaignActive,
+} from '@/features/blast/blast-utils';
 import {formatDate} from '@/lib/format';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
@@ -45,17 +50,31 @@ export function BlastCampaignsPanel({
   const {t, lang} = useI18n();
   const queryClient = useQueryClient();
   const [offset, setOffset] = useState(0);
+  const [listOffset, setListOffset] = useState(0);
 
+  // Paged contract {data, total, limit, offset}: page through the
+  // full total instead of silently stopping at a server cap.
   const campaignsQuery = useQuery({
-    queryKey: ['blast-campaigns'],
-    queryFn: listBlastCampaigns,
+    queryKey: ['blast-campaigns', listOffset],
+    queryFn: () => listBlastCampaigns(PAGE_SIZE, listOffset),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((campaign) => isCampaignActive(campaign.status))
+      (query.state.data?.data ?? []).some((campaign) => isCampaignActive(campaign.status))
         ? POLL_MS
         : false,
   });
-  const campaigns = campaignsQuery.data ?? [];
+  const campaigns = campaignsQuery.data?.data ?? [];
+  const campaignsTotal = campaignsQuery.data?.total ?? 0;
+  const listPage = blastPageInfo(campaignsTotal, PAGE_SIZE, listOffset, campaigns.length);
   const selected = campaigns.find((campaign) => campaign.id === selectedId) ?? null;
+
+  // If the total shrank under the current page (cancellations,
+  // another operator), step back to the last page with rows
+  // instead of showing an empty page that looks like no campaigns.
+  useEffect(() => {
+    if (campaignsQuery.data && listOffset > 0 && listOffset >= campaignsTotal) {
+      setListOffset(blastLastPageOffset(campaignsTotal, PAGE_SIZE));
+    }
+  }, [campaignsQuery.data, campaignsTotal, listOffset]);
 
   const detailQuery = useQuery({
     queryKey: ['blast-campaign', selectedId, offset],
@@ -135,7 +154,7 @@ export function BlastCampaignsPanel({
       </div>
     );
   }
-  if (campaigns.length === 0) {
+  if (campaignsTotal === 0) {
     return (
       <p className="rounded-xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
         {t.blast.campaignsEmpty}
@@ -202,13 +221,39 @@ export function BlastCampaignsPanel({
         ))}
       </ul>
 
-      {selected && (
+      {(listPage.hasPrev || listPage.hasNext) && (
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!listPage.hasPrev || campaignsQuery.isFetching}
+            onClick={() => setListOffset((value) => Math.max(0, value - PAGE_SIZE))}
+          >
+            {lang === 'ar' ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+            <span>{t.blast.prevPage}</span>
+          </Button>
+          <span dir="ltr" className="text-xs tabular-nums text-muted-foreground">
+            {t.blast.pageRangeOf(listPage.from, listPage.to, listPage.total)}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!listPage.hasNext || campaignsQuery.isFetching}
+            onClick={() => setListOffset((value) => value + PAGE_SIZE)}
+          >
+            <span>{t.blast.nextPage}</span>
+            {lang === 'ar' ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+          </Button>
+        </div>
+      )}
+
+      {selectedId && (
         <section
-          aria-label={`${t.blast.recipientsTitle} — ${selected.name}`}
+          aria-label={`${t.blast.recipientsTitle} — ${detail?.name ?? selected?.name ?? ''}`}
           className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
         >
           <h3 className="truncate text-sm font-bold text-foreground">
-            {t.blast.recipientsTitle} — {selected.name}
+            {t.blast.recipientsTitle} — {detail?.name ?? selected?.name ?? ''}
           </h3>
           <p className="text-xs leading-relaxed text-muted-foreground">{t.blast.sentMeaning}</p>
           {detailQuery.isLoading ? (

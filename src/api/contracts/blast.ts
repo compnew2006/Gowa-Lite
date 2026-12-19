@@ -16,6 +16,10 @@ export interface BlastDeviceUsage {
 
 export interface BlastStatus {
   enabled: boolean;
+  // Review gate: true until the Blast review is accepted. Only an
+  // explicit false unlocks enabling (see isBlastGateLocked); the
+  // field may be absent from older servers.
+  gate_locked?: boolean;
   caps: BlastCaps;
   usage_today: {
     tenant: number;
@@ -119,6 +123,17 @@ export interface BlastCampaignPayload {
 }
 
 export type BlastCampaignAction = 'pause' | 'resume' | 'cancel';
+
+// List contract for campaigns and opt-outs (one shape, no
+// guessing): the client always sends limit/offset and the server
+// always returns the page plus the full total, so the UI can page
+// past any server cap instead of silently stopping at it.
+export interface BlastPage<T> {
+  data: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
 
 export interface BlastOptOut {
   phone: string;
