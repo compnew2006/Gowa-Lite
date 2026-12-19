@@ -481,6 +481,21 @@ describe('blast list pagination ({data,total,limit,offset})', () => {
     });
   });
 
+  it('states opt-out removal outcome honestly (removed / still suppressed)', () => {
+    const requests = read('src/api/requests/blast.ts');
+    // 200 JSON and 409 both carry {removed, still_suppressed};
+    // the 409 outcome is returned as a result, not a generic error.
+    assert.match(requests, /Promise<BlastOptOutRemoval>/);
+    assert.match(requests, /BLAST_OPT_OUT_STILL_SUPPRESSED/);
+    assert.match(requests, /typeof outcome\?\.removed === 'boolean'/);
+    const panel = read('src/features/blast/blast-opt-outs-panel.tsx');
+    assert.match(panel, /removal\.still_suppressed/);
+    assert.match(panel, /optOutRemovedStillSuppressedToast/);
+    assert.match(panel, /optOutNotRemovedStillSuppressedToast/);
+    // The http layer passes structured error results through.
+    assert.match(read('src/lib/http.ts'), /results: data\?\.results/);
+  });
+
   it('steps back to the last page with rows when the total shrinks', () => {
     assert.equal(blastLastPageOffset(250, 50), 200);
     assert.equal(blastLastPageOffset(251, 50), 250);
@@ -496,7 +511,7 @@ describe('blast list pagination ({data,total,limit,offset})', () => {
     assert.match(requests, /http\.get\('\/admin\/blast\/opt-outs', \{params: \{tenant_id: tenantId, limit, offset\}\}\)/);
     // Envelope unwrapping on every call: the server answers
     // {code, results: {...}} (#260), never a bare array/object.
-    assert.match(requests, /import \{http, results\} from '@\/lib\/http'/);
+    assert.match(requests, /import \{http, results(, toApiError)?\} from '@\/lib\/http'/);
     assert.ok((requests.match(/return results\(/g) ?? []).length >= 8);
     for (const panel of [
       'src/features/blast/blast-campaigns-panel.tsx',

@@ -57,6 +57,8 @@ const en: AppTranslations = {
     NOT_AVAILABLE: 'This feature is not available right now',
     IDEMPOTENCY_KEY_CONFLICT: 'This request was already sent, refresh the page and try again',
     PREVIEW_STALE: 'The preview is stale or the draft changed after it — preview again and review the result before launching',
+    BLAST_OPT_OUT_STILL_SUPPRESSED:
+      'The number is still suppressed by a STOP on an unproven identity — check the opt-out list before any send',
     INTERNAL_ERROR: 'A server error occurred, please try again shortly',
     CHAT_ASSIGNED_TO_OTHER: 'This chat is currently assigned to another agent',
     CLAIM_REQUIRED: 'Claim the chat first before replying to it',
@@ -1757,6 +1759,10 @@ const en: AppTranslations = {
     optOutDeleteConfirm: (phone: string) =>
       `Remove ${phone} from the opt-out list? It could be messaged in future campaigns if it has documented opt-in.`,
     optOutDeletedToast: 'Number removed from the opt-out list',
+    optOutRemovedStillSuppressedToast:
+      'Opt-out record removed, but the number is still suppressed by a STOP on an unproven identity — it will not be messaged until the identity is proven and consent postdates that STOP',
+    optOutNotRemovedStillSuppressedToast:
+      'Nothing was removed: the number is still suppressed by a STOP on an unproven identity — it will not be messaged until the identity is proven and consent postdates that STOP',
   },
   dashboard: {
     pageTitle: 'Dashboard',
