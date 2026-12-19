@@ -9,7 +9,11 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {BlastCampaignsPanel} from '@/features/blast/blast-campaigns-panel';
 import {BlastCreateForm} from '@/features/blast/blast-create-form';
 import {BlastOptOutsPanel} from '@/features/blast/blast-opt-outs-panel';
-import {isBlastGateLocked} from '@/features/blast/blast-utils';
+import {
+  blastDeviceConnectionLabel,
+  blastDeviceKey,
+  isBlastGateLocked,
+} from '@/features/blast/blast-utils';
 import {useI18n} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
 
@@ -89,9 +93,18 @@ function TenantBlastPanel({tenantId}: {tenantId: string}) {
     queryKey: ['blast-devices', tenantId],
     queryFn: () => listBlastDevices(tenantId),
   });
-  const deviceTitle = (deviceId: string) => {
-    const device = (devicesQuery.data ?? []).find((d) => d.id === deviceId);
-    return device ? device.display_name || device.id : deviceId;
+  // Usage is per (connection_id, device_id) pair: match both, and
+  // name the connection so the same device on two gateways reads
+  // as two senders.
+  const deviceTitle = (connectionId: string | undefined, deviceId: string) => {
+    const device = (devicesQuery.data ?? []).find(
+      (d) => d.id === deviceId && (d.connection_id ?? '') === (connectionId ?? ''),
+    );
+    const title = device ? device.display_name || device.id : deviceId;
+    const connection = device
+      ? blastDeviceConnectionLabel(device)
+      : (connectionId ?? '');
+    return connection ? `${title} · ${t.blast.deviceConnection(connection)}` : title;
   };
 
   if (statusQuery.isLoading) return <Skeleton className="h-40 w-full" />;
@@ -145,8 +158,13 @@ function TenantBlastPanel({tenantId}: {tenantId: string}) {
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="font-semibold">{t.blast.usagePerDevice}:</span>
             {status.usage_today.per_device.map((usage) => (
-              <span key={usage.device_id}>
-                {deviceTitle(usage.device_id)}:{' '}
+              <span
+                key={blastDeviceKey({
+                  connectionId: usage.connection_id ?? '',
+                  deviceId: usage.device_id,
+                })}
+              >
+                {deviceTitle(usage.connection_id, usage.device_id)}:{' '}
                 <span className="font-semibold tabular-nums text-foreground">
                   {t.blast.usageOf(usage.used, status.caps.daily_per_device)}
                 </span>

@@ -65,12 +65,27 @@ export function estimatedDurationSeconds(validCount: number, intervalSeconds: nu
 
 export interface BlastLaunchDraft {
   name: string;
+  // The sender is the (connection_id, device_id) pair — the same
+  // device id can exist on several gateways, so a bare device id
+  // never identifies the sender (Instinct round 3).
+  connectionId: string;
   deviceId: string;
   messageTemplate: string;
   csvText: string;
   intervalSeconds: number;
   scheduledAt: string;
 }
+
+/** The previewed subset of a launch draft. */
+export type BlastPreviewDraft = Pick<
+  BlastLaunchDraft,
+  | 'connectionId'
+  | 'deviceId'
+  | 'messageTemplate'
+  | 'csvText'
+  | 'intervalSeconds'
+  | 'scheduledAt'
+>;
 
 /**
  * Identity of one launch attempt. The idempotency key is bound to
@@ -84,6 +99,7 @@ export interface BlastLaunchDraft {
 export function launchFingerprint(draft: BlastLaunchDraft): string {
   return JSON.stringify([
     draft.name.trim(),
+    draft.connectionId,
     draft.deviceId,
     draft.messageTemplate,
     draft.csvText,
@@ -92,25 +108,34 @@ export function launchFingerprint(draft: BlastLaunchDraft): string {
   ]);
 }
 
-export function previewFingerprint(draft: Pick<BlastLaunchDraft, 'deviceId' | 'messageTemplate' | 'csvText'>): string {
-  return JSON.stringify([draft.deviceId, draft.messageTemplate, draft.csvText]);
+export function previewFingerprint(draft: BlastPreviewDraft): string {
+  return JSON.stringify([
+    draft.connectionId,
+    draft.deviceId,
+    draft.messageTemplate,
+    draft.csvText,
+    draft.intervalSeconds,
+    draft.scheduledAt,
+  ]);
 }
 
 /**
  * Stable hash of exactly what a preview request sends
- * (device_id + message_template + csv_text). The preview is stored
- * with the hash it was requested for; any later edit changes the
- * current hash, so a stored preview — or a late response for an
- * older draft — can never be shown or launched as if it belonged
- * to the edited draft. cyrb53 over the JSON tuple: field
- * boundaries are unambiguous (["ab","c"] ≠ ["a","bc"]) and the
- * result is identical across renders and sessions for the same
+ * (connection_id + device_id + message_template + csv_text +
+ * interval_seconds + scheduled_at — the proof binds the sending
+ * pace and schedule too, not just the recipients). The
+ * preview is stored with the hash it was requested for; any later
+ * edit changes the current hash, so a stored preview — or a late
+ * response for an older draft — can never be shown or launched as
+ * if it belonged to the edited draft. cyrb53 over the JSON tuple:
+ * field boundaries are unambiguous (["ab","c"] ≠ ["a","bc"]) and
+ * the result is identical across renders and sessions for the same
  * draft. This binds the UI to the previewed draft; it is not a
- * security digest (the server re-validates on create).
+ * security digest — the server proof is the preview_token +
+ * draft_hash the preview response returns (see below), which the
+ * server re-validates on create.
  */
-export function previewDraftHash(
-  draft: Pick<BlastLaunchDraft, 'deviceId' | 'messageTemplate' | 'csvText'>,
-): string {
+export function previewDraftHash(draft: BlastPreviewDraft): string {
   const text = previewFingerprint(draft);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -125,32 +150,100 @@ export function previewDraftHash(
   return `blast-preview-${hash.toString(36)}-${text.length.toString(36)}`;
 }
 
+/**
+ * Server proof of preview (Instinct round 3): the preview
+ * response carries `preview_token` + `draft_hash`, minted by the
+ * server for exactly the draft it previewed. The UI stores both
+ * alongside its local draft hash and sends `preview_token` back
+ * on create; the server rejects a create whose token does not
+ * match the submitted draft with PREVIEW_STALE. A preview without
+ * this proof can never launch (fail-closed).
+ */
+export interface BlastPreviewProof {
+  preview_token: string;
+  draft_hash: string;
+}
+
 export interface BlastPreviewState<T> {
+  /** Local hash of the draft this preview was requested for. */
   hash: string;
+  /** Server-minted proof, stored with the local hash. */
+  previewToken: string;
+  serverDraftHash: string;
   data: T;
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
 }
 
 /**
  * Accept a preview response only for the draft that is current
- * when it arrives. A late response whose request hash no longer
- * matches the current draft hash is dropped (null), never stored
- * under the new draft.
+ * when it arrives, and only with its server proof. A late
+ * response whose request hash no longer matches the current draft
+ * hash is dropped (null), never stored under the new draft; a
+ * response missing preview_token/draft_hash is dropped too —
+ * there is no launch without proof.
  */
-export function acceptPreviewResponse<T>(
+export function acceptPreviewResponse<T extends Partial<BlastPreviewProof>>(
   currentHash: string,
   requestHash: string,
   data: T,
 ): BlastPreviewState<T> | null {
   if (requestHash !== currentHash) return null;
-  return {hash: requestHash, data};
+  if (!nonEmptyString(data.preview_token) || !nonEmptyString(data.draft_hash)) {
+    return null;
+  }
+  return {
+    hash: requestHash,
+    previewToken: data.preview_token,
+    serverDraftHash: data.draft_hash,
+    data,
+  };
 }
 
-/** A stored preview is usable only while its hash is the current one. */
+/**
+ * A stored preview is usable only while its local hash is the
+ * current one AND it still carries its server proof. Any draft
+ * edit drops the whole state (previewAfterDraftEdit), token and
+ * acknowledgement included.
+ */
 export function isPreviewCurrent<T>(
   preview: BlastPreviewState<T> | null,
   currentHash: string,
 ): preview is BlastPreviewState<T> {
-  return preview !== null && preview.hash === currentHash;
+  return (
+    preview !== null &&
+    preview.hash === currentHash &&
+    nonEmptyString(preview.previewToken) &&
+    nonEmptyString(preview.serverDraftHash)
+  );
+}
+
+/**
+ * The proof a create may send: the stored preview_token, only
+ * while the preview is still current for the draft being
+ * submitted. Null forces a fresh preview instead of a launch.
+ */
+export function previewTokenForCreate<T>(
+  preview: BlastPreviewState<T> | null,
+  currentHash: string,
+): string | null {
+  return isPreviewCurrent(preview, currentHash) ? preview.previewToken : null;
+}
+
+/**
+ * The server rejected the create because the preview proof no
+ * longer matches the submitted draft (edited, expired, or already
+ * consumed). The form answers by dropping the preview + ack and
+ * forcing a fresh preview — never by retrying the same token.
+ */
+export function isPreviewStaleError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as {code?: unknown}).code === 'PREVIEW_STALE'
+  );
 }
 
 /**
@@ -164,6 +257,63 @@ export function previewAfterDraftEdit<T>(
   nextHash: string,
 ): BlastPreviewState<T> | null {
   return isPreviewCurrent(preview, nextHash) ? preview : null;
+}
+
+/**
+ * Sender identity is the (connection_id, device_id) pair: the
+ * same device id on two gateways is two different senders. The
+ * picker value is the JSON pair, so ids containing separators can
+ * never collide or split wrongly, and the pair — never a bare
+ * device id — is what preview/create send and the draft hash
+ * covers. A device row without connection_id is the transitional
+ * single gateway: its pair carries '' explicitly.
+ */
+export interface BlastDevicePair {
+  connectionId: string;
+  deviceId: string;
+}
+
+export function blastDevicePair(device: {
+  id: string;
+  connection_id?: string | null;
+}): BlastDevicePair {
+  return {connectionId: device.connection_id ?? '', deviceId: device.id};
+}
+
+export function blastDeviceKey(pair: BlastDevicePair): string {
+  return JSON.stringify([pair.connectionId, pair.deviceId]);
+}
+
+export function parseBlastDeviceKey(value: string): BlastDevicePair | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'string' &&
+      parsed[1].length > 0
+    ) {
+      return {connectionId: parsed[0], deviceId: parsed[1]};
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * How a device's connection is named in the picker, so the same
+ * device on several gateways is distinguishable at a glance:
+ * the connection name when the server sends one, else its id,
+ * else '' (transitional single gateway — nothing to tell apart).
+ */
+export function blastDeviceConnectionLabel(device: {
+  connection_id?: string | null;
+  connection_name?: string | null;
+}): string {
+  return device.connection_name || device.connection_id || '';
 }
 
 /**

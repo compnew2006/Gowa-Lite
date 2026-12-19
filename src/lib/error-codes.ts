@@ -48,6 +48,8 @@ export const SERVER_ERROR_CODES = [
   'BUSINESS_PROFILE_NOT_FOUND',
   'NOT_AVAILABLE',
   'IDEMPOTENCY_KEY_CONFLICT',
+  // Blast preview proof no longer matches the submitted draft
+  'PREVIEW_STALE',
   'INTERNAL_ERROR',
   // Dynamic-message codes (raw text embeds names/ids/upstream detail)
   'CHAT_ASSIGNED_TO_OTHER',

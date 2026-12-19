@@ -204,6 +204,9 @@ export function BlastCampaignsPanel({
             <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
               <span>
                 {t.blast.device}: <bdi dir="ltr">{campaign.device_id}</bdi>
+                {campaign.connection_id
+                  ? ` · ${t.blast.deviceConnection(campaign.connection_id)}`
+                  : ''}
               </span>
               <span>{t.blast.intervalEvery(campaign.interval_seconds)}</span>
               <span>

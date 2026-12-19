@@ -4,6 +4,9 @@ import {describe, it} from 'node:test';
 import {
   acceptPreviewResponse,
   attemptFor,
+  blastDeviceConnectionLabel,
+  blastDeviceKey,
+  blastDevicePair,
   blastEnabledForSave,
   blastLastPageOffset,
   blastPageInfo,
@@ -17,24 +20,32 @@ import {
   isCampaignActive,
   isIntervalValid,
   isPreviewCurrent,
+  isPreviewStaleError,
   launchFingerprint,
   missingCsvColumns,
+  parseBlastDeviceKey,
   previewAfterDraftEdit,
   previewDraftHash,
   previewFingerprint,
+  previewTokenForCreate,
   templateVariables,
 } from '../src/features/blast/blast-utils.ts';
 import {arabicTranslations, loadEnglishTranslations} from '../src/lib/i18n.ts';
 import {unwrapApiResults} from '../src/lib/http.ts';
-import type {BlastCampaign, BlastPage, BlastStatus} from '../src/api/contracts/blast.ts';
+import type {BlastCampaign, BlastPage, BlastPreview, BlastStatus} from '../src/api/contracts/blast.ts';
 
-// Restricted Blast UI (owner decision 2026-12-19, Instinct round
-// 2): system-admin only — no tenant page/route/nav/permissions;
+// Restricted Blast UI (owner decision 2026-12-19, Instinct rounds
+// 2+3): system-admin only — no tenant page/route/nav/permissions;
 // the super-admin manages one explicitly selected tenant via
 // /api/admin/blast/*?tenant_id=…. Plus the pure rules that keep a
 // launch honest — preview binding, one idempotency key per
 // attempt, interval bounds, lifecycle actions, plan caps where
 // zero means blocked, never unlimited, and full exclusion paging.
+// Round 3: server preview proof (preview_token + draft_hash
+// stored with the local hash, token sent on create, PREVIEW_STALE
+// forces a fresh preview; the proof also binds interval +
+// schedule) and the (connection_id, device_id) sender pair in the
+// picker, the hash, preview and create.
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -92,6 +103,7 @@ describe('blast interval bounds', () => {
 describe('blast launch attempt idempotency', () => {
   const draft = {
     name: 'Weekend',
+    connectionId: 'conn-a',
     deviceId: 'dev-1',
     messageTemplate: 'Hi {{name}}',
     csvText: 'phone,opt_in_source,opt_in_at\n2010,form,2026-12-01',
@@ -114,6 +126,7 @@ describe('blast launch attempt idempotency', () => {
     const first = attemptFor(null, launchFingerprint(draft), createKey);
     for (const changed of [
       {...draft, name: 'Other'},
+      {...draft, connectionId: 'conn-b'},
       {...draft, deviceId: 'dev-2'},
       {...draft, messageTemplate: 'Hello'},
       {...draft, csvText: `${draft.csvText}\n2011,form,2026-12-01`},
@@ -125,13 +138,18 @@ describe('blast launch attempt idempotency', () => {
     }
   });
 
-  it('binds the preview to device/template/CSV only', () => {
+  it('binds the preview to sender pair/template/CSV/interval/schedule only', () => {
     const base = previewFingerprint(draft);
     const renamed = {...draft, name: 'Renamed'};
     assert.equal(previewFingerprint(renamed), base);
     assert.notEqual(previewFingerprint({...draft, csvText: 'x'}), base);
+    // Same device on another gateway is another sender.
+    assert.notEqual(previewFingerprint({...draft, connectionId: 'conn-b'}), base);
     assert.notEqual(previewFingerprint({...draft, deviceId: 'dev-2'}), base);
     assert.notEqual(previewFingerprint({...draft, messageTemplate: 'x'}), base);
+    // Pace and schedule are part of the proof-bound draft.
+    assert.notEqual(previewFingerprint({...draft, intervalSeconds: 90}), base);
+    assert.notEqual(previewFingerprint({...draft, scheduledAt: '2026-12-20T10:00'}), base);
   });
 });
 
@@ -308,48 +326,110 @@ describe('blast system-admin-only wiring', () => {
 
 describe('blast preview draft hash binding', () => {
   const draft = {
+    connectionId: 'conn-a',
     deviceId: 'dev-1',
     messageTemplate: 'Hi {{name}}',
     csvText: 'phone,opt_in_source,opt_in_at\n2010,form,2026-12-01',
+    intervalSeconds: 60,
+    scheduledAt: '',
   };
 
   it('is stable for the same draft and changes with any hashed field', () => {
     const hash = previewDraftHash(draft);
     assert.equal(previewDraftHash({...draft}), hash);
+    // Same device id, different gateway: different draft.
+    assert.notEqual(previewDraftHash({...draft, connectionId: 'conn-b'}), hash);
+    assert.notEqual(previewDraftHash({...draft, connectionId: ''}), hash);
     assert.notEqual(previewDraftHash({...draft, deviceId: 'dev-2'}), hash);
     assert.notEqual(previewDraftHash({...draft, messageTemplate: 'Hello'}), hash);
+    assert.notEqual(previewDraftHash({...draft, intervalSeconds: 90}), hash);
+    assert.notEqual(previewDraftHash({...draft, scheduledAt: '2026-12-20T10:00'}), hash);
     assert.notEqual(previewDraftHash({...draft, csvText: `${draft.csvText}\n2011,form,2026-12-01`}), hash);
   });
 
   it('does not collide across field boundaries', () => {
-    const a = previewDraftHash({deviceId: 'ab', messageTemplate: 'c', csvText: ''});
-    const b = previewDraftHash({deviceId: 'a', messageTemplate: 'bc', csvText: ''});
+    const pace = {intervalSeconds: 60, scheduledAt: ''};
+    const a = previewDraftHash({connectionId: '', deviceId: 'ab', messageTemplate: 'c', csvText: '', ...pace});
+    const b = previewDraftHash({connectionId: '', deviceId: 'a', messageTemplate: 'bc', csvText: '', ...pace});
+    const c = previewDraftHash({connectionId: 'ab', deviceId: 'c', messageTemplate: '', csvText: '', ...pace});
+    const d = previewDraftHash({connectionId: 'a', deviceId: 'bc', messageTemplate: '', csvText: '', ...pace});
+    assert.notEqual(c, d);
     assert.notEqual(a, b);
   });
 
   it('ignores a late preview response for an edited draft', () => {
     const requestHash = previewDraftHash(draft);
     const editedHash = previewDraftHash({...draft, csvText: 'phone\n2011'});
-    // Response arrives after the edit: dropped, never relabelled.
-    assert.equal(acceptPreviewResponse(editedHash, requestHash, {valid_count: 1}), null);
-    // Response for the still-current draft is accepted with its hash.
-    const accepted = acceptPreviewResponse(requestHash, requestHash, {valid_count: 1});
-    assert.deepEqual(accepted, {hash: requestHash, data: {valid_count: 1}});
+    const proof = {preview_token: 'tok-1', draft_hash: 'srv-1', valid_count: 1};
+    // Response arrives after the edit: dropped, never relabelled —
+    // its token is never stored under the edited draft.
+    assert.equal(acceptPreviewResponse(editedHash, requestHash, proof), null);
+    // Same device picked on another gateway is also an edit.
+    const otherGatewayHash = previewDraftHash({...draft, connectionId: 'conn-b'});
+    assert.equal(acceptPreviewResponse(otherGatewayHash, requestHash, proof), null);
+    // So are a pace change and a schedule change.
+    for (const edited of [
+      {...draft, intervalSeconds: 90},
+      {...draft, scheduledAt: '2026-12-20T10:00'},
+    ]) {
+      assert.equal(
+        acceptPreviewResponse(previewDraftHash(edited), requestHash, proof),
+        null,
+      );
+    }
+    // Response for the still-current draft is accepted, with the
+    // server proof stored alongside the local hash.
+    const accepted = acceptPreviewResponse(requestHash, requestHash, proof);
+    assert.deepEqual(accepted, {
+      hash: requestHash,
+      previewToken: 'tok-1',
+      serverDraftHash: 'srv-1',
+      data: proof,
+    });
   });
 
-  it('invalidates the stored preview on any hashed edit', () => {
+  it('refuses a preview without server proof (fail-closed)', () => {
     const hash = previewDraftHash(draft);
-    const preview = {hash, data: {valid_count: 2}};
+    for (const data of [
+      {valid_count: 1},
+      {preview_token: 'tok-1', valid_count: 1},
+      {draft_hash: 'srv-1', valid_count: 1},
+      {preview_token: '', draft_hash: 'srv-1', valid_count: 1},
+      {preview_token: 'tok-1', draft_hash: '', valid_count: 1},
+    ]) {
+      assert.equal(acceptPreviewResponse(hash, hash, data), null, JSON.stringify(data));
+    }
+  });
+
+  it('invalidates the stored preview and its token on any hashed edit', () => {
+    const hash = previewDraftHash(draft);
+    const preview = {
+      hash,
+      previewToken: 'tok-1',
+      serverDraftHash: 'srv-1',
+      data: {valid_count: 2},
+    };
     assert.equal(isPreviewCurrent(preview, hash), true);
+    assert.equal(previewTokenForCreate(preview, hash), 'tok-1');
     for (const edited of [
+      {...draft, connectionId: 'conn-b'},
       {...draft, deviceId: 'dev-2'},
       {...draft, messageTemplate: 'Other'},
       {...draft, csvText: 'x'},
+      {...draft, intervalSeconds: 90},
+      {...draft, scheduledAt: '2026-12-20T10:00'},
     ]) {
       const nextHash = previewDraftHash(edited);
       assert.equal(isPreviewCurrent(preview, nextHash), false);
       assert.equal(previewAfterDraftEdit(preview, nextHash), null);
+      // The token goes with the preview: no create proof survives
+      // an edit.
+      assert.equal(previewTokenForCreate(preview, nextHash), null);
     }
+    // A stored preview stripped of its proof is never current.
+    assert.equal(isPreviewCurrent({...preview, previewToken: ''}, hash), false);
+    assert.equal(isPreviewCurrent({...preview, serverDraftHash: ''}, hash), false);
+    assert.equal(previewTokenForCreate(null, hash), null);
     // A no-op edit (same hash) keeps the preview.
     assert.equal(previewAfterDraftEdit(preview, hash), preview);
     assert.equal(previewAfterDraftEdit(null, hash), null);
@@ -359,6 +439,25 @@ describe('blast preview draft hash binding', () => {
     const form = read('src/features/blast/blast-create-form.tsx');
     assert.match(form, /acceptPreviewResponse\(currentHashRef\.current, request\.hash, data\)/);
     assert.match(form, /applyDraftEdit/);
+    // Server proof: create sends the stored preview_token, and
+    // preview/create both send the sender pair.
+    assert.match(form, /preview_token: request\.previewToken/);
+    assert.equal((form.match(/connection_id: request\.connectionId/g) ?? []).length, 2);
+    assert.equal((form.match(/device_id: request\.deviceId/g) ?? []).length, 2);
+    assert.match(form, /previewTokenForCreate\(preview, currentPreviewHash\)/);
+    // Preview carries pace + schedule; create carries the same.
+    assert.equal((form.match(/interval_seconds: request\.intervalSeconds/g) ?? []).length, 2);
+    assert.match(form, /scheduled_at: request\.scheduledAtLocal/);
+    // Interval/schedule edits go through the same invalidation
+    // path as pair/template/CSV edits (token + ack dropped).
+    assert.match(form, /intervalSeconds: Number\(e\.target\.value\)/);
+    assert.match(form, /scheduledAt: e\.target\.value/);
+    // PREVIEW_STALE drops preview+ack and forces a fresh preview
+    // with a clear message, on create and preview alike.
+    assert.match(form, /isPreviewStaleError\(err\)/);
+    assert.match(form, /forceFreshPreview/);
+    assert.match(form, /t\.blast\.previewServerStale/);
+    assert.match(form, /t\.blast\.previewProofMissing/);
     // Launch stays gated on a hash-current preview + acknowledgement.
     assert.match(form, /previewFresh &&/);
     assert.match(form, /disabled=\{!previewFresh\}/);
@@ -606,5 +705,141 @@ describe('blast admin envelope contract ({results:{data,total,limit,offset}})', 
     const absent = unwrapApiResults<BlastStatus>({code: 'SUCCESS', results: withoutGate});
     assert.equal(absent.gate_locked, undefined);
     assert.equal(isBlastGateLocked(absent.gate_locked), true);
+  });
+});
+
+describe('blast sender pair (connection_id + device_id)', () => {
+  it('keeps the same device on several gateways distinct', () => {
+    const a = blastDevicePair({id: 'dev-1', connection_id: 'conn-a'});
+    const b = blastDevicePair({id: 'dev-1', connection_id: 'conn-b'});
+    assert.notEqual(blastDeviceKey(a), blastDeviceKey(b));
+    assert.deepEqual(parseBlastDeviceKey(blastDeviceKey(a)), a);
+    assert.deepEqual(parseBlastDeviceKey(blastDeviceKey(b)), b);
+    // A row without connection_id is the transitional gateway:
+    // the pair carries '' explicitly, never a bare device id.
+    assert.deepEqual(blastDevicePair({id: 'dev-1'}), {connectionId: '', deviceId: 'dev-1'});
+    assert.deepEqual(blastDevicePair({id: 'dev-1', connection_id: null}), {
+      connectionId: '',
+      deviceId: 'dev-1',
+    });
+  });
+
+  it('round-trips ids containing separators and rejects junk', () => {
+    const pair = {connectionId: 'gw::eu', deviceId: 'dev::1'};
+    assert.deepEqual(parseBlastDeviceKey(blastDeviceKey(pair)), pair);
+    for (const junk of ['', 'dev-1', '[]', '["conn-a"]', '["conn-a",""]', '[1,"dev-1"]', 'null']) {
+      assert.equal(parseBlastDeviceKey(junk), null, junk);
+    }
+  });
+
+  it('names the connection for the picker: name, else id, else nothing', () => {
+    assert.equal(
+      blastDeviceConnectionLabel({connection_id: 'conn-a', connection_name: 'Gateway A'}),
+      'Gateway A',
+    );
+    assert.equal(blastDeviceConnectionLabel({connection_id: 'conn-a'}), 'conn-a');
+    assert.equal(blastDeviceConnectionLabel({}), '');
+    assert.equal(blastDeviceConnectionLabel({connection_id: null, connection_name: null}), '');
+  });
+
+  it('wires the picker to the pair and shows the connection', () => {
+    const form = read('src/features/blast/blast-create-form.tsx');
+    assert.match(form, /blastDevicePair\(device\)/);
+    assert.match(form, /key=\{blastDeviceKey\(pair\)\} value=\{blastDeviceKey\(pair\)\}/);
+    assert.match(form, /parseBlastDeviceKey\(e\.target\.value\)/);
+    assert.match(form, /t\.blast\.deviceConnection\(connection\)/);
+    // No bare-device option value/key left in the picker.
+    assert.doesNotMatch(form, /key=\{device\.id\} value=\{device\.id\}/);
+    // Usage + campaign rows distinguish the pair too.
+    const section = read('src/features/blast/platform-blast-section.tsx');
+    assert.match(section, /deviceTitle\(usage\.connection_id, usage\.device_id\)/);
+    const campaigns = read('src/features/blast/blast-campaigns-panel.tsx');
+    assert.match(campaigns, /campaign\.connection_id/);
+  });
+
+  it('labels the connection in both languages', async () => {
+    const en = await loadEnglishTranslations();
+    assert.match(arabicTranslations.blast.deviceConnection('بوابة أ'), /الاتصال: بوابة أ/);
+    assert.match(en.blast.deviceConnection('Gateway A'), /Connection: Gateway A/);
+  });
+});
+
+describe('blast PREVIEW_STALE (server proof rejected)', () => {
+  it('recognizes only the PREVIEW_STALE code', () => {
+    assert.equal(isPreviewStaleError({status: 409, code: 'PREVIEW_STALE', message: 'x'}), true);
+    assert.equal(isPreviewStaleError({code: 'VALIDATION_ERROR'}), false);
+    assert.equal(isPreviewStaleError(new Error('PREVIEW_STALE')), false);
+    assert.equal(isPreviewStaleError(null), false);
+    assert.equal(isPreviewStaleError('PREVIEW_STALE'), false);
+  });
+
+  it('localizes PREVIEW_STALE clearly in both languages', async () => {
+    const en = await loadEnglishTranslations();
+    assert.match(arabicTranslations.errors.PREVIEW_STALE, /معاينة جديدة/);
+    assert.match(en.errors.PREVIEW_STALE, /preview again/);
+    assert.match(arabicTranslations.blast.previewServerStale, /معاينة جديدة/);
+    assert.match(en.blast.previewServerStale, /preview again/);
+    assert.ok(arabicTranslations.blast.previewProofMissing);
+    assert.ok(en.blast.previewProofMissing);
+    // The code is in the enumerated catalogue, so the http layer
+    // localizes it instead of falling back to the generic message.
+    assert.match(read('src/lib/error-codes.ts'), /'PREVIEW_STALE'/);
+  });
+
+  it('keeps the round-3 contract field names', () => {
+    const contract = read('src/api/contracts/blast.ts');
+    for (const field of [
+      'preview_token: string',
+      'draft_hash: string',
+      'connection_id: string',
+      'connection_id?: string',
+      'connection_name?: string',
+      'interval_seconds: number',
+      'scheduled_at: string | null',
+    ]) {
+      assert.ok(contract.includes(field), field);
+    }
+  });
+
+  it('reads preview proof and pair usage from inside results', () => {
+    const preview = unwrapApiResults<BlastPreview>({
+      code: 'SUCCESS',
+      results: {
+        preview_token: 'tok-9',
+        draft_hash: 'srv-9',
+        total_rows: 3,
+        valid_count: 2,
+        excluded_count: 1,
+        excluded: [{row: 4, phone: '2010', reason: 'missing_opt_in'}],
+        sample: [{phone: '2011', rendered: 'Hi'}],
+      },
+    });
+    assert.equal(preview.preview_token, 'tok-9');
+    assert.equal(preview.draft_hash, 'srv-9');
+    assert.equal(preview.excluded.length, 1);
+
+    const status = unwrapApiResults<BlastStatus>({
+      code: 'SUCCESS',
+      results: {
+        enabled: true,
+        gate_locked: false,
+        caps: {daily_per_device: 50, daily_tenant: 200, max_recipients_per_campaign: 100},
+        usage_today: {
+          tenant: 9,
+          per_device: [
+            {connection_id: 'conn-a', device_id: 'dev-1', used: 4},
+            {connection_id: 'conn-b', device_id: 'dev-1', used: 5},
+          ],
+        },
+        min_interval_seconds: 30,
+        max_interval_seconds: 3600,
+      },
+    });
+    // Same device, two gateways: two usage rows, kept apart.
+    assert.equal(status.usage_today.per_device.length, 2);
+    assert.deepEqual(
+      status.usage_today.per_device.map((row) => row.connection_id),
+      ['conn-a', 'conn-b'],
+    );
   });
 });

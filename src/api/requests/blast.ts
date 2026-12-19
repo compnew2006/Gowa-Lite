@@ -16,12 +16,18 @@ import type {
 // call goes to /api/admin/blast/* (http baseURL is /api) with an
 // explicit tenant_id query parameter naming the tenant the
 // super-admin selected — there is no tenant Blast endpoint and no
-// implicit tenant. Payload and response shapes are the original
-// contract unchanged, inside the usual {code, results} envelope
-// (server #260): lists arrive as
+// implicit tenant. Payload and response shapes are the contract
+// in contracts/blast.ts, inside the usual {code, results}
+// envelope (server #260): lists arrive as
 // {results: {data, total, limit, offset}} and status carries
 // gate_locked inside results — results() unwraps exactly that.
-// Errors arrive as {code, message} and surface via toApiError.
+// Preview/create carry the sender pair (connection_id +
+// device_id); preview also carries interval_seconds +
+// scheduled_at (the proof binds pace + schedule), answers
+// preview_token + draft_hash, and create sends preview_token
+// back (round 3). Errors arrive as
+// {code, message} and surface via toApiError — PREVIEW_STALE
+// included.
 
 const enc = encodeURIComponent;
 
