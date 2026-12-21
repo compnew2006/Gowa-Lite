@@ -367,6 +367,7 @@ export const MessageBubble = memo(function MessageBubble({
   selectMode = false,
   isSelected = false,
   onToggleSelect,
+  showAgentName = true,
 }: {
   message: MessageInfo;
   quoted: MessageInfo | null | undefined;
@@ -374,6 +375,10 @@ export const MessageBubble = memo(function MessageBubble({
   connectionId?: string;
   isDeviceReady: boolean;
   canReactAndReply?: boolean;
+  // False when the saved agent-name policy is off/customer: hides
+  // a label still riding in a cached payload until the history
+  // refetch lands. Undefined/true trusts the server payload.
+  showAgentName?: boolean;
   isReactionPickerOpen: boolean;
   onToggleReactionPicker: (messageId: string) => void;
   onCloseReactionPicker: () => void;
@@ -468,7 +473,7 @@ export const MessageBubble = memo(function MessageBubble({
             isSelectable && isSelected && 'ring-2 ring-primary/80 ring-offset-1 ring-offset-background',
           )}
         >
-          {isOut && message.agent_display_name && (
+          {isOut && showAgentName && message.agent_display_name && (
             <p className="mb-1 text-start text-[11px] font-semibold text-primary/80">
               <bdi>{message.agent_display_name}</bdi>
             </p>

@@ -7,6 +7,7 @@ import {getAgentNameSettings, saveAgentNameSettings} from '@/api/client';
 import type {AgentNameFormat, AgentNameMode} from '@/api/types';
 
 import {Button} from '@/components/ui/button';
+import {messageQueryKeys} from '@/features/chat/message-query-keys';
 import {Switch} from '@/components/ui/switch';
 import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
@@ -40,13 +41,21 @@ export function AgentNameForm({canWrite}: {canWrite: boolean}) {
 
   const saveMutation = useMutation({
     mutationFn: () => saveAgentNameSettings({mode, format, allow_skip: allowSkip}),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       toastWithView(t.settings.agentNameSavedToast, {
         label: t.scheduled.viewAction,
         to: '/settings/inbox',
         navigate,
       });
+      // Publish the saved policy to the shared settings query at
+      // once (composer preview + bubble label gate read it), and
+      // invalidate every cached message history: the internal
+      // label rides inside the messages payload, so without this
+      // an open chat keeps showing the old label (or keeps hiding
+      // the new one) until the cache goes stale or a reload.
+      queryClient.setQueryData(['agent-name-settings'], saved);
       void queryClient.invalidateQueries({queryKey: ['agent-name-settings']});
+      void queryClient.invalidateQueries({queryKey: messageQueryKeys.all});
     },
     onError: (err) => toast.error(toApiError(err).message),
   });

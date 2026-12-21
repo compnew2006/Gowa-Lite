@@ -4,9 +4,12 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 import React, {act, createElement as el, useRef, useState} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {MemoryRouter} from 'react-router-dom';
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import type {MessageInfo} from '../src/api/types.ts';
+import {QueryClient, QueryClientProvider, useQuery} from '@tanstack/react-query';
+import type {AxiosResponse, InternalAxiosRequestConfig} from 'axios';
+import type {AgentNameMode, MessageInfo} from '../src/api/types.ts';
 import {MessageBubble} from '../src/features/chat/message-bubble.tsx';
+import {messageQueryKeys} from '../src/features/chat/message-query-keys.ts';
+import {http} from '../src/lib/http.ts';
 import {MessageComposer} from '../src/features/chat/message-composer.tsx';
 import {mediaPressScope, textPressScope} from '../src/features/chat/send-press-keys.ts';
 import {AgentNameForm} from '../src/features/settings/agent-name-form.tsx';
@@ -244,6 +247,157 @@ describe('agent name with the message', () => {
     } as never);
     assert.ok(extracted, 'frame extracts');
     assert.equal(extracted.message.agent_display_name, 'سارة');
+  });
+
+  it('saving the policy refreshes open chats at once, no reload', async () => {
+    // Regression (Instinct retest on Wasla d79b1545): after saving
+    // Off and returning to an open chat, the old internal label
+    // stayed on the bubble until a reload — the save invalidated
+    // only ['agent-name-settings'], while the label rides inside
+    // the cached messages payload (15s staleTime), which nothing
+    // invalidated. The save must publish the new policy to the
+    // shared settings query and invalidate every cached history.
+    const client = makeClient();
+    let serverMode: AgentNameMode = 'internal';
+    let historyFetches = 0;
+    const originalAdapter = http.defaults.adapter;
+    http.defaults.adapter = (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
+      if (config.method === 'put') {
+        serverMode = (JSON.parse(String(config.data)) as {mode: AgentNameMode}).mode;
+      }
+      return Promise.resolve({
+        data: {
+          code: 'SUCCESS',
+          message: 'ok',
+          results: {mode: serverMode, format: 'prefix', allow_skip: true, display_name: 'أحمد'},
+        },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      });
+    };
+    try {
+      client.setQueryData(['agent-name-settings'], {
+        mode: 'internal',
+        format: 'prefix',
+        allow_skip: true,
+        display_name: 'أحمد',
+      });
+      const jid = '966500000000@s.whatsapp.net';
+      function OpenChatProbe() {
+        const history = useQuery({
+          queryKey: messageQueryKeys.history('', 'device-1', jid),
+          queryFn: async () => {
+            historyFetches += 1;
+            return {
+              pages: [
+                {
+                  data: [
+                    {
+                      id: 'm1',
+                      content: 'السلام عليكم',
+                      ...(serverMode === 'internal' ? {agent_display_name: 'أحمد'} : {}),
+                    },
+                  ],
+                },
+              ],
+              pageParams: [0],
+            };
+          },
+        });
+        const label = history.data?.pages[0]?.data[0]?.agent_display_name;
+        return el('p', {'data-testid': 'open-chat-label'}, label ?? 'no-label');
+      }
+      await render(
+        el('div', null, el(AgentNameForm, {canWrite: true}), el(OpenChatProbe)),
+        client,
+      );
+      assert.equal(
+        document.querySelector('[data-testid="open-chat-label"]')?.textContent,
+        'أحمد',
+        'internal label visible before the save',
+      );
+      const fetchesBeforeSave = historyFetches;
+
+      const off = document.querySelector<HTMLInputElement>(
+        'input[name="agent_name_mode"][value="off"]',
+      );
+      assert.ok(off, 'off radio renders');
+      act(() => {
+        off.click();
+      });
+      const form = document.querySelector('form');
+      assert.ok(form, 'settings form renders');
+      await act(async () => {
+        form.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+
+      assert.equal(serverMode, 'off');
+      assert.equal(
+        (client.getQueryData(['agent-name-settings']) as {mode: string}).mode,
+        'off',
+        'shared settings query carries the saved policy at once',
+      );
+      assert.ok(
+        historyFetches > fetchesBeforeSave,
+        'cached message history is invalidated and refetched after the save',
+      );
+      assert.equal(
+        document.querySelector('[data-testid="open-chat-label"]')?.textContent,
+        'no-label',
+        'label disappears from the open chat without a reload',
+      );
+    } finally {
+      // Unmount + clear so the mutation/query gc timers do not hold
+      // the test process open.
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+        root = null;
+      }
+      client.clear();
+      http.defaults.adapter = originalAdapter;
+    }
+  });
+
+  it('bubble hides a stale label when the policy no longer shows it', async () => {
+    const client = makeClient();
+    const message: MessageInfo = {
+      id: 'm1',
+      chat_jid: '966500000000@s.whatsapp.net',
+      sender_jid: '966500000000@s.whatsapp.net',
+      agent_display_name: 'أحمد',
+      content: 'السلام عليكم',
+      timestamp: '2026-12-21T00:00:00.000Z',
+      is_from_me: true,
+      media_type: '',
+      filename: '',
+      url: '',
+      file_length: 0,
+    };
+    await render(
+      el(MessageBubble, {
+        message,
+        quoted: null,
+        deviceId: 'device-1',
+        isDeviceReady: true,
+        showAgentName: false,
+        isReactionPickerOpen: false,
+        onToggleReactionPicker: () => {},
+        onCloseReactionPicker: () => {},
+        onReact: () => {},
+        onReply: () => {},
+        onForward: () => {},
+        onRevoke: () => {},
+        onJumpToMessage: () => {},
+      }),
+      client,
+    );
+    assert.ok(!bodyText().includes('أحمد'), 'stale label hidden in off/customer mode');
+    assert.ok(bodyText().includes('السلام عليكم'), bodyText());
   });
 
   it('press identity binds the skip choice', () => {

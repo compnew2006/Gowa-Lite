@@ -183,9 +183,11 @@ export function MessageView({
     staleTime: 30_000,
   });
 
-  // Agent-name policy + own display name for the composer preview;
-  // same query key as the settings card, so saving there refreshes
-  // the preview. Readable by any chat reader (server gate).
+  // Agent-name policy + own display name for the composer preview
+  // and the bubble label gate; same query key as the settings
+  // card, so saving there refreshes both at once (the save also
+  // invalidates cached histories). Readable by any chat reader
+  // (server gate).
   const agentNameQuery = useQuery({
     queryKey: ['agent-name-settings'],
     queryFn: getAgentNameSettings,
@@ -528,6 +530,9 @@ export function MessageView({
               mediaBatch={mediaBatch}
               scheduleActions={scheduleActions}
               canManageSchedules={canManageSchedules}
+              showAgentName={
+                agentNameQuery.data ? agentNameQuery.data.mode === 'internal' : undefined
+              }
               />
             </>
           )}
