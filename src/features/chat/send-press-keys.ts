@@ -39,8 +39,12 @@ export function textPressScope(
   chatJid: string,
   text: string,
   replyMessageId?: string,
+  skipAgentSignature?: boolean,
 ): string {
-  return scopeOf(['text', connectionId, deviceId, chatJid, text, replyMessageId ?? null]);
+  return scopeOf([
+    'text', connectionId, deviceId, chatJid, text, replyMessageId ?? null,
+    skipAgentSignature ? 'skip-signature' : null,
+  ]);
 }
 
 /** Identity of a media draft: the file's stable fields + caption. */
@@ -50,8 +54,12 @@ export function mediaPressScope(
   chatJid: string,
   file: {name: string; size: number; lastModified: number},
   caption?: string,
+  skipAgentSignature?: boolean,
 ): string {
-  return scopeOf(['media', connectionId, deviceId, chatJid, file.name, file.size, file.lastModified, caption ?? '']);
+  return scopeOf([
+    'media', connectionId, deviceId, chatJid, file.name, file.size, file.lastModified,
+    caption ?? '', skipAgentSignature ? 'skip-signature' : null,
+  ]);
 }
 
 /** Identity of a forward draft: source message + target. */

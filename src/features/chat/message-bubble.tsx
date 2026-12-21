@@ -468,6 +468,11 @@ export const MessageBubble = memo(function MessageBubble({
             isSelectable && isSelected && 'ring-2 ring-primary/80 ring-offset-1 ring-offset-background',
           )}
         >
+          {isOut && message.agent_display_name && (
+            <p className="mb-1 text-start text-[11px] font-semibold text-primary/80">
+              <bdi>{message.agent_display_name}</bdi>
+            </p>
+          )}
           {!isOut && message.chat_jid.endsWith('@g.us') && (
             <p className="mb-1 text-start text-xs font-medium text-primary">
               {isPhoneLikeDisplayName(senderDisplayName(message)) ? (

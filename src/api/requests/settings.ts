@@ -5,7 +5,7 @@ import type {
   GowaConnectionPatch,
   GowaProbeResult,
 } from '@/api/contracts/accounts';
-import type {InboxPolicy} from '@/api/contracts/workflow';
+import type {AgentNameSettings, InboxPolicy} from '@/api/contracts/workflow';
 
 // Stage 6 (multi-gateway): the gateway registry replaces the legacy
 // single-gateway settings form. The legacy /settings/gowa endpoints stay
@@ -68,6 +68,16 @@ export function getInboxPolicy(): Promise<InboxPolicy> {
 
 export function saveInboxPolicy(payload: Partial<InboxPolicy>): Promise<InboxPolicy> {
   return results(http.put('/settings/inbox-policy', payload));
+}
+
+export function getAgentNameSettings(): Promise<AgentNameSettings> {
+  return results(http.get('/settings/agent-name'));
+}
+
+export function saveAgentNameSettings(
+  payload: Partial<Pick<AgentNameSettings, 'mode' | 'format' | 'allow_skip'>>,
+): Promise<AgentNameSettings> {
+  return results(http.put('/settings/agent-name', payload));
 }
 
 // Accounts / Devices

@@ -13,6 +13,7 @@ import {Loader2, Paperclip} from 'lucide-react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   getChatLifecycle,
+  getAgentNameSettings,
   getInboxPolicy,
   listUnifiedChatNotes,
   listUnifiedChatSchedules,
@@ -136,6 +137,11 @@ export function MessageView({
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [revokingMessage, setRevokingMessage] = useState<MessageInfo | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<MessageInfo | null>(null);
+  // One-message agent-signature skip (customer mode only). Reset
+  // on chat switch and on a CONFIRMED send; kept after `unknown`
+  // so a repress replays the identical press (same idempotency
+  // scope), never a second send.
+  const [skipAgentSignature, setSkipAgentSignature] = useState(false);
 
   useEffect(() => {
     setSearchOpen(false);
@@ -150,6 +156,7 @@ export function MessageView({
     setAssignDialogOpen(false);
     setRevokingMessage(null);
     setForwardingMessage(null);
+    setSkipAgentSignature(false);
   }, [chat.connection_id, chat.device_id, chat.jid]);
 
   const lowerJid = chat.jid.toLowerCase();
@@ -173,6 +180,16 @@ export function MessageView({
     queryKey: ['inbox-policy'],
     queryFn: getInboxPolicy,
     enabled: isLifecycleSupported,
+    staleTime: 30_000,
+  });
+
+  // Agent-name policy + own display name for the composer preview;
+  // same query key as the settings card, so saving there refreshes
+  // the preview. Readable by any chat reader (server gate).
+  const agentNameQuery = useQuery({
+    queryKey: ['agent-name-settings'],
+    queryFn: getAgentNameSettings,
+    enabled: canWriteChats,
     staleTime: 30_000,
   });
 
@@ -312,8 +329,9 @@ export function MessageView({
     chat,
     isDeviceReady,
     invalidateLifecycleScope,
-    onSent: (hasAttachment) => {
+    onSent: (hasAttachment, confirmed) => {
       if (hasAttachment) setAttachment(null);
+      if (confirmed) setSkipAgentSignature(false);
       if (sendingDraftKeyRef.current && sendingDraftKeyRef.current !== draftKey) {
         setComposerDraft(sendingDraftKeyRef.current, '');
       } else {
@@ -338,11 +356,11 @@ export function MessageView({
     sendingDraftKeyRef.current = draftKey;
     if (attachment) {
       // Review fix 1 — sendMedia mints one idempotency key per press.
-      sendMedia(attachment, trimmed || undefined);
+      sendMedia(attachment, trimmed || undefined, skipAgentSignature);
       return;
     }
     if (!trimmed) return;
-    sendText(trimmed, replyingTo?.id);
+    sendText(trimmed, replyingTo?.id, skipAgentSignature);
   };
 
   const {isDragOver, resetDragState, handleDragEnter, handleDragOver, handleDragLeave, handleDrop} =
@@ -561,6 +579,9 @@ export function MessageView({
           onCancelReply={() => setReplyingTo(null)}
           onOpenSchedule={() => setScheduleDialogOpen(true)}
           onSubmit={handleSend}
+          agentNameSettings={agentNameQuery.data}
+          skipAgentSignature={skipAgentSignature}
+          onSkipAgentSignatureChange={setSkipAgentSignature}
         />
       </div>
 
