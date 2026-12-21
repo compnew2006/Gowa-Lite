@@ -32,7 +32,7 @@ export function useMessageActions({
   chat: UnifiedChat;
   isDeviceReady: boolean;
   invalidateLifecycleScope: () => void;
-  onSent: (hasAttachment: boolean) => void;
+  onSent: (hasAttachment: boolean, confirmed: boolean) => void;
   onRevoked: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -64,9 +64,10 @@ export function useMessageActions({
   };
 
   const sendMutation = useMutation({
-    mutationFn: ({text, replyMessageId, idempotencyKey}: {
+    mutationFn: ({text, replyMessageId, idempotencyKey, skipAgentSignature}: {
       text: string;
       replyMessageId?: string;
+      skipAgentSignature?: boolean;
       // Review fix 1 — the press's key, generated once per press by
       // sendText below (never here: a retry re-invokes this function
       // and must reuse the same key).
@@ -75,7 +76,7 @@ export function useMessageActions({
       // this press's retained key even if the chat changed meanwhile.
       scope: string;
     }) =>
-      sendUnifiedTextMessage(chat.device_id, chat.jid, text, replyMessageId, {idempotencyKey}),
+      sendUnifiedTextMessage(chat.device_id, chat.jid, text, replyMessageId, {idempotencyKey, skipAgentSignature}),
     onSuccess: (result, variables) => {
       // Review fix 1 — 'unknown' is not success and not failure: the
       // timed-out send may or may not have gone out. Clear the draft
@@ -95,23 +96,27 @@ export function useMessageActions({
         // again later is a new send, not a replay of this message_id.
         releasePressKey(variables.scope);
       }
-      onSent(false);
+      // confirmed=false on `unknown`: the caller keeps one-message
+      // choices (agent-signature skip) so a repress replays the
+      // exact same press instead of minting a new key.
+      onSent(false, result?.status !== 'unknown');
       invalidateLifecycleScope();
     },
     onError: handleSendError,
   });
 
   const sendMediaMutation = useMutation({
-    mutationFn: ({file, caption, idempotencyKey}: {
+    mutationFn: ({file, caption, idempotencyKey, skipAgentSignature}: {
       file: File;
       caption?: string;
+      skipAgentSignature?: boolean;
       // Review fix 1/3 — the press's key, generated once per press by
       // sendMedia below.
       idempotencyKey: string;
       // F-NEW-1 — the draft's scope, as for the text send.
       scope: string;
     }) =>
-      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption, idempotencyKey}),
+      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption, idempotencyKey, skipAgentSignature}),
     onSuccess: (result, variables) => {
       if (result?.status === 'unknown') {
         toastWithView(t.chats.sendStatusUnknown, {
@@ -123,7 +128,7 @@ export function useMessageActions({
       } else {
         releasePressKey(variables.scope);
       }
-      onSent(true);
+      onSent(true, result?.status !== 'unknown');
       invalidateLifecycleScope();
     },
     onError: handleSendError,
@@ -137,17 +142,25 @@ export function useMessageActions({
   // releases its key (in onSuccess), so the same text sent again
   // later is a genuinely new send.
   const sendText = useCallback(
-    (text: string, replyMessageId?: string) => {
-      const scope = textPressScope(chat.connection_id ?? '', chat.device_id, chat.jid, text, replyMessageId);
-      sendMutation.mutate({text, replyMessageId, idempotencyKey: getPressKey(scope), scope});
+    (text: string, replyMessageId?: string, skipAgentSignature?: boolean) => {
+      const scope = textPressScope(
+        chat.connection_id ?? '', chat.device_id, chat.jid, text, replyMessageId, skipAgentSignature,
+      );
+      sendMutation.mutate({
+        text, replyMessageId, skipAgentSignature, idempotencyKey: getPressKey(scope), scope,
+      });
     },
     [chat.connection_id, chat.device_id, chat.jid, sendMutation],
   );
 
   const sendMedia = useCallback(
-    (file: File, caption?: string) => {
-      const scope = mediaPressScope(chat.connection_id ?? '', chat.device_id, chat.jid, file, caption);
-      sendMediaMutation.mutate({file, caption, idempotencyKey: getPressKey(scope), scope});
+    (file: File, caption?: string, skipAgentSignature?: boolean) => {
+      const scope = mediaPressScope(
+        chat.connection_id ?? '', chat.device_id, chat.jid, file, caption, skipAgentSignature,
+      );
+      sendMediaMutation.mutate({
+        file, caption, skipAgentSignature, idempotencyKey: getPressKey(scope), scope,
+      });
     },
     [chat.connection_id, chat.device_id, chat.jid, sendMediaMutation],
   );

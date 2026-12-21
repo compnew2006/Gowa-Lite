@@ -98,13 +98,14 @@ export function sendUnifiedTextMessage(
   // (useMessageActions) so a retry of the same press reuses the same
   // key. Never generated here per call: that would mint a fresh key on
   // every retry and defeat the dedup.
-  options?: {idempotencyKey?: string},
+  options?: {idempotencyKey?: string; skipAgentSignature?: boolean},
 ): Promise<{message_id: string; status: string}> {
   return results(
     http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/send`, {
       message,
       ...(replyMessageId ? {reply_message_id: replyMessageId} : {}),
       ...(options?.idempotencyKey ? {idempotency_key: options.idempotencyKey} : {}),
+      ...(options?.skipAgentSignature ? {skip_agent_signature: true} : {}),
     }),
   );
 }
@@ -112,7 +113,7 @@ export function sendUnifiedTextMessage(
 export async function sendUnifiedMediaMessage(
   deviceId: string,
   chatJid: string,
-  payload: {file: File; caption?: string; idempotencyKey?: string},
+  payload: {file: File; caption?: string; idempotencyKey?: string; skipAgentSignature?: boolean},
 ): Promise<{message_id: string; status: string}> {
   // Multipart upload: the File goes straight into FormData (field `file`) so
   // the browser streams it without copying the whole file into an
@@ -127,6 +128,9 @@ export async function sendUnifiedMediaMessage(
   // field (multipart bodies have no JSON body for the server to read).
   if (payload.idempotencyKey) {
     form.append('idempotency_key', payload.idempotencyKey);
+  }
+  if (payload.skipAgentSignature) {
+    form.append('skip_agent_signature', 'true');
   }
   return results(
     http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/send-media`, form, {

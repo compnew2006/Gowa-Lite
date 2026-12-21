@@ -267,6 +267,10 @@ export function extractWsIncomingMessage(
     sender_jid: firstNonEmptyString(source.sender_jid, source.from, resultObj?.from),
     sender_display_name:
       firstNonEmptyString(source.sender_display_name, source.pushname) || undefined,
+    // Internal agent label rides the live frame in internal mode.
+    ...(firstNonEmptyString(source.agent_display_name)
+      ? {agent_display_name: firstNonEmptyString(source.agent_display_name)}
+      : {}),
     content: typeof source.content === 'string' ? source.content : '',
     timestamp: firstNonEmptyString(source.timestamp) || new Date().toISOString(),
     is_from_me: Boolean(source.is_from_me ?? source.from_me),

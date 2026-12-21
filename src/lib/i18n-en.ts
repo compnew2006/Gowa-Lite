@@ -633,6 +633,11 @@ const en: AppTranslations = {
       'Workspace policy requires claiming this conversation before sending a reply.',
     composerAutoReopenHint:
       'Note: Sending a message will automatically reopen and assign this chat to you.',
+    agentSignaturePreviewLabel: 'The customer will see your name like this:',
+    agentSignaturePreviewNote:
+      'The name shows on the first message after the customer replies, when the agent changes, or after 30 minutes of silence — never repeated on consecutive messages.',
+    agentSignatureSkip: 'Send without signature',
+    agentSignatureSkippedNote: 'This message will reach the customer without your name.',
     timelineEvents: {
       claimed: (actor: string) => `${actor} claimed the conversation`,
       auto_claimed: (actor: string) => `Auto-claimed by ${actor} on reply`,
@@ -1121,6 +1126,29 @@ const en: AppTranslations = {
     // overwrite it with defaults — the error state keeps save disabled.
     policyLoadError: 'Could not load the inbox policy.',
     policySavedToast: 'Inbox lifecycle policy saved',
+    agentNameTitle: 'Agent name with the message',
+    agentNameSubtitle:
+      'Who sent each manual message is always recorded; this setting only controls where the name shows. Only the tenant admin can change it.',
+    agentNameModeLabel: 'Where does the agent name show?',
+    agentNameOffTitle: 'Off — the name never shows',
+    agentNameOffDesc: 'The customer receives the message only, and no agent name shows on our bubble.',
+    agentNameInternalTitle: 'Internal only (the basic mode)',
+    agentNameInternalDesc:
+      'We see the agent name on the message bubble; the customer receives the message only, with no name.',
+    agentNameCustomerTitle: 'Visible to the customer',
+    agentNameCustomerDesc:
+      'The customer receives the name inside the message itself. It shows on the first message after the customer replies, when the agent changes, or after 30 minutes of silence — never repeated on consecutive messages from the same agent.',
+    agentNameFormatLabel: 'Name format for the customer',
+    agentNamePrefixTitle: 'Before the message',
+    agentNamePrefixDesc: 'Example: “*Ahmed:* Hello”',
+    agentNameSuffixTitle: 'Signature after the message',
+    agentNameSuffixDesc: 'Example: “Hello” then a line “— Ahmed”',
+    agentNameAllowSkipTitle: 'Allow sending one message without the signature',
+    agentNameAllowSkipDesc:
+      'Agents get a composer option to send just this message with no name visible to the customer.',
+    agentNameSaveBtn: 'Save agent-name setting',
+    agentNameLoadError: 'Could not load the agent-name setting.',
+    agentNameSavedToast: 'Agent-name setting saved',
     cannedResponsesTitle: 'Canned responses',
     cannedResponsesSubtitle: 'Shared replies for the whole team, shown in the composer; admins manage them.',
     cannedResponseTitleLabel: 'Response title',

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {toast} from 'sonner';
-import type {CannedResponse, MessageInfo} from '@/api/types';
+import type {AgentNameSettings, CannedResponse, MessageInfo} from '@/api/types';
 import {Button} from '@/components/ui/button';
 import {isPhoneLikeDisplayName, senderDisplayName} from '@/features/chat/display-name';
 import {CannedResponsesPicker} from '@/features/chat/canned-responses-picker';
@@ -97,6 +97,9 @@ export function MessageComposer({
   onCancelReply,
   onOpenSchedule,
   onSubmit,
+  agentNameSettings,
+  skipAgentSignature = false,
+  onSkipAgentSignatureChange,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   deviceDisplayName: string;
@@ -120,6 +123,12 @@ export function MessageComposer({
   onCancelReply: () => void;
   onOpenSchedule: () => void;
   onSubmit: (event: FormEvent) => void;
+  // Agent name with the message: in customer mode the composer
+  // previews the signed text and offers the one-message skip when
+  // the tenant policy allows it.
+  agentNameSettings?: AgentNameSettings;
+  skipAgentSignature?: boolean;
+  onSkipAgentSignatureChange?: (skip: boolean) => void;
 }) {
   const {lang, t} = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -315,6 +324,20 @@ export function MessageComposer({
   const isVideoAttachment = Boolean(attachment?.type.startsWith('video/'));
   const canSend =
     canWrite && isDeviceReady && !isSending && (Boolean(draft.trim()) || Boolean(attachment));
+  // Customer-visible signature preview. The server is the dedup
+  // authority (first message after a customer reply / agent
+  // change / 30-minute silence), so the bar shows the signed form
+  // plus the rule instead of promising this exact message signs.
+  const agentDisplayName = agentNameSettings?.display_name?.trim() ?? '';
+  const showSignatureBar =
+    canWrite &&
+    agentNameSettings?.mode === 'customer' &&
+    agentDisplayName !== '' &&
+    draft.trim() !== '';
+  const signedPreview =
+    agentNameSettings?.format === 'suffix'
+      ? `${draft.trim()}\n— ${agentDisplayName}`
+      : `*${agentDisplayName}:* ${draft.trim()}`;
   const replySender = replyingTo
     ? replyingTo.is_from_me
       ? t.you
@@ -334,6 +357,43 @@ export function MessageComposer({
         <div className="mx-auto mb-2 flex max-w-4xl items-center gap-2 rounded-xl border border-destructive/30 bg-card/95 px-3 py-2 text-xs text-destructive">
           <AlertTriangle className="size-4 shrink-0" />
           <span>{t.chats.offlineSendBanner(deviceDisplayName)}</span>
+        </div>
+      )}
+
+      {showSignatureBar && (
+        <div
+          data-testid="agent-signature-preview"
+          className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xs"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold text-muted-foreground">
+              {skipAgentSignature
+                ? t.chats.agentSignatureSkippedNote
+                : t.chats.agentSignaturePreviewLabel}
+            </p>
+            <p className="truncate text-xs text-foreground">
+              <bdi>{skipAgentSignature ? draft.trim() : signedPreview}</bdi>
+            </p>
+            {!skipAgentSignature && (
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                {t.chats.agentSignaturePreviewNote}
+              </p>
+            )}
+          </div>
+          {agentNameSettings?.allow_skip && onSkipAgentSignatureChange && (
+            <button
+              type="button"
+              aria-pressed={skipAgentSignature}
+              onClick={() => onSkipAgentSignatureChange(!skipAgentSignature)}
+              className={`shrink-0 cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                skipAgentSignature
+                  ? 'border-primary/60 bg-accent/60 text-foreground'
+                  : 'border-border text-muted-foreground hover:bg-muted/40'
+              }`}
+            >
+              {t.chats.agentSignatureSkip}
+            </button>
+          )}
         </div>
       )}
 

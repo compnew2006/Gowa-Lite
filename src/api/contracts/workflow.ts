@@ -8,6 +8,20 @@ export interface InboxPolicy {
   closed_reply_policy: ClosedReplyPolicy;
 }
 
+// Agent name with the message (owner order 2026-12-21): off hides
+// the name everywhere, internal shows it only on our bubble,
+// customer signs the text the customer actually receives.
+export type AgentNameMode = 'off' | 'internal' | 'customer';
+export type AgentNameFormat = 'prefix' | 'suffix';
+
+export interface AgentNameSettings {
+  mode: AgentNameMode;
+  format: AgentNameFormat;
+  allow_skip: boolean;
+  // The caller's own display name, for the composer preview.
+  display_name?: string;
+}
+
 export interface AccountCloseRatings {
   enabled: boolean;
   mode?: 'text' | 'poll';

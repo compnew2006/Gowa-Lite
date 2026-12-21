@@ -124,6 +124,10 @@ export interface MessageInfo {
   chat_jid: string;
   sender_jid: string;
   sender_display_name?: string;
+  // Internal agent label (agent-name feature): present only in
+  // internal mode on a manual outgoing message. In customer mode
+  // the name is already inside content; off mode withholds it.
+  agent_display_name?: string;
   content: string;
   timestamp: string;
   is_from_me: boolean;

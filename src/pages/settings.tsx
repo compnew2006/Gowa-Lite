@@ -7,6 +7,7 @@ import {Label} from '@/components/ui/label';
 import {AccountBusinessHoursPanel} from '@/features/accounts/account-business-hours-panel';
 import {CannedResponsesForm} from '@/features/settings/canned-responses-form';
 import {GowaConnectionsManager} from '@/features/settings/gowa-connections-manager';
+import {AgentNameForm} from '@/features/settings/agent-name-form';
 import {InboxPolicyForm} from '@/features/settings/inbox-policy-form';
 import {useI18n} from '@/lib/i18n';
 import {hasUserPermission, useAuthStore} from '@/stores/auth';
@@ -40,7 +41,12 @@ export default function SettingsPage({section = 'servers'}: {section?: SettingsS
 
       {section === 'servers' && <GowaConnectionsManager canWrite={canWrite} />}
       {section === 'canned' && <CannedResponsesForm canWrite={canWrite} />}
-      {section === 'inbox' && <InboxPolicyForm canWrite={canWrite} />}
+      {section === 'inbox' && (
+        <>
+          <InboxPolicyForm canWrite={canWrite} />
+          <AgentNameForm canWrite={canWrite} />
+        </>
+      )}
       {section === 'business-hours' && <BusinessHoursSection />}
     </div>
   );

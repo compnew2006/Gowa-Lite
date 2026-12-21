@@ -653,6 +653,11 @@ const ar = {
       'تتطلب سياسة العمل استلام المحادثة أولًا قبل إرسال الرد.',
     composerAutoReopenHint:
       'ملاحظة: إرسال رد سيعيد فتح هذه المحادثة وتعيينها لك تلقائيًا.',
+    agentSignaturePreviewLabel: 'سيصل العميل باسمك هكذا:',
+    agentSignaturePreviewNote:
+      'يظهر الاسم في أول رسالة بعد رد العميل أو عند تبدّل الوكيل أو بعد سكون 30 دقيقة، ولا يتكرر في الرسائل المتتالية.',
+    agentSignatureSkip: 'إرسال بلا توقيع',
+    agentSignatureSkippedNote: 'هذه الرسالة ستصل العميل من غير اسمك.',
     timelineEvents: {
       claimed: (actor: string) => `استلم ${actor} المحادثة`,
       auto_claimed: (actor: string) => `تم استلام المحادثة تلقائيًا بواسطة ${actor} عند الرد`,
@@ -1141,6 +1146,29 @@ const ar = {
     // overwrite it with defaults — the error state keeps save disabled.
     policyLoadError: 'تعذّر تحميل سياسة الصندوق.',
     policySavedToast: 'تم حفظ سياسة الصندوق ودورة الحياة',
+    agentNameTitle: 'اسم الوكيل مع الرسالة',
+    agentNameSubtitle:
+      'يُسجَّل من أرسل كل رسالة يدوية دائمًا، والإعداد هنا يتحكم فقط في ظهور الاسم. يغيّره مدير المستأجر فقط.',
+    agentNameModeLabel: 'أين يظهر اسم الوكيل؟',
+    agentNameOffTitle: 'مقفول — لا يظهر الاسم',
+    agentNameOffDesc: 'العميل تصله الرسالة فقط، ولا يظهر اسم الوكيل فوق الفقاعة عندنا.',
+    agentNameInternalTitle: 'داخلي عندنا فقط (الأساسي)',
+    agentNameInternalDesc:
+      'نرى اسم الوكيل فوق فقاعة الرسالة عندنا، والعميل تصله الرسالة فقط من غير اسم.',
+    agentNameCustomerTitle: 'ظاهر للعميل',
+    agentNameCustomerDesc:
+      'يصل العميل الاسم مع الرسالة نفسها. يظهر في أول رسالة بعد رد العميل أو عند تبدّل الوكيل أو بعد سكون 30 دقيقة، ولا يتكرر في الرسائل المتتالية من نفس الوكيل.',
+    agentNameFormatLabel: 'شكل الاسم عند العميل',
+    agentNamePrefixTitle: 'قبل الرسالة',
+    agentNamePrefixDesc: 'مثال: «*أحمد:* السلام عليكم»',
+    agentNameSuffixTitle: 'توقيع آخر الرسالة',
+    agentNameSuffixDesc: 'مثال: «السلام عليكم» ثم سطر «— أحمد»',
+    agentNameAllowSkipTitle: 'السماح بإرسال رسالة واحدة بلا توقيع',
+    agentNameAllowSkipDesc:
+      'يظهر للوكيل في مربع الكتابة خيار إرسال هذه الرسالة فقط من غير اسم ظاهر للعميل.',
+    agentNameSaveBtn: 'حفظ إعداد اسم الوكيل',
+    agentNameLoadError: 'تعذّر تحميل إعداد اسم الوكيل.',
+    agentNameSavedToast: 'تم حفظ إعداد اسم الوكيل',
     cannedResponsesTitle: 'الردود الجاهزة',
     cannedResponsesSubtitle: 'ردود عامة لكل الفريق تظهر في مربع الكتابة؛ إدارتها للأدمن فقط.',
     cannedResponseTitleLabel: 'عنوان الرد',
