@@ -43,6 +43,7 @@ export function MessageTimelineList({
   mediaBatch,
   scheduleActions,
   canManageSchedules,
+  showAgentName,
 }: {
   timelineItems: TimelineItem[];
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -65,6 +66,7 @@ export function MessageTimelineList({
   mediaBatch: ReturnType<typeof useMediaBatch>;
   scheduleActions: ReturnType<typeof useChatScheduleActions>;
   canManageSchedules: boolean;
+  showAgentName?: boolean;
 }) {
   // Virtualized timeline: only the visible window (+ overscan) is in the DOM.
   // Bubbles are variable height, so rows are measured live; the existing
@@ -176,6 +178,7 @@ export function MessageTimelineList({
                 selectMode={mediaBatch.selectMode}
                 isSelected={mediaBatch.selectedIds.has(item.message.id)}
                 onToggleSelect={mediaBatch.toggleSelectItem}
+                showAgentName={showAgentName}
               />
             )}
           </div>
