@@ -1,7 +1,8 @@
-import {useCallback, useRef, type RefObject} from 'react';
+import {useCallback, useMemo, useRef, type RefObject} from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
 import type {LanguagePreference, MessageInfo} from '@/api/types';
 import {LifecycleTimelineLine} from '@/features/chat/lifecycle-timeline-line';
+import {MessageAlbumBubble} from '@/features/chat/message-album-bubble';
 import {MessageBubble} from '@/features/chat/message-bubble';
 import {dayKey} from '@/features/chat/message-reactions';
 import type {TimelineItem} from '@/features/chat/message-timeline';
@@ -68,38 +69,68 @@ export function MessageTimelineList({
   canManageSchedules: boolean;
   showAgentName?: boolean;
 }) {
+  // Media select mode works per message exactly as before albums: album
+  // items are flattened back into individual message items (live and
+  // revoked, in timeline order) before the virtualizer sees them.
+  const displayItems = useMemo<TimelineItem[]>(() => {
+    if (!mediaBatch.selectMode) return timelineItems;
+    return timelineItems.flatMap((item) => {
+      if (item.kind !== 'album') return [item];
+      return [...item.messages, ...item.revokedMessages]
+        .map(
+          (message): TimelineItem => ({
+            kind: 'message',
+            key: `msg:${message.id}`,
+            timestamp: message.timestamp,
+            timestampMs: Date.parse(message.timestamp) || 0,
+            message,
+          }),
+        )
+        .sort((a, b) =>
+          a.timestampMs !== b.timestampMs
+            ? a.timestampMs - b.timestampMs
+            : a.key.localeCompare(b.key),
+        );
+    });
+  }, [mediaBatch.selectMode, timelineItems]);
+
   // Virtualized timeline: only the visible window (+ overscan) is in the DOM.
   // Bubbles are variable height, so rows are measured live; the existing
   // timeline scroll hook stays the single owner of scroll decisions
   // (fetch-older trigger, anchor preservation, stick-to-bottom).
   const timelineVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
-    count: timelineItems.length,
+    count: displayItems.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 96,
     overscan: 6,
     gap: 8,
-    getItemKey: (index) => timelineItems[index].key,
+    getItemKey: (index) => displayItems[index].key,
   });
   const timelineVirtualRows = timelineVirtualizer.getVirtualItems();
-  const timelineItemsRef = useRef(timelineItems);
-  timelineItemsRef.current = timelineItems;
+  const displayItemsRef = useRef(displayItems);
+  displayItemsRef.current = displayItems;
 
   const handleJumpToMessage = useCallback((messageId: string) => {
     const container = scrollRef.current;
     if (!container) return;
     // The target may be outside the rendered window: scroll the virtualizer
-    // to it first so the row exists, then centre it precisely.
-    const index = timelineItemsRef.current.findIndex(
-      (item) => item.kind === 'message' && item.message.id === messageId,
+    // to it first so the row exists, then centre it precisely. A message
+    // inside an album (live or revoked) resolves to the album row.
+    const index = displayItemsRef.current.findIndex(
+      (item) =>
+        (item.kind === 'message' && item.message.id === messageId) ||
+        (item.kind === 'album' &&
+          (item.messages.some((message) => message.id === messageId) ||
+            item.revokedMessages.some((message) => message.id === messageId))),
     );
     if (index === -1) return;
     timelineVirtualizer.scrollToIndex(index, {align: 'center'});
     window.setTimeout(() => {
       const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(messageId) : messageId;
-      container.querySelector<HTMLElement>(`[data-message-id="${escapedId}"]`)?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
+      const target =
+        container.querySelector<HTMLElement>(`[data-message-id="${escapedId}"]`) ??
+        container.querySelector<HTMLElement>(`[data-album-message-ids~="${escapedId}"]`);
+      target?.scrollIntoView({behavior: 'smooth', block: 'center'});
     }, 60);
   }, [timelineVirtualizer]);
 
@@ -110,10 +141,33 @@ export function MessageTimelineList({
       className="w-full"
     >
       {timelineVirtualRows.map((virtualRow) => {
-        const item = timelineItems[virtualRow.index];
+        const item = displayItems[virtualRow.index];
         const index = virtualRow.index;
         const showDate =
-          index === 0 || dayKey(item.timestamp) !== dayKey(timelineItems[index - 1].timestamp);
+          index === 0 || dayKey(item.timestamp) !== dayKey(displayItems[index - 1].timestamp);
+        const renderMessageBubble = (message: MessageInfo) => (
+          <MessageBubble
+            key={message.id}
+            message={message}
+            quoted={replyTarget(message)}
+            deviceId={deviceId}
+            connectionId={connectionId}
+            isDeviceReady={isDeviceReady}
+            canReactAndReply={canWriteChats && !isSendingBlocked}
+            isReactionPickerOpen={reactionPickerMessageId === message.id}
+            onToggleReactionPicker={onToggleReactionPicker}
+            onCloseReactionPicker={onCloseReactionPicker}
+            onReact={onReact}
+            onReply={onReply}
+            onForward={canWriteChats ? onForward : undefined}
+            onRevoke={canRevokeOwnChats ? onRevoke : undefined}
+            onJumpToMessage={handleJumpToMessage}
+            selectMode={mediaBatch.selectMode}
+            isSelected={mediaBatch.selectedIds.has(message.id)}
+            onToggleSelect={mediaBatch.toggleSelectItem}
+            showAgentName={showAgentName}
+          />
+        );
         return (
           <div
             key={virtualRow.key}
@@ -159,27 +213,34 @@ export function MessageTimelineList({
                   onToggleCancelConfirm={scheduleActions.toggleCancelConfirm}
                 />
               </div>
+            ) : item.kind === 'album' ? (
+              <>
+                <MessageAlbumBubble
+                  messages={item.messages}
+                  revokedMessages={item.revokedMessages}
+                  quoted={replyTarget(item.messages[item.messages.length - 1])}
+                  deviceId={deviceId}
+                  connectionId={connectionId}
+                  isDeviceReady={isDeviceReady}
+                  canReactAndReply={canWriteChats && !isSendingBlocked}
+                  isReactionPickerOpen={
+                    reactionPickerMessageId === item.messages[item.messages.length - 1].id
+                  }
+                  onToggleReactionPicker={onToggleReactionPicker}
+                  onCloseReactionPicker={onCloseReactionPicker}
+                  onReact={onReact}
+                  onReply={onReply}
+                  onForward={canWriteChats ? onForward : undefined}
+                  onRevoke={canRevokeOwnChats ? onRevoke : undefined}
+                  onJumpToMessage={handleJumpToMessage}
+                  showAgentName={showAgentName}
+                />
+                {/* Absorbed revoked images keep their deletion notice as
+                    ordinary bubbles right after the album. */}
+                {item.revokedMessages.map(renderMessageBubble)}
+              </>
             ) : (
-              <MessageBubble
-                message={item.message}
-                quoted={replyTarget(item.message)}
-                deviceId={deviceId}
-                connectionId={connectionId}
-                isDeviceReady={isDeviceReady}
-                canReactAndReply={canWriteChats && !isSendingBlocked}
-                isReactionPickerOpen={reactionPickerMessageId === item.message.id}
-                onToggleReactionPicker={onToggleReactionPicker}
-                onCloseReactionPicker={onCloseReactionPicker}
-                onReact={onReact}
-                onReply={onReply}
-                onForward={canWriteChats ? onForward : undefined}
-                onRevoke={canRevokeOwnChats ? onRevoke : undefined}
-                onJumpToMessage={handleJumpToMessage}
-                selectMode={mediaBatch.selectMode}
-                isSelected={mediaBatch.selectedIds.has(item.message.id)}
-                onToggleSelect={mediaBatch.toggleSelectItem}
-                showAgentName={showAgentName}
-              />
+              renderMessageBubble(item.message)
             )}
           </div>
         );

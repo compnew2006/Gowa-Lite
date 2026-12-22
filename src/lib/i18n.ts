@@ -447,6 +447,8 @@ const ar = {
     mediaLoadFailed: 'تعذر تحميل المرفق',
     enlargeMediaAria: (name: string) => `تكبير ${name}`,
     downloadImage: 'تنزيل الصورة',
+    albumGalleryTitle: (count: number) => `ألبوم من ${count} صورة`,
+    albumOpenGalleryAria: (count: number) => `فتح معرض الصور، ${count} صورة`,
     mediaLabels: {
       image: 'صورة',
       video: 'فيديو',

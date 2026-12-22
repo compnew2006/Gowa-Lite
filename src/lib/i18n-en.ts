@@ -428,6 +428,8 @@ const en: AppTranslations = {
     mediaLoadFailed: 'Failed to load attachment',
     enlargeMediaAria: (name: string) => `Preview ${name}`,
     downloadImage: 'Download Image',
+    albumGalleryTitle: (count: number) => `Album of ${count} photos`,
+    albumOpenGalleryAria: (count: number) => `Open photo gallery, ${count} photos`,
     mediaLabels: {
       image: 'Image',
       video: 'Video',

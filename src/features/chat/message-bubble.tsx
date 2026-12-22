@@ -37,7 +37,30 @@ export function resolveCopyTarget(message: Pick<MessageInfo, 'content' | 'filena
   return {text: fileName, isFileName: fileName !== ''};
 }
 
-function QuotedMessagePreview({
+/** Copy-button state shared by MessageBubble and MessageAlbumBubble. */
+export function useMessageCopy(message: MessageInfo): {
+  copyTarget: {text: string; isFileName: boolean};
+  copied: boolean;
+  handleCopy: () => Promise<void>;
+} {
+  const {t} = useI18n();
+  const copyTarget = resolveCopyTarget(message);
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    if (!copyTarget.text) return;
+    const ok = await copyTextWithFallback(copyTarget.text);
+    if (ok) {
+      setCopied(true);
+      toast.success(t.chats.copiedToClipboard);
+      window.setTimeout(() => setCopied(false), 1500);
+    } else {
+      toast.error(t.chats.copyFailedToast);
+    }
+  };
+  return {copyTarget, copied, handleCopy};
+}
+
+export function QuotedMessagePreview({
   quoted,
   isOut,
   onJumpToMessage,
@@ -89,7 +112,7 @@ function QuotedMessagePreview({
   );
 }
 
-function MessageReactionsBar({
+export function MessageReactionsBar({
   groupedReactions,
   interactive,
   onReact,
@@ -129,7 +152,7 @@ function MessageReactionsBar({
   );
 }
 
-function MessageBubbleActions({
+export function MessageBubbleActions({
   message,
   isOut,
   isRevoked,
@@ -400,20 +423,7 @@ export const MessageBubble = memo(function MessageBubble({
   // (P2-2a, open view). It shows the localized call label + icon instead.
   const isCall = isCallMessage(message.content, message.media_type);
   const isSelectable = Boolean(selectMode && isDownloadableMedia(message));
-  const copyTarget = resolveCopyTarget(message);
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    if (!copyTarget.text) return;
-    const ok = await copyTextWithFallback(copyTarget.text);
-    if (ok) {
-      setCopied(true);
-      toast.success(t.chats.copiedToClipboard);
-      window.setTimeout(() => setCopied(false), 1500);
-    } else {
-      toast.error(t.chats.copyFailedToast);
-    }
-  };
+  const {copyTarget, copied, handleCopy} = useMessageCopy(message);
 
   const myReactionEmoji = message.reactions?.find((r) => r.is_from_me)?.emoji;
   const groupedReactions = useMemo(
