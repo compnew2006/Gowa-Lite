@@ -37,14 +37,22 @@ export function resolveCopyTarget(message: Pick<MessageInfo, 'content' | 'filena
   return {text: fileName, isFileName: fileName !== ''};
 }
 
-/** Copy-button state shared by MessageBubble and MessageAlbumBubble. */
-export function useMessageCopy(message: MessageInfo): {
+/**
+ * Copy-button state shared by MessageBubble and MessageAlbumBubble.
+ * `textOverride` (album captions) wins over the single-message target.
+ */
+export function useMessageCopy(
+  message: MessageInfo,
+  textOverride?: string,
+): {
   copyTarget: {text: string; isFileName: boolean};
   copied: boolean;
   handleCopy: () => Promise<void>;
 } {
   const {t} = useI18n();
-  const copyTarget = resolveCopyTarget(message);
+  const copyTarget = textOverride
+    ? {text: textOverride, isFileName: false}
+    : resolveCopyTarget(message);
   const [copied, setCopied] = useState(false);
   const handleCopy = async () => {
     if (!copyTarget.text) return;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import type {MessageInfo} from '../src/api/types.ts';
-import {groupAlbumItems} from '../src/features/chat/album-grouping.ts';
+import {albumCaptions, groupAlbumItems} from '../src/features/chat/album-grouping.ts';
 import type {TimelineItem} from '../src/features/chat/message-timeline.ts';
 
 const BASE_MS = Date.parse('2026-12-22T10:00:00.000Z');
@@ -141,25 +141,63 @@ describe('album grouping', () => {
     assert.deepEqual(kinds(result), ['album', 'album']);
   });
 
-  it('a captioned image stands alone and cuts the run', () => {
-    const result = groupAlbumItems([
-      item(message('a', 0)),
-      item(message('b', 5)),
-      item(message('c', 10, {content: 'شوف دي'})),
-      item(message('d', 15)),
-      item(message('e', 20)),
-    ]);
-    assert.deepEqual(kinds(result), ['album', 'message', 'album']);
-    const captioned = result[1];
-    assert.equal(captioned.kind === 'message' && captioned.message.id, 'c');
+  it('a captioned image joins the album wherever it sits', () => {
+    // First, middle and last positions.
+    for (const captionedIndex of [0, 2, 4]) {
+      const items = images(5).map((entry, index) =>
+        index === captionedIndex && entry.kind === 'message'
+          ? item({...entry.message, content: 'شوف دي'})
+          : entry,
+      );
+      const result = groupAlbumItems(items);
+      assert.equal(result.length, 1, `captioned index ${captionedIndex}`);
+      const album = albumAt(result, 0);
+      assert.equal(album.messages.length, 5);
+      assert.deepEqual(albumCaptions(album.messages), ['شوف دي']);
+    }
   });
 
-  it('a whitespace-only caption still groups', () => {
+  it('a caption on an image hidden behind the counter is kept', () => {
+    const items = images(10).map((entry, index) =>
+      index === 9 && entry.kind === 'message'
+        ? item({...entry.message, content: 'آخر صنف'})
+        : entry,
+    );
+    const result = groupAlbumItems(items);
+    assert.equal(result.length, 1);
+    const album = albumAt(result, 0);
+    assert.equal(album.messages.length, 10);
+    assert.deepEqual(albumCaptions(album.messages), ['آخر صنف']);
+  });
+
+  it('multiple captions are all kept in message order', () => {
+    const result = groupAlbumItems([
+      item(message('a', 0, {content: 'الأول'})),
+      item(message('b', 5)),
+      item(message('c', 10, {content: 'الثاني'})),
+      item(message('d', 15, {content: '   '})),
+      item(message('e', 20, {content: 'الثالث'})),
+    ]);
+    assert.equal(result.length, 1);
+    assert.deepEqual(albumCaptions(albumAt(result, 0).messages), [
+      'الأول',
+      'الثاني',
+      'الثالث',
+    ]);
+  });
+
+  it('a whitespace-only caption is not a caption and still groups', () => {
     const result = groupAlbumItems([
       item(message('a', 0, {content: '   '})),
       item(message('b', 5)),
     ]);
     assert.deepEqual(kinds(result), ['album']);
+    assert.deepEqual(albumCaptions(albumAt(result, 0).messages), []);
+  });
+
+  it('a single captioned image stays an ordinary bubble', () => {
+    const result = groupAlbumItems([item(message('a', 0, {content: 'شوف دي'}))]);
+    assert.deepEqual(kinds(result), ['message']);
   });
 
   it('absorbs a revoked image without counting it, keeping its notice data', () => {

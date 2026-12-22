@@ -9,9 +9,11 @@ import type {TimelineItem} from '@/features/chat/message-timeline';
  * item is an image message (`media_type === 'image'` only — stickers,
  * videos and documents never group) from the same sender in the same
  * direction, with at most {@link ALBUM_MAX_GAP_MS} between each pair of
- * consecutive items in the run. Live images must have an empty caption
- * (after trim): a captioned image stands alone and cuts the run. Any
- * other timeline item (text, lifecycle, scheduled, …) also cuts it.
+ * consecutive items in the run. A caption never prevents grouping: a
+ * captioned image joins the album wherever it sits (first, middle,
+ * last, or hidden behind the "+N" counter) and its caption renders
+ * under the album grid (see {@link albumCaptions}). Any other timeline
+ * item (text, lifecycle, scheduled, …) cuts the run.
  *
  * Revoked images from the same sender/direction inside the gap are
  * absorbed into the run: they never enter the album grid or its counter,
@@ -40,11 +42,20 @@ export const ALBUM_MAX_GAP_MS = 60_000;
 type MessageItem = Extract<TimelineItem, {kind: 'message'}>;
 
 function isAlbumCandidate(message: MessageInfo): boolean {
-  if (message.media_type !== 'image') return false;
-  // Revoked images are absorbed regardless of any retained caption; the
-  // caption rule only keeps live captioned images standalone.
-  if (message.is_revoked) return true;
-  return !message.content?.trim();
+  return message.media_type === 'image';
+}
+
+/**
+ * Captions of an album's live messages, in message order. Whitespace-only
+ * content is not a caption. Every caption is kept — including one on an
+ * image hidden behind the "+N" counter — so grouping never drops text
+ * the sender wrote; the bubble renders them under the grid and the copy
+ * action copies them.
+ */
+export function albumCaptions(messages: MessageInfo[]): string[] {
+  return messages
+    .map((message) => message.content?.trim() || '')
+    .filter((caption) => caption !== '');
 }
 
 /**

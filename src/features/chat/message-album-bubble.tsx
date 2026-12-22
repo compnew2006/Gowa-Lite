@@ -2,7 +2,9 @@ import {memo, useMemo, useState} from 'react';
 import {CheckCheck} from 'lucide-react';
 import type {MessageInfo} from '@/api/types';
 import {Dialog} from '@/components/ui/dialog';
+import {albumCaptions} from '@/features/chat/album-grouping';
 import {isPhoneLikeDisplayName, senderDisplayName} from '@/features/chat/display-name';
+import {FormattedText} from '@/features/chat/formatted-text';
 import {
   MessageBubbleActions,
   MessageReactionsBar,
@@ -30,6 +32,10 @@ import {cn} from '@/lib/utils';
  * than 4 = the first three cells plus a fourth cell darkened with a
  * "+N" counter (N = total − 3). Images behind the counter are not
  * mounted at all until the gallery opens, so they cost no requests.
+ *
+ * Captions: every live message's caption renders under the grid in
+ * message order (WhatsApp style), including a caption on an image
+ * hidden behind the counter; the copy action copies all captions.
  *
  * Gallery preview: the shared Dialog traps focus and closes on Escape
  * per instance, so a preview dialog nested inside the gallery dialog
@@ -78,7 +84,11 @@ export const MessageAlbumBubble = memo(function MessageAlbumBubble({
 
   const lastMessage = messages[messages.length - 1];
   const isOut = lastMessage.is_from_me;
-  const {copyTarget, copied, handleCopy} = useMessageCopy(lastMessage);
+  const captions = useMemo(() => albumCaptions(messages), [messages]);
+  const {copyTarget, copied, handleCopy} = useMessageCopy(
+    lastMessage,
+    captions.length > 0 ? captions.join('\n') : undefined,
+  );
 
   const agentDisplayName = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -177,6 +187,12 @@ export const MessageAlbumBubble = memo(function MessageAlbumBubble({
               );
             })}
           </div>
+
+          {captions.map((caption, index) => (
+            <div key={index} className="mt-1.5">
+              <FormattedText text={caption} />
+            </div>
+          ))}
 
           <MessageReactionsBar
             groupedReactions={groupedReactions}
