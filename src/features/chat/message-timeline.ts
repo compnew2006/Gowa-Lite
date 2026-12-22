@@ -1,8 +1,17 @@
 import type {ChatLifecycleEvent, MessageInfo, ScheduledSend} from '@/api/types';
+import {groupAlbumItems} from '@/features/chat/album-grouping';
 import type {ScheduledTimelineEntry} from '@/features/chat/scheduled-timeline';
 
 export type TimelineItem =
   | {kind: 'message'; key: string; timestamp: string; timestampMs: number; message: MessageInfo}
+  | {
+      kind: 'album';
+      key: string;
+      timestamp: string;
+      timestampMs: number;
+      messages: MessageInfo[];
+      revokedMessages: MessageInfo[];
+    }
   | {kind: 'lifecycle'; key: string; timestamp: string; timestampMs: number; event: ChatLifecycleEvent}
   | {kind: 'scheduled'; key: string; timestamp: string; timestampMs: number; item: ScheduledSend};
 
@@ -46,5 +55,7 @@ export function buildTimelineItems(
     if (a.kind !== b.kind) return a.kind === 'message' ? -1 : 1;
     return a.key.localeCompare(b.key);
   });
-  return items;
+  // Album grouping runs last, on the sorted timeline (see
+  // album-grouping.ts for the rules).
+  return groupAlbumItems(items);
 }

@@ -117,7 +117,10 @@ describe('Timeline Scroll Stability & Zero-CLS Media (Superpowers TDD)', () => {
     assert.equal(mediaSrc.includes("const STICKER_FRAME_CLASS = 'size-32 max-w-full'"), true);
     assert.equal(mediaSrc.includes('setImageDimensions'), false);
     assert.equal(mediaSrc.includes('markMediaDecoded'), true);
-    assert.match(mediaSrc, /<img[\s\S]*?className=\{`absolute inset-0 h-full w-full object-contain/);
+    // Album cells may fill their square frame (object-cover); the
+    // ordinary bubble default stays object-contain.
+    assert.equal(mediaSrc.includes("imageFit = 'contain'"), true);
+    assert.match(mediaSrc, /<img[\s\S]*?className=\{`absolute inset-0 h-full w-full \$\{imageFit === 'cover' \? 'object-cover' : 'object-contain'\}/);
     assert.match(mediaSrc, /<video[\s\S]*?className="absolute inset-0 h-full w-full object-contain"/);
   });
 });

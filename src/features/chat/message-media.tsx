@@ -79,10 +79,31 @@ export function MessageMedia({
   // media — the fetch, the thumbnail, and the local blob cache are all
   // keyed by the (connection, device) pair.
   connectionId,
+  frameClassName,
+  onPreviewRequest,
+  previewAriaLabel,
+  previewOpen: controlledPreviewOpen,
+  onPreviewOpenChange,
+  imageFit = 'contain',
 }: {
   message: MessageInfo;
   deviceId: string;
   connectionId?: string;
+  // Album cells: replaces the default image frame class (and drops the
+  // bubble's mt-2) so the caller controls the cell geometry.
+  frameClassName?: string;
+  // Album counter cell / gallery cells: clicking calls this instead of
+  // opening this component's own preview dialog.
+  onPreviewRequest?: () => void;
+  previewAriaLabel?: string;
+  // Lifted preview state (album gallery): the gallery closes before the
+  // preview opens, so the preview host lives outside it and drives the
+  // dialog through these props. Uncontrolled when omitted.
+  previewOpen?: boolean;
+  onPreviewOpenChange?: (open: boolean) => void;
+  // Album/gallery cells fill their square cell (cover, like WhatsApp
+  // albums); the ordinary bubble keeps the whole image (contain).
+  imageFit?: 'contain' | 'cover';
 }) {
   const {lang, t} = useI18n();
   const queryClient = useQueryClient();
@@ -103,7 +124,12 @@ export function MessageMedia({
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
   const [streamFallback, setStreamFallback] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [uncontrolledPreviewOpen, setUncontrolledPreviewOpen] = useState(false);
+  const previewOpen = controlledPreviewOpen ?? uncontrolledPreviewOpen;
+  const setPreviewOpen = (open: boolean) => {
+    if (controlledPreviewOpen === undefined) setUncontrolledPreviewOpen(open);
+    onPreviewOpenChange?.(open);
+  };
   const [imageLoaded, setImageLoaded] = useState(() =>
     Boolean(initialCached && isMediaDecoded(messageKey)),
   );
@@ -155,7 +181,9 @@ export function MessageMedia({
   }, [autoFetch, inView]);
 
   const mediaQuery = messageMediaQuery(deviceId, message.chat_jid, message.id, connectionId);
-  const query = useQuery({...mediaQuery, enabled: autoFetch && inView});
+  // A lifted preview host may sit outside the viewport (hidden) while its
+  // dialog is open; the open preview alone must enable the fetch.
+  const query = useQuery({...mediaQuery, enabled: autoFetch && (inView || previewOpen)});
   const resolvedPath = query.data?.proxy_url || '';
   const isImage = isImageAttachment(message, query.data?.filename);
   const showThumbnailFirst =
@@ -384,13 +412,13 @@ export function MessageMedia({
       <>
         <div
           ref={containerRef}
-          className={`relative mt-2 overflow-hidden rounded-lg border ${
+          className={`relative overflow-hidden rounded-lg border ${frameClassName ? '' : 'mt-2'} ${
             hasErrorFrame
               ? 'border-destructive/30 bg-destructive/10 text-destructive'
               : playbackSrc
                 ? `border-border ${isSticker ? 'bg-muted/20' : 'bg-black/5 dark:bg-black/25'}`
                 : 'border-border/60 bg-muted/70 text-muted-foreground'
-          } ${imageFrameClass}`}
+          } ${frameClassName ?? imageFrameClass}`}
         >
           {isLoadingFrame ? (
             <div
@@ -421,9 +449,9 @@ export function MessageMedia({
           ) : (
             <button
               type="button"
-              onClick={() => setPreviewOpen(true)}
+              onClick={() => (onPreviewRequest ? onPreviewRequest() : setPreviewOpen(true))}
               className="absolute inset-0 block h-full w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
-              aria-label={t.chats.enlargeMediaAria(filename)}
+              aria-label={previewAriaLabel ?? t.chats.enlargeMediaAria(filename)}
             >
               {!imageLoaded && (
                 <span
@@ -451,7 +479,7 @@ export function MessageMedia({
                   markMediaDecoded(messageKey);
                   setImageLoaded(true);
                 }}
-                className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-150 hover:opacity-95 ${
+                className={`absolute inset-0 h-full w-full ${imageFit === 'cover' ? 'object-cover' : 'object-contain'} transition-opacity duration-150 hover:opacity-95 ${
                   imageLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
               />
