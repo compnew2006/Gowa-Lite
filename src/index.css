@@ -113,6 +113,9 @@
   --color-bubble-in: var(--bubble-in);
   --color-bubble-out: var(--bubble-out);
   --color-bubble-out-subtle: var(--bubble-out-subtle);
+  --shadow-card: var(--elevation-card);
+  --shadow-raised: var(--elevation-raised);
+  --shadow-pop: var(--elevation-pop);
 }
 
 :root {
@@ -146,6 +149,17 @@
   --bubble-in: #ffffff;
   --bubble-out: #d9fdd3;
   --bubble-out-subtle: #c8f1c1;
+  /* Motion + elevation language (open-ui-inspired polish, own tokens):
+     one duration/easing scale and three shadow steps for every surface.
+     Transform/opacity only; reduced-motion block below still wins. */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 260ms;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.25, 0.64, 1);
+  --elevation-card: 0 1px 2px rgba(17, 27, 33, 0.05), 0 1px 3px rgba(17, 27, 33, 0.04);
+  --elevation-raised: 0 2px 6px rgba(17, 27, 33, 0.08), 0 8px 20px rgba(17, 27, 33, 0.07);
+  --elevation-pop: 0 4px 12px rgba(17, 27, 33, 0.1), 0 16px 40px rgba(17, 27, 33, 0.14);
 }
 
 .dark {
@@ -179,6 +193,9 @@
   --bubble-in: #242626;
   --bubble-out: #144d37;
   --bubble-out-subtle: #0e3b2a;
+  --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --elevation-raised: 0 2px 6px rgba(0, 0, 0, 0.34), 0 8px 20px rgba(0, 0, 0, 0.3);
+  --elevation-pop: 0 4px 12px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.45);
 }
 
 .wa-wallpaper {
@@ -234,6 +251,185 @@
   }
 }
 
+
+/* --- Visual polish layer (inspired by interaction patterns, original
+   implementation on the tokens above). Unlayered on purpose: these
+   rules refine Tailwind utilities without renaming any of them. --- */
+
+/* One transition recipe for interactive controls. */
+.motion-control {
+  transition:
+    color var(--motion-fast) var(--ease-out-soft),
+    background-color var(--motion-fast) var(--ease-out-soft),
+    border-color var(--motion-fast) var(--ease-out-soft),
+    box-shadow var(--motion-base) var(--ease-out-soft),
+    opacity var(--motion-fast) var(--ease-out-soft),
+    transform var(--motion-fast) var(--ease-out-soft);
+}
+
+/* Tactile press feedback; rows keep a subtler squeeze (density). */
+:where(button):not(:disabled):active {
+  transform: scale(0.97);
+}
+.chat-list-row :where(button):not(:disabled):active {
+  transform: scale(0.995);
+}
+
+/* Visible keyboard focus everywhere, even where a surface forgot it. */
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Inputs settle into focus with a soft ring instead of a hard jump. */
+:where(input, select):not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  transition:
+    border-color var(--motion-fast) var(--ease-out-soft),
+    background-color var(--motion-fast) var(--ease-out-soft),
+    box-shadow var(--motion-base) var(--ease-out-soft);
+}
+:where(input, select):not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent);
+}
+
+/* Admin/dashboard/settings/landing cards share one elevation step.
+   The composer (rounded-3xl) and bubbles (rounded-2xl) are excluded
+   by shape; dialogs opt into the stronger pop shadow explicitly. */
+[class~="rounded-xl"][class~="border"][class~="bg-card"] {
+  box-shadow: var(--elevation-card);
+}
+
+/* Floating surfaces (menus, pickers, dialogs) grow from their anchor:
+   a short fade + rise + settle, never a layout animation. */
+@keyframes surface-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.surface-pop {
+  animation: surface-pop var(--motion-base) var(--ease-pop) both;
+  transform-origin: var(--pop-origin, 50% 50%);
+}
+.surface-pop-start { --pop-origin: 0% 100%; }
+[dir="rtl"] .surface-pop-start { --pop-origin: 100% 100%; }
+.surface-pop-end { --pop-origin: 100% 100%; }
+[dir="rtl"] .surface-pop-end { --pop-origin: 0% 100%; }
+
+@keyframes surface-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.surface-rise {
+  animation: surface-rise var(--motion-slow) var(--ease-out-soft) both;
+}
+.empty-rise {
+  animation: surface-rise var(--motion-slow) var(--ease-out-soft) both;
+}
+
+/* Staggered children (reaction row, picker grids, menu items): each
+   item rises a beat after its neighbour, capped so long lists stay
+   calm. --i may be set inline; nth-child covers plain grids/menus. */
+@keyframes stagger-rise {
+  from { opacity: 0; transform: translateY(6px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.stagger-item {
+  animation: stagger-rise var(--motion-base) var(--ease-pop) both;
+  animation-delay: calc(min(var(--i, 0), 10) * 24ms);
+}
+.stagger-children > *:nth-child(-n + 16) {
+  animation: stagger-rise var(--motion-base) var(--ease-pop) both;
+}
+.stagger-children > *:nth-child(2) { animation-delay: 24ms; }
+.stagger-children > *:nth-child(3) { animation-delay: 48ms; }
+.stagger-children > *:nth-child(4) { animation-delay: 72ms; }
+.stagger-children > *:nth-child(5) { animation-delay: 96ms; }
+.stagger-children > *:nth-child(6) { animation-delay: 120ms; }
+.stagger-children > *:nth-child(7) { animation-delay: 144ms; }
+.stagger-children > *:nth-child(8) { animation-delay: 168ms; }
+.stagger-children > *:nth-child(n + 9):nth-child(-n + 16) { animation-delay: 192ms; }
+
+/* Mobile nav drawer slides from the inline-start edge; backdrop fades. */
+@keyframes drawer-in-ltr {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@keyframes drawer-in-rtl {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+.drawer-in { animation: drawer-in-ltr var(--motion-slow) var(--ease-out-soft) both; }
+[dir="rtl"] .drawer-in { animation-name: drawer-in-rtl; }
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.backdrop-in { animation: backdrop-in var(--motion-base) var(--ease-out-soft) both; }
+
+/* Active nav item gets a quiet indicator bar on the inline-start edge
+   (expanded rail + mobile drawer only; the icon rail keeps its pill). */
+.nav-indicator a[aria-current="page"] {
+  position: relative;
+}
+.nav-indicator a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 24%;
+  bottom: 24%;
+  width: 3px;
+  border-radius: 9999px;
+  background: var(--primary);
+  animation: surface-rise var(--motion-base) var(--ease-out-soft) both;
+}
+
+/* Selected chat row: same indicator language as the nav. */
+.row-selected { box-shadow: inset 3px 0 0 var(--primary); }
+[dir="rtl"] .row-selected { box-shadow: inset -3px 0 0 var(--primary); }
+
+/* Composer pill lifts while typing (focus-within, no layout shift). */
+.composer-shell {
+  transition:
+    border-color var(--motion-fast) var(--ease-out-soft),
+    box-shadow var(--motion-base) var(--ease-out-soft);
+}
+.composer-shell:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  box-shadow: var(--elevation-raised);
+}
+
+/* Skeleton shimmer: a soft highlight sweep (transform only). */
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in srgb, var(--foreground) 7%, transparent) 50%,
+    transparent 80%
+  );
+  transform: translateX(-100%);
+  animation: skeleton-sweep 1.6s var(--ease-out-soft) infinite;
+}
+@keyframes skeleton-sweep {
+  to { transform: translateX(100%); }
+}
+
+/* Toasts (sonner) join the same radius/shadow/type language. */
+[data-sonner-toast] {
+  border-radius: 14px !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--elevation-pop) !important;
+  font-family: var(--font-sans) !important;
+}
+[data-sonner-toast] [data-button] {
+  border-radius: 9999px !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -241,5 +437,6 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
   }
 }

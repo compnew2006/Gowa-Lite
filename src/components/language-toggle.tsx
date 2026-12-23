@@ -32,7 +32,7 @@ export function LanguageToggle({
         title={t.switchLanguageTitle}
         aria-label={t.switchLanguageTitle}
         className={cn(
-          'flex size-11 cursor-pointer items-center justify-center rounded-full text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
+          'flex size-11 cursor-pointer items-center justify-center rounded-full text-xs font-semibold text-muted-foreground motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
           className,
         )}
       >

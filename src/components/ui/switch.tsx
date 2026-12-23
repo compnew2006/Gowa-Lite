@@ -23,13 +23,13 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
+        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent motion-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
         checked ? 'bg-primary' : 'bg-input',
       )}
     >
       <span
         className={cn(
-          'pointer-events-none block size-4 rounded-full bg-card shadow-xs transition-transform',
+          'pointer-events-none block size-4 rounded-full bg-card shadow-xs motion-control',
           checked ? 'ltr:translate-x-4 rtl:-translate-x-4' : 'translate-x-0',
         )}
       />

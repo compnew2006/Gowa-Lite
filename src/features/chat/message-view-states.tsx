@@ -44,7 +44,7 @@ export function MessageRedactedState({
         </div>
       </div>
 
-      <div className="relative z-10 w-full max-w-md rounded-2xl border border-border bg-card/95 p-6 text-center shadow-lg">
+      <div className="surface-pop relative z-10 w-full max-w-md rounded-2xl border border-border bg-card/95 p-6 text-center shadow-pop">
         <div className="mx-auto mb-3.5 flex size-11 items-center justify-center rounded-full bg-secondary text-foreground">
           <Lock className="size-5" />
         </div>
@@ -120,13 +120,13 @@ export function MessageEmptyState({
   const {t} = useI18n();
   return (
     emptyHistoryStatus === 'loading' || historyPending ? (
-      <div className="flex flex-col items-center justify-center gap-2.5 p-10 text-center text-sm text-muted-foreground">
+      <div className="empty-rise flex flex-col items-center justify-center gap-2.5 p-10 text-center text-sm text-muted-foreground">
         <Loader2 className="size-5 animate-spin text-primary" />
         <p className="font-medium text-foreground/90">{t.chats.fetchingHistoryFromPhone}</p>
         <p className="max-w-md text-xs leading-relaxed">{t.chats.noMessagesHint}</p>
       </div>
     ) : (
-      <div className="flex flex-col items-center justify-center gap-2.5 p-10 text-center text-sm text-muted-foreground">
+      <div className="empty-rise flex flex-col items-center justify-center gap-2.5 p-10 text-center text-sm text-muted-foreground">
         <p className="font-medium text-foreground/90">{t.chats.noMessagesYet}</p>
         {emptyHistoryStatus === 'empty' && !normalizedSearch && !mediaOnly && (
           <p className="rounded-lg border border-border/80 bg-card/85 px-3 py-1.5 text-xs font-medium text-foreground/85">

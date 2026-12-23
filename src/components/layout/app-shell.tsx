@@ -393,7 +393,7 @@ export function AppShell() {
         aria-label={t.nav.ariaLabel}
         className={cn(
           'hidden shrink-0 flex-col border-e border-border bg-rail md:flex',
-          expanded ? 'w-60' : 'w-[62px]',
+          expanded ? 'nav-indicator w-60' : 'w-[62px]',
         )}
       >
         {/* Brand + collapse toggle. The toggle only renders when the
@@ -429,7 +429,7 @@ export function AppShell() {
               title={expanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
               aria-label={expanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
               aria-expanded={expanded}
-              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               {expanded ? <CollapseRailIcon className="size-5" /> : <ExpandRailIcon className="size-5" />}
             </button>
@@ -496,7 +496,7 @@ export function AppShell() {
                     onBlur={expanded ? undefined : clearTooltip}
                     className={({isActive}) =>
                       cn(
-                        'group relative flex items-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                        'group relative flex items-center motion-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                         expanded
                           ? 'min-h-11 w-full gap-3 rounded-lg px-3'
                           : 'size-11 justify-center rounded-full',
@@ -574,7 +574,7 @@ export function AppShell() {
               className={() => {
                 const active = location.pathname.startsWith('/settings');
                 return cn(
-                  'group relative flex items-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  'group relative flex items-center motion-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                   expanded
                     ? 'min-h-11 w-full gap-3 rounded-lg px-3'
                     : 'size-11 justify-center rounded-full',
@@ -641,7 +641,7 @@ export function AppShell() {
       {/* Mobile Navigation Drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex bg-black/60 md:hidden"
+          className="backdrop-in fixed inset-0 z-50 flex bg-black/60 md:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <aside
@@ -650,7 +650,7 @@ export function AppShell() {
             role="dialog"
             aria-modal="true"
             aria-label={t.nav.ariaLabel}
-            className="flex h-full w-[min(20rem,85vw)] flex-col border-e border-border bg-rail"
+            className="drawer-in nav-indicator flex h-full w-[min(20rem,85vw)] flex-col border-e border-border bg-rail shadow-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex min-h-14 items-center justify-between gap-2 border-b border-border/70 px-4">
@@ -690,7 +690,7 @@ export function AppShell() {
                       onClick={() => setMobileOpen(false)}
                       className={({isActive}) =>
                         cn(
-                          'flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                          'flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm motion-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                           isActive
                             ? 'bg-black/[0.07] font-semibold text-foreground dark:bg-secondary'
                             : 'font-medium text-muted-foreground hover:bg-secondary/60 hover:text-foreground',

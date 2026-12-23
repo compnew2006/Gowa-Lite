@@ -398,7 +398,7 @@ export function MessageComposer({
       )}
 
       {replyingTo && !attachment && (
-        <div className="mx-auto mb-2 flex max-w-4xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xs">
+        <div className="surface-rise mx-auto mb-2 flex max-w-4xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-raised">
           <div className="min-w-0 flex-1 border-s-3 border-primary ps-2.5">
             <p className="truncate text-xs font-semibold text-primary">
               {/* Sender isolated like the group/quoted sender: embedded
@@ -435,7 +435,7 @@ export function MessageComposer({
       )}
 
       {attachment && (
-        <div className="mx-auto mb-2 flex max-w-4xl items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xs">
+        <div className="surface-rise mx-auto mb-2 flex max-w-4xl items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-raised">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {imagePreviewUrl ? (
               <img
@@ -488,7 +488,7 @@ export function MessageComposer({
         )}
         <form
           onSubmit={handleSubmit}
-          className="flex items-end gap-1.5 rounded-3xl border border-border bg-card px-2.5 py-1.5 shadow-[0_1px_4px_rgba(11,20,26,0.1)]"
+          className="composer-shell flex items-end gap-1.5 rounded-3xl border border-border bg-card px-2.5 py-1.5 shadow-card"
         >
         {canWrite && (
           <>
@@ -507,7 +507,7 @@ export function MessageComposer({
               onClick={() => fileInputRef.current?.click()}
               title={t.chats.attachMedia}
               aria-label={t.chats.attachMedia}
-              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Paperclip className="size-4" />
             </button>
@@ -524,7 +524,7 @@ export function MessageComposer({
               aria-label={t.chats.emojiPickerTitle}
               aria-expanded={emojiOpen}
               aria-haspopup="dialog"
-              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Smile className="size-4" />
             </button>
@@ -541,7 +541,7 @@ export function MessageComposer({
               aria-label={t.chats.cannedResponsesTitle}
               aria-expanded={cannedOpen}
               aria-haspopup="dialog"
-              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
             >
               <MessageSquareText className="size-4" />
             </button>
@@ -601,7 +601,7 @@ export function MessageComposer({
             onClick={onOpenSchedule}
             title={t.chats.scheduleMessageBtn}
             aria-label={t.chats.scheduleMessageBtn}
-            className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CalendarClock className="size-4" />
           </button>
@@ -613,7 +613,7 @@ export function MessageComposer({
             aria-label={t.chats.send}
             title={t.chats.send}
             disabled={!canSend}
-            className="flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full bg-live text-white transition-colors hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full bg-live text-white motion-control hover:bg-primary disabled:cursor-not-allowed disabled:opacity-40 ${canSend ? 'shadow-raised' : 'scale-95'}`}
           >
             {isSending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>

@@ -179,7 +179,7 @@ export const MessageAlbumBubble = memo(function MessageAlbumBubble({
                   {cell}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/55 text-2xl font-semibold sm:text-3xl text-white"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/55 text-2xl font-semibold backdrop-blur-[1px] motion-control sm:text-3xl text-white"
                   >
                     <span dir="ltr">+{hiddenCount}</span>
                   </div>
@@ -246,7 +246,7 @@ export const MessageAlbumBubble = memo(function MessageAlbumBubble({
         title={t.chats.albumGalleryTitle(total)}
         className="max-w-3xl"
       >
-        <div className="grid max-h-[70vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+        <div className="stagger-children grid max-h-[70vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
           {messages.map((message) => (
             <MessageMedia
               key={message.id}

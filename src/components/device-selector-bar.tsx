@@ -289,7 +289,7 @@ export function DeviceSelectorBar({
             )}
             <Link
               to="/settings"
-              className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground motion-control hover:bg-muted whitespace-nowrap shrink-0"
             >
               {t.chats.goToSettings}
             </Link>
@@ -310,7 +310,7 @@ export function DeviceSelectorBar({
         <div className="mt-4">
           <Link
             to="/accounts"
-            className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 whitespace-nowrap"
+            className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground motion-control hover:bg-primary/90 whitespace-nowrap"
           >
             {t.deviceSelector.goToAccounts}
           </Link>

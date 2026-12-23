@@ -73,8 +73,8 @@ export function AvatarMenu({
         className={cn(
           'flex cursor-pointer items-center select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
           expanded
-            ? 'min-h-11 w-full gap-3 rounded-lg px-3 text-start transition-colors hover:bg-secondary/70'
-            : 'size-11 justify-center rounded-full transition-colors hover:bg-secondary/70',
+            ? 'min-h-11 w-full gap-3 rounded-lg px-3 text-start motion-control hover:bg-secondary/70'
+            : 'size-11 justify-center rounded-full motion-control hover:bg-secondary/70',
         )}
       >
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
@@ -96,7 +96,7 @@ export function AvatarMenu({
           role="menu"
           aria-label={t.nav.accountMenu}
           className={cn(
-            'absolute z-50 overflow-hidden rounded-xl border border-border bg-card shadow-lg',
+            'surface-pop surface-pop-start absolute z-50 overflow-hidden rounded-2xl border border-border bg-card shadow-pop',
             expanded ? 'bottom-full start-0 mb-2 w-full min-w-52' : 'bottom-0 start-full ms-2 w-60',
           )}
         >
@@ -108,7 +108,7 @@ export function AvatarMenu({
             type="button"
             role="menuitem"
             onClick={handleTheme}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm text-foreground motion-control hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
           >
             {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             {isDark ? t.nav.lightMode : t.nav.darkMode}
@@ -120,7 +120,7 @@ export function AvatarMenu({
               setOpen(false);
               setChangePasswordOpen(true);
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm text-foreground motion-control hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
           >
             <KeyRound className="size-4" />
             {t.nav.changePassword}
@@ -131,7 +131,7 @@ export function AvatarMenu({
             onClick={handleLogout}
             className={cn(
               'flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-sm',
-              'text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive',
+              'text-muted-foreground motion-control hover:bg-destructive/15 hover:text-destructive',
               'focus-visible:outline-2 focus-visible:outline-ring',
             )}
           >

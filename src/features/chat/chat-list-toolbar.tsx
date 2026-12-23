@@ -214,7 +214,7 @@ export function ChatListToolbar({
                 title={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                 aria-label={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                 className={cn(
-                  'flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  'flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg motion-control focus-visible:outline-2 focus-visible:outline-ring',
                   bulkMode
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -229,7 +229,7 @@ export function ChatListToolbar({
                 onClick={onOpenNewChat}
                 title={t.chats.newChatBtn}
                 aria-label={t.chats.newChatBtn}
-                className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <MessageSquarePlus className="size-4" />
               </button>
@@ -241,7 +241,7 @@ export function ChatListToolbar({
               disabled={isFetching}
               title={t.chats.refreshChatsTitle}
               aria-label={t.chats.refreshChatsTitle}
-              className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+              className="flex size-9 cursor-pointer @max-[340px]:size-8 items-center justify-center rounded-lg text-muted-foreground motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
             </button>
@@ -278,9 +278,9 @@ export function ChatListToolbar({
                   onClick={() => onTabChange(tabItem.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    'flex min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                    'flex min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium whitespace-nowrap motion-control focus-visible:outline-2 focus-visible:outline-ring',
                     isActive
-                      ? 'bg-accent text-accent-foreground font-semibold'
+                      ? 'bg-accent text-accent-foreground font-semibold shadow-2xs'
                       : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
                   )}
                 >
@@ -307,7 +307,7 @@ export function ChatListToolbar({
               type="button"
               onClick={() => onAssignedToFilterChange('all')}
               className={cn(
-                'flex-1 cursor-pointer rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                'flex-1 cursor-pointer rounded-md px-2 py-1 font-medium whitespace-nowrap motion-control focus-visible:outline-2 focus-visible:outline-ring',
                 assignedToFilter === 'all'
                   ? 'bg-card text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -319,7 +319,7 @@ export function ChatListToolbar({
               type="button"
               onClick={() => onAssignedToFilterChange('me')}
               className={cn(
-                'flex-1 cursor-pointer rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                'flex-1 cursor-pointer rounded-md px-2 py-1 font-medium whitespace-nowrap motion-control focus-visible:outline-2 focus-visible:outline-ring',
                 assignedToFilter === 'me'
                   ? 'bg-card text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -338,7 +338,7 @@ export function ChatListToolbar({
             onChange={(event) => onSearchChange(event.target.value)}
             aria-label={t.chats.searchChatsAria}
             placeholder={t.chats.searchChatsPlaceholder}
-            className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground transition-colors hover:bg-muted focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-ring"
+            className="h-9 w-full rounded-full bg-secondary ps-10 pe-4 text-sm text-foreground placeholder:text-muted-foreground hover:bg-muted focus-visible:bg-card focus-visible:outline-2 focus-visible:outline-ring"
           />
         </div>
 
@@ -358,7 +358,7 @@ export function ChatListToolbar({
               onSelectedDeviceIdsChange([]);
             }}
             className={cn(
-              'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               isAllFilterReset
                 ? 'border-primary/25 bg-accent text-accent-foreground'
                 : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -372,7 +372,7 @@ export function ChatListToolbar({
             aria-pressed={unreadOnly}
             onClick={() => setUnreadOnly((prev) => !prev)}
             className={cn(
-              'inline-flex h-8 cursor-pointer items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'inline-flex h-8 cursor-pointer items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               unreadOnly
                 ? 'border-primary/25 bg-accent text-accent-foreground'
                 : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -386,7 +386,7 @@ export function ChatListToolbar({
             aria-pressed={favouritesOnly}
             onClick={() => setFavouritesOnly((prev) => !prev)}
             className={cn(
-              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               favouritesOnly
                 ? 'border-primary/25 bg-accent text-accent-foreground'
                 : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -401,7 +401,7 @@ export function ChatListToolbar({
             aria-pressed={hasMedia}
             onClick={() => onHasMediaChange(!hasMedia)}
             className={cn(
-              'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium whitespace-nowrap shrink-0 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               hasMedia
                 ? 'border-primary/25 bg-accent text-accent-foreground'
                 : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -421,7 +421,7 @@ export function ChatListToolbar({
                   setSelectedListId(val ? Number(val) : null);
                 }}
                 className={cn(
-                  'h-8 cursor-pointer rounded-full border ps-7 pe-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  'h-8 cursor-pointer rounded-full border ps-7 pe-3 text-xs font-medium motion-control focus-visible:outline-2 focus-visible:outline-ring',
                   selectedListId !== null
                     ? 'border-primary/25 bg-accent text-accent-foreground'
                     : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -453,7 +453,7 @@ export function ChatListToolbar({
                 value={selectedConnectionId}
                 onChange={(e) => handleConnectionFilterChange(e.target.value)}
                 className={cn(
-                  'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  'h-8 cursor-pointer rounded-full border px-3 text-xs font-medium motion-control focus-visible:outline-2 focus-visible:outline-ring',
                   selectedConnectionId
                     ? 'border-primary/25 bg-accent text-accent-foreground'
                     : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -484,7 +484,7 @@ export function ChatListToolbar({
                   title={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                   aria-label={bulkMode ? t.chats.bulkCancelSelect : t.chats.bulkSelectToggle}
                   className={cn(
-                    'flex size-7 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                    'flex size-7 cursor-pointer items-center justify-center rounded-lg motion-control focus-visible:outline-2 focus-visible:outline-ring',
                     bulkMode
                       ? 'bg-accent text-accent-foreground'
                       : 'bg-secondary text-muted-foreground hover:text-foreground',
@@ -499,7 +499,7 @@ export function ChatListToolbar({
                   onClick={onOpenNewChat}
                   title={t.chats.newChatBtn}
                   aria-label={t.chats.newChatBtn}
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground motion-control hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <MessageSquarePlus className="size-3.5" />
                 </button>
@@ -510,7 +510,7 @@ export function ChatListToolbar({
                 disabled={isFetching}
                 title={t.chats.refreshChatsTitle}
                 aria-label={t.chats.refreshChatsTitle}
-                className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-secondary text-muted-foreground motion-control hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 <RefreshCw className={cn('size-3.5', isFetching && 'animate-spin')} />
               </button>

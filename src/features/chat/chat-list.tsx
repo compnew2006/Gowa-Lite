@@ -507,7 +507,7 @@ export function ChatList({
             <button
               type="button"
               onClick={onRefresh}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium motion-control hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
             >
               <RefreshCw className="size-3" />
               <span>{t.retry}</span>
@@ -527,7 +527,7 @@ export function ChatList({
             <button
               type="button"
               onClick={onRefresh}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-500/30 px-2 py-1 text-[11px] font-medium motion-control hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-ring"
             >
               <RefreshCw className="size-3" />
               <span>{t.retry}</span>
@@ -539,7 +539,7 @@ export function ChatList({
           <button
             type="button"
             onClick={() => filter.setArchivedOnly(false)}
-            className="mb-1 flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-start text-sm font-semibold text-foreground transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring"
+            className="mb-1 flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-start text-sm font-semibold text-foreground motion-control hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <span className="flex size-8 items-center justify-center rounded-full bg-secondary text-foreground">
               {isRtl ? <ArrowRight className="size-4" /> : <ArrowLeft className="size-4" />}
@@ -560,7 +560,7 @@ export function ChatList({
             <button
               type="button"
               onClick={() => filter.setArchivedOnly(true)}
-              className="mb-0.5 flex w-full cursor-pointer items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-start transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring"
+              className="mb-0.5 flex w-full cursor-pointer items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-start motion-control hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring"
             >
               <span className="flex size-9 shrink-0 items-center justify-center rounded-full text-primary">
                 <Archive className="size-[18px]" />
@@ -583,7 +583,7 @@ export function ChatList({
             <span>{t.chats.loadingChats}</span>
           </div>
         ) : errorMessage ? (
-          <div role="alert" className="p-6 text-center">
+          <div role="alert" className="empty-rise p-6 text-center">
             <p className="text-sm font-semibold text-destructive">
               {t.chats.chatsLoadErrorTitle}
             </p>
@@ -591,7 +591,7 @@ export function ChatList({
             <button
               type="button"
               onClick={onRefresh}
-              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground motion-control hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
             >
               <RefreshCw className="size-3.5" />
               <span>{t.retry}</span>
@@ -599,7 +599,7 @@ export function ChatList({
           </div>
         ) : filter.visibleChats.length === 0 ? (
           noEnabledConnections ? (
-            <div className="m-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-6 text-center">
+            <div className="empty-rise m-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-6 text-center">
               <p className="text-sm font-semibold text-foreground">
                 {t.chats.noEnabledConnectionsTitle}
               </p>
@@ -608,13 +608,13 @@ export function ChatList({
               </p>
               <Link
                 to="/settings"
-                className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground motion-control hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
               >
                 {t.chats.goToSettings}
               </Link>
             </div>
           ) : accounts.length === 0 || (!hasLinkedAccount && !hasSearchOrFilter && !filter.archivedOnly) ? (
-            <div className="p-6 text-center">
+            <div className="empty-rise p-6 text-center">
               <p className="text-sm font-semibold text-foreground">
                 {t.chats.noLinkedAccountTitle}
               </p>
@@ -626,25 +626,25 @@ export function ChatList({
               {canLinkAccounts && (
                 <Link
                   to="/accounts"
-                  className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                  className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground motion-control hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
                 >
                   {t.chats.linkWhatsApp}
                 </Link>
               )}
             </div>
           ) : filter.archivedOnly ? (
-            <div className="p-6 text-center">
+            <div className="empty-rise p-6 text-center">
               <p className="text-sm text-muted-foreground">{t.chats.archivedEmpty}</p>
               <button
                 type="button"
                 onClick={clearSearchAndFilters}
-                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground motion-control hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
               >
                 {t.chats.clearSearchAndFilters}
               </button>
             </div>
           ) : hasSearchOrFilter ? (
-            <div className="p-6 text-center">
+            <div className="empty-rise p-6 text-center">
               <p className="text-sm font-semibold text-foreground">{t.chats.noResultsTitle}</p>
               <p className="mx-auto mt-1 max-w-xs text-xs text-muted-foreground">
                 {t.chats.noResultsDesc}
@@ -652,13 +652,13 @@ export function ChatList({
               <button
                 type="button"
                 onClick={clearSearchAndFilters}
-                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground motion-control hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
               >
                 {t.chats.clearSearchAndFilters}
               </button>
             </div>
           ) : (
-            <div className="p-6 text-center">
+            <div className="empty-rise p-6 text-center">
               <p className="text-sm font-semibold text-foreground">{t.chats.noChatsYetTitle}</p>
               <p className="mx-auto mt-1 max-w-xs text-xs text-muted-foreground">
                 {t.chats.noChatsYetDesc}
@@ -667,7 +667,7 @@ export function ChatList({
                 <button
                   type="button"
                   onClick={onOpenNewChat}
-                  className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
+                  className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground motion-control hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring whitespace-nowrap"
                 >
                   {t.chats.newChatBtn}
                 </button>
@@ -720,7 +720,7 @@ export function ChatList({
               type="button"
               disabled={isLoadingMore}
               onClick={onLoadMore}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-secondary/70 px-4 text-xs font-medium text-foreground motion-control hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
             >
               {isLoadingMore && <Loader2 className="size-3.5 animate-spin" />}
               <span>

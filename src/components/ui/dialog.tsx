@@ -129,7 +129,7 @@ export function Dialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      className="backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
       onClick={requestClose}
       role="dialog"
       aria-modal="true"
@@ -139,7 +139,7 @@ export function Dialog({
         ref={panelRef}
         tabIndex={-1}
         className={cn(
-          'relative w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-lg focus:outline-none',
+          'surface-pop relative w-full max-w-md rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-pop focus:outline-none',
           className,
         )}
         onClick={(event) => event.stopPropagation()}
@@ -157,7 +157,7 @@ export function Dialog({
             type="button"
             onClick={requestClose}
             aria-label={t.close}
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground motion-control hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X className="size-4" />
           </button>
