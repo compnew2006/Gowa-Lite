@@ -86,7 +86,7 @@ export function CannedResponsesPicker({
       data-testid="canned-responses-picker"
       role="dialog"
       aria-label={t.chats.cannedResponsesTitle}
-      className="absolute bottom-full start-0 mb-2 max-h-72 w-[320px] max-w-full overflow-y-auto rounded-2xl border border-border bg-card p-2 shadow-lg"
+      className="surface-pop surface-pop-start absolute bottom-full start-0 mb-2 max-h-72 w-[320px] max-w-full overflow-y-auto rounded-2xl border border-border bg-card p-2 shadow-pop"
     >
       <input
         type="text"
@@ -106,7 +106,7 @@ export function CannedResponsesPicker({
           {t.chats.cannedResponsesEmpty}
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-border/60">
+        <ul className="stagger-children flex flex-col divide-y divide-border/60">
           {filtered.map((response) => (
             <li key={response.id}>
               <button
@@ -114,7 +114,7 @@ export function CannedResponsesPicker({
                 data-testid={`canned-response-option-${response.id}`}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onSelect(response.body)}
-                className="flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-secondary"
+                className="flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-start motion-control hover:bg-secondary"
               >
                 <span className="text-xs font-semibold text-foreground">{response.title}</span>
                 <span className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">

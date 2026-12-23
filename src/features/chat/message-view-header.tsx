@@ -437,7 +437,7 @@ export function MessageViewHeader({
             aria-label={t.chats.contactTitle}
             aria-pressed={drawerTab === 'contact'}
             className={cn(
-              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               drawerTab === 'contact'
                 ? 'bg-accent text-accent-foreground'
                 : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -455,7 +455,7 @@ export function MessageViewHeader({
             aria-label={t.chats.notesTitle}
             aria-pressed={drawerTab === 'notes'}
             className={cn(
-              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               drawerTab === 'notes'
                 ? 'bg-accent text-accent-foreground'
                 : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -476,7 +476,7 @@ export function MessageViewHeader({
             aria-label={t.chats.scheduledMessagesTitle}
             aria-pressed={drawerTab === 'scheduled'}
             className={cn(
-              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 motion-control focus-visible:outline-2 focus-visible:outline-ring',
               drawerTab === 'scheduled'
                 ? 'bg-accent text-accent-foreground'
                 : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -498,7 +498,7 @@ export function MessageViewHeader({
               aria-label={t.chats.mediaOnly}
               aria-pressed={mediaOnly}
               className={cn(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                'flex size-9 cursor-pointer items-center justify-center rounded-full motion-control focus-visible:outline-2 focus-visible:outline-ring',
                 mediaOnly
                   ? 'bg-accent text-accent-foreground'
                   : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -514,7 +514,7 @@ export function MessageViewHeader({
               aria-label={t.chats.selectMediaTitle}
               aria-pressed={selectMode}
               className={cn(
-                'flex h-9 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                'flex h-9 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 motion-control focus-visible:outline-2 focus-visible:outline-ring',
                 selectMode
                   ? 'bg-accent text-accent-foreground'
                   : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -533,7 +533,7 @@ export function MessageViewHeader({
               aria-label={t.chats.searchMessagesPlaceholder}
               aria-pressed={searchOpen}
               className={cn(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                'flex size-9 cursor-pointer items-center justify-center rounded-full motion-control focus-visible:outline-2 focus-visible:outline-ring',
                 searchOpen
                   ? 'bg-secondary text-foreground'
                   : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -548,7 +548,7 @@ export function MessageViewHeader({
               onClick={onFetchHistory}
               title={t.chats.fetchOlderFromPhone}
               aria-label={t.chats.fetchOlderFromPhone}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               {isHistoryPending ? (
                 <Loader2 className="size-4 animate-spin" />

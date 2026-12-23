@@ -12,7 +12,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   default:
-    'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs',
+    'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs hover:shadow-raised',
   outline:
     'border border-border bg-card text-foreground hover:bg-muted/70',
   secondary:
@@ -20,7 +20,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   ghost:
     'text-foreground hover:bg-muted/70',
   destructive:
-    'bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-xs',
+    'bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-xs hover:shadow-raised',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -41,7 +41,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium motion-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
         variantClasses[variant],
         sizeClasses[size],
         className,

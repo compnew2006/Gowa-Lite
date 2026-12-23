@@ -157,9 +157,9 @@ export function ChatRowMenu({
 
   const SubChevron = isRtl ? ChevronLeft : ChevronRight;
   const rowBaseClass =
-    'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-start text-[13.5px] text-popover-foreground transition-colors hover:bg-muted/80 focus-visible:bg-muted/80 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45';
+    'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-start text-[13.5px] text-popover-foreground motion-control hover:bg-muted/80 focus-visible:bg-muted/80 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45';
   const dangerRowClass =
-    'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-start text-[13.5px] text-popover-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45';
+    'flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-start text-[13.5px] text-popover-foreground motion-control hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45';
 
   return createPortal(
     <>
@@ -168,7 +168,7 @@ export function ChatRowMenu({
         role="menu"
         aria-label={t.chats.chatActionsMenu}
         style={{left: `${pos.left}px`, top: `${pos.top}px`}}
-        className="fixed z-50 min-w-[224px] max-w-[260px] rounded-2xl border border-border/80 bg-popover py-1.5 text-popover-foreground shadow-[0_4px_20px_rgba(11,20,26,0.14)]"
+        className="surface-pop stagger-children fixed z-50 min-w-[224px] max-w-[260px] rounded-2xl border border-border/80 bg-popover py-1.5 text-popover-foreground shadow-pop"
       >
         {canWrite && (
           <button

@@ -75,7 +75,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6 sm:p-7">
+      <div className="surface-rise w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-raised sm:p-7">
         <div className="mb-6 flex items-start justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">

@@ -73,7 +73,7 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
   if (setupDisabled) {
     return (
       <div className="flex min-h-svh items-center justify-center bg-background p-4">
-        <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 sm:p-8">
+        <div className="surface-rise w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-raised sm:p-8">
           <div className="mb-6 flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
@@ -97,7 +97,7 @@ export default function SetupPage({passcodeRequired = false, setupDisabled = fal
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">
-      <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 sm:p-8">
+      <div className="surface-rise w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-raised sm:p-8">
         <div className="mb-6 flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">

@@ -68,7 +68,7 @@ export function SettingsTabs() {
           end
           className={({isActive}) =>
             cn(
-              'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+              'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm motion-control focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
               isActive
                 ? 'border-primary font-semibold text-foreground'
                 : 'border-transparent font-medium text-muted-foreground hover:text-foreground',

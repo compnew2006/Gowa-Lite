@@ -1,4 +1,4 @@
-import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
 import {createPortal} from 'react-dom';
 import {Ban, Check, CheckCheck, Copy, Forward, PhoneIncoming, Reply, SmilePlus, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -141,7 +141,7 @@ export function MessageReactionsBar({
           onClick={() => onReact(reaction.emoji)}
           title={reaction.senders.join('، ')}
           className={cn(
-            'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-none shadow-2xs transition-colors',
+            'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-none shadow-2xs motion-control',
             interactive ? 'cursor-pointer hover:bg-muted/80' : 'cursor-default',
             reaction.hasMe
               ? 'border-primary/40 bg-accent text-accent-foreground'
@@ -256,7 +256,7 @@ export function MessageBubbleActions({
   return (
     <div
       className={cn(
-        'relative flex shrink-0 items-center gap-0.5 self-center transition-opacity',
+        'relative flex shrink-0 items-center gap-0.5 self-center motion-control md:translate-y-0.5 md:group-hover:translate-y-0 md:group-focus-within:translate-y-0',
         isReactionPickerOpen
           ? 'opacity-100'
           : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100',
@@ -275,7 +275,7 @@ export function MessageBubbleActions({
               aria-label={t.chats.addReaction}
               aria-expanded={isReactionPickerOpen}
               className={cn(
-                'flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/95 text-muted-foreground shadow-2xs ring-1 ring-border transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40',
+                'flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/95 text-muted-foreground shadow-2xs ring-1 ring-border motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40',
                 isReactionPickerOpen && 'bg-secondary text-foreground',
               )}
             >
@@ -294,9 +294,9 @@ export function MessageBubbleActions({
                       ? {position: 'fixed', top: pickerPos.top, left: pickerPos.left}
                       : {position: 'fixed', top: -9999, left: -9999}
                   }
-                  className="z-50 flex items-center gap-0.5 rounded-full border border-border bg-popover px-2 py-1 shadow-[0_4px_20px_rgba(11,20,26,0.16)]"
+                  className="surface-pop z-50 flex items-center gap-0.5 rounded-full border border-border bg-popover px-2 py-1 shadow-pop"
                 >
-                  {QUICK_REACTION_EMOJIS.map((emoji) => (
+                  {QUICK_REACTION_EMOJIS.map((emoji, emojiIndex) => (
                     <button
                       key={emoji}
                       type="button"
@@ -304,8 +304,9 @@ export function MessageBubbleActions({
                         onReact(message, emoji);
                         onCloseReactionPicker();
                       }}
+                      style={{'--i': emojiIndex} as CSSProperties}
                       className={cn(
-                        'flex size-8 cursor-pointer items-center justify-center rounded-full text-xl leading-none transition-transform hover:scale-125 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring',
+                        'stagger-item flex size-8 cursor-pointer items-center justify-center rounded-full text-xl leading-none motion-control hover:scale-125 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring',
                         myReactionEmoji === emoji && 'bg-accent ring-1 ring-primary/40',
                       )}
                     >
@@ -323,7 +324,7 @@ export function MessageBubbleActions({
             onClick={() => onReply(message)}
             title={isDeviceReady ? t.chats.reply : t.chats.accountCurrentlyOffline}
             aria-label={t.chats.reply}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Reply className="size-3.5" />
           </button>
@@ -345,7 +346,7 @@ export function MessageBubbleActions({
             : t.chats.copyUnavailableTitle
         }
         aria-label={t.chats.copyText}
-        className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
       >
         {copied ? <Check className="size-3.5 text-primary" /> : <Copy className="size-3.5" />}
       </button>
@@ -356,7 +357,7 @@ export function MessageBubbleActions({
           onClick={() => onForward(message)}
           title={t.chats.forwardMessage}
           aria-label={t.chats.forwardMessage}
-          className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 motion-control hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Forward className="size-3.5" />
         </button>
@@ -369,7 +370,7 @@ export function MessageBubbleActions({
           onClick={() => onRevoke(message)}
           title={isDeviceReady ? t.chats.revokeMessage : t.chats.accountCurrentlyOffline}
           aria-label={t.chats.revokeMessage}
-          className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 transition-colors hover:bg-destructive/15 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-2xs ring-1 ring-border/70 motion-control hover:bg-destructive/15 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Trash2 className="size-3.5" />
         </button>

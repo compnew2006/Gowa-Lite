@@ -105,14 +105,14 @@ export function EmojiPicker({
       data-testid="emoji-picker"
       role="dialog"
       aria-label={t.chats.emojiPickerTitle}
-      className="absolute bottom-full start-0 mb-2 max-h-72 w-[320px] max-w-full overflow-y-auto rounded-2xl border border-border bg-card p-2 shadow-lg"
+      className="surface-pop surface-pop-start absolute bottom-full start-0 mb-2 max-h-72 w-[320px] max-w-full overflow-y-auto rounded-2xl border border-border bg-card p-2 shadow-pop"
     >
       {EMOJI_CATEGORIES.map((category) => (
         <section key={category.key} aria-label={labels[category.key]}>
           <h3 className="px-1 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
             {labels[category.key]}
           </h3>
-          <div className="grid grid-cols-8 gap-0.5">
+          <div className="stagger-children grid grid-cols-8 gap-0.5">
             {category.emojis.map((emoji) => (
               <button
                 key={emoji}
@@ -122,7 +122,7 @@ export function EmojiPicker({
                 title={emoji}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onSelect(emoji)}
-                className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-lg transition-colors hover:bg-secondary"
+                className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-lg motion-control hover:scale-110 hover:bg-secondary"
               >
                 {emoji}
               </button>

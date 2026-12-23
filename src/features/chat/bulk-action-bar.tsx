@@ -38,7 +38,7 @@ export function BulkActionBar({
 }) {
   const {t} = useI18n();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-secondary/70 px-2.5 py-2 text-xs">
+    <div className="surface-rise flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border bg-secondary/70 px-2.5 py-2 text-xs shadow-card">
       <div className="flex items-center gap-2">
         <span className="font-semibold text-foreground tabular-nums">
           {t.chats.bulkSelectedCount(selectedCount)}

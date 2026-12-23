@@ -134,8 +134,8 @@ export const ChatListRow = memo(function ChatListRow({
           onOpenMenu(chat, {x: event.clientX, y: event.clientY});
         }}
         className={cn(
-          'group relative flex w-full items-center gap-2 rounded-xl px-2.5 py-2 transition-colors',
-          isSelected || isMenuOpen ? 'bg-secondary' : 'hover:bg-secondary/60',
+          'group relative flex w-full items-center gap-2 rounded-xl px-2.5 py-2 motion-control',
+          isSelected || isMenuOpen ? 'row-selected bg-secondary' : 'hover:bg-secondary/60',
           bulkMode && isBulkSelected && 'bg-primary/10',
         )}
       >
