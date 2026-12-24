@@ -3,6 +3,7 @@
 // landing page is public marketing surface, and keeping it in one
 // typed record makes AR/EN parity a compile-time guarantee.
 import type {PublicPlan, PublicTrial} from '../../api/contracts/public.ts';
+import {formatNumber} from '../../lib/format.ts';
 import {PRODUCT} from '../../lib/product.ts';
 
 export type LandingLang = 'ar' | 'en';
@@ -42,6 +43,34 @@ export interface LandingCopy {
   disk: (n: string) => string;
   planDuration: (n: number) => string;
   planCta: string;
+  featuresHeading: string;
+  limitsHeading: string;
+  trialStripTitle: string;
+  trialStripIntro: (days: number) => string;
+  trialTimeline: {title: string; body: string}[];
+  compareTitle: string;
+  comparePlanLabel: string;
+  comparePriceLabel: string;
+  devicesLabel: string;
+  usersLabel: string;
+  storageLabelText: string;
+  diskLabelText: string;
+  durationLabel: string;
+  durationDaysValue: (n: number) => string;
+  notSet: string;
+  faqTitle: string;
+  faqTrialQ: string;
+  faqTrialEnabled: (days: number) => string;
+  faqTrialUnavailable: string;
+  faqPlanClickQ: string;
+  faqPlanClickA: string;
+  faqLimitsQ: string;
+  faqLimitsA: string;
+  faqPeriodQ: string;
+  faqPeriodA: string;
+  selectedPlan: (name: string, price: string) => string;
+  clearSelectedPlan: string;
+  ctaDisabledReason: string;
   signupTitle: string;
   signupSub: string;
   trialDays: (n: number) => string;
@@ -125,6 +154,39 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     disk: (n) => `مساحة قرص: ${n}`,
     planDuration: (n) => `مدة الخطة: ${n} يوم`,
     planCta: 'ابدأ بالتجربة',
+    featuresHeading: 'المميزات',
+    limitsHeading: 'حدود الخطة',
+    trialStripTitle: 'التجربة المجانية خطوة بخطوة',
+    trialStripIntro: (days) => `سجّل وابدأ تجربة مجانية ${days} يوم بالحدود المعروضة هنا — من غير ما تدفع حاجة دلوقتي.`,
+    trialTimeline: [
+      {title: 'اربط رقم واتساب', body: 'امسح رمز QR مرة واحدة برقم شركتك، والمحادثات توصل صندوق الفريق.'},
+      {title: 'ادعُ فريقك', body: 'ضيف زملاءك في حدود عدد المستخدمين المعروض في التجربة.'},
+      {title: 'عالج المحادثات', body: 'استلموا الشاتات أو عيّنوها، ردوا من مكان واحد، واقفلوا اللي اتحل.'},
+      {title: 'نهاية التجربة', body: 'لما مدة التجربة تخلص، قارن الخطط المعروضة واختار اللي يناسب فريقك.'},
+    ],
+    compareTitle: 'قارن الخطط بالأرقام',
+    comparePlanLabel: 'الخطة',
+    comparePriceLabel: 'السعر',
+    devicesLabel: 'أرقام واتساب',
+    usersLabel: 'المستخدمين',
+    storageLabelText: 'مساحة الوسائط',
+    diskLabelText: 'مساحة القرص',
+    durationLabel: 'مدة الخطة',
+    durationDaysValue: (n) => `${n} يوم`,
+    notSet: 'غير محددة',
+    faqTitle: 'أسئلة سريعة عن التجربة والخطط',
+    faqTrialQ: 'التجربة المجانية بتشتغل إزاي؟',
+    faqTrialEnabled: (days) => `بتسجّل حساب شركتك من نموذج التسجيل تحت، فتبدأ تجربة مجانية ${days} يوم بالحدود المعروضة في قسم الأسعار. اربط رقم واتساب، ادعُ فريقك، وعالجوا المحادثات من صندوق واحد لحد ما المدة تخلص.`,
+    faqTrialUnavailable: 'شروط التجربة مش متاحة دلوقتي في الصفحة دي، فالتسجيل التجريبي متوقف لحد ما تظهر. لو عندك حساب بالفعل، سجّل دخولك من فوق.',
+    faqPlanClickQ: 'لما أضغط زر خطة معينة، إيه اللي بيحصل؟',
+    faqPlanClickA: 'الضغطة بتسجّل اختيارك هنا في الصفحة بس وبتنقلك لنموذج التسجيل، والتسجيل بيبدأ التجربة المجانية. هي مش شراء ومش بتختار خطة مدفوعة في النظام.',
+    faqLimitsQ: 'أرقام الحدود دي معناها إيه؟',
+    faqLimitsA: 'دي حدود الخطة المعروضة: عدد أرقام واتساب، وعدد المستخدمين، ومساحة الوسائط، ومساحة القرص — وكل واحدة منفصلة عن التانية. «بدون حد» معناها إن الحد ده مش محطوط له رقم في الخطة.',
+    faqPeriodQ: 'فترة السعر معناها إيه؟',
+    faqPeriodA: 'السعر مكتوب جنبه فترته: «/ شهر» أو «/ سنة» أو «مرة واحدة». ولو مكتوب «تواصل معنا» فده معناه إن سعر الخطة دي مش معروض هنا.',
+    selectedPlan: (name, price) => `اخترت خطة «${name}» (${price}) كنقطة بداية. التسجيل تحت بيبدأ التجربة المجانية — هو مش شراء ومش بيختار الخطة المدفوعة دي في النظام.`,
+    clearSelectedPlan: 'إلغاء اختيار الخطة',
+    ctaDisabledReason: 'زر التجربة متوقف لحد ما شروط التجربة تتحمل وتكون مفعّلة.',
     signupTitle: 'ابدأ تجربتك المجانية',
     signupSub: 'اعمل حساب شركتك في دقيقة، وادخل على الصندوق على طول.',
     trialDays: (n) => `تجربة مجانية ${n} يوم`,
@@ -223,6 +285,39 @@ export const landingCopy: Record<LandingLang, LandingCopy> = {
     disk: (n) => `Disk space: ${n}`,
     planDuration: (n) => `Plan duration: ${n} days`,
     planCta: 'Start with the trial',
+    featuresHeading: 'Features',
+    limitsHeading: 'Plan limits',
+    trialStripTitle: 'How the free trial runs',
+    trialStripIntro: (days) => `Sign up and start a ${days}-day free trial with the limits shown here — no payment is collected now.`,
+    trialTimeline: [
+      {title: 'Connect a WhatsApp number', body: 'Scan a QR code once with your company number and chats land in the team inbox.'},
+      {title: 'Invite your team', body: 'Add teammates within the user limit shown for the trial.'},
+      {title: 'Handle conversations', body: 'Claim or assign chats, reply from one place, and close what is resolved.'},
+      {title: 'Trial end', body: 'When the trial period ends, compare the plans shown and pick the one that fits your team.'},
+    ],
+    compareTitle: 'Compare plans by the numbers',
+    comparePlanLabel: 'Plan',
+    comparePriceLabel: 'Price',
+    devicesLabel: 'WhatsApp numbers',
+    usersLabel: 'Users',
+    storageLabelText: 'Media storage',
+    diskLabelText: 'Disk space',
+    durationLabel: 'Plan duration',
+    durationDaysValue: (n) => `${n} days`,
+    notSet: 'Not set',
+    faqTitle: 'Quick questions about the trial and plans',
+    faqTrialQ: 'How does the free trial work?',
+    faqTrialEnabled: (days) => `You register your company account in the signup form below, which starts a ${days}-day free trial with the limits shown in the pricing section. Connect a WhatsApp number, invite your team, and handle conversations from one inbox until the period ends.`,
+    faqTrialUnavailable: 'Trial terms are not available on this page right now, so trial signup is paused until they appear. If you already have an account, sign in above.',
+    faqPlanClickQ: 'What happens when I click a plan?',
+    faqPlanClickA: 'The click only records your pick here on this page and takes you to the signup form, and signup starts the free trial. It does not buy or select a paid plan in the system.',
+    faqLimitsQ: 'What do the limit numbers mean?',
+    faqLimitsA: 'They are the plan limits shown on each card: WhatsApp numbers, users, media storage, and disk space — each one separate from the others. “Unlimited” means no numeric cap is set for that limit on the plan.',
+    faqPeriodQ: 'What does the price period mean?',
+    faqPeriodA: 'The period is written next to the price: “/ month”, “/ year”, or “one-time”. If a card says “Contact us”, that plan’s price is not shown here.',
+    selectedPlan: (name, price) => `You picked the “${name}” plan (${price}) as your starting point. Signup below starts your free trial — it does not buy or select this paid plan in the system.`,
+    clearSelectedPlan: 'Clear plan pick',
+    ctaDisabledReason: 'The trial button is paused until trial terms load and are enabled.',
     signupTitle: 'Start your free trial',
     signupSub: 'Create your company account in a minute and land straight in the inbox.',
     trialDays: (n) => `${n}-day free trial`,
@@ -300,19 +395,49 @@ export function storageLabel(bytes: number, lang: LandingLang): string {
   return bytes > 0 ? formatBytesShort(bytes, lang) : landingCopy[lang].unlimited;
 }
 
-/** Price line from minor units; no price set → contact-us label. */
-export function planPriceLabel(plan: PublicPlan, lang: LandingLang): string {
-  const copy = landingCopy[lang];
-  if (!plan.price_amount || plan.price_amount <= 0) return copy.contactUs;
+/**
+ * Formatted price amount from minor units (paywall clarity: the
+ * billed amount is the most prominent element on the card). Latin
+ * digits in both languages via the app-wide formatter in
+ * src/lib/format.ts (Intl grouping/decimals). Null when no
+ * price is set — that renders as contact-us, never as free.
+ */
+export function formatPlanPriceAmount(plan: PublicPlan, lang: LandingLang): string | null {
+  if (!Number.isFinite(plan.price_amount) || plan.price_amount <= 0) return null;
   const amount = plan.price_amount / 100;
-  const amountText = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
-  const currency = plan.price_currency.trim();
+  const fractionDigits = Number.isInteger(amount) ? 0 : 2;
+  // Single home for number formatting (src/lib/format.ts).
+  return formatNumber(amount, lang, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: 2,
+  });
+}
+
+export interface PlanPriceParts {
+  /** Null = no price set (contact-us card). */
+  amount: string | null;
+  /** Raw currency code exactly as configured; never translated. */
+  currency: string;
+  period: string;
+}
+
+export function planPriceParts(plan: PublicPlan, lang: LandingLang): PlanPriceParts {
+  const copy = landingCopy[lang];
+  const amount = formatPlanPriceAmount(plan, lang);
+  if (amount === null) return {amount: null, currency: '', period: ''};
   const period =
     plan.price_period === 'month' ? copy.perMonth
     : plan.price_period === 'year' ? copy.perYear
     : plan.price_period === 'once' ? copy.oneTime
     : '';
-  return [amountText, currency, period].filter(Boolean).join(' ');
+  return {amount, currency: plan.price_currency.trim(), period};
+}
+
+/** Price line from minor units; no price set → contact-us label. */
+export function planPriceLabel(plan: PublicPlan, lang: LandingLang): string {
+  const parts = planPriceParts(plan, lang);
+  if (parts.amount === null) return landingCopy[lang].contactUs;
+  return [parts.amount, parts.currency, parts.period].filter(Boolean).join(' ');
 }
 
 export function trialLimitLines(trial: PublicTrial, lang: LandingLang): string[] {
@@ -327,13 +452,69 @@ export function trialLimitLines(trial: PublicTrial, lang: LandingLang): string[]
 
 export function planLimitLines(plan: PublicPlan, lang: LandingLang): string[] {
   const copy = landingCopy[lang];
+  // Duration is not a limit: the card shows it as a muted subline
+  // under the price (only when set), separate from this list.
   return [
     copy.devices(limitLabel(plan.max_devices, lang)),
     copy.users(limitLabel(plan.max_users, lang)),
     copy.storage(storageLabel(plan.storage_quota_bytes, lang)),
     copy.disk(storageLabel(plan.disk_quota_bytes, lang)),
-    // Duration 0 = not set on the plan; only claim a duration that exists.
-    ...(plan.duration_days > 0 ? [copy.planDuration(plan.duration_days)] : []),
+  ];
+}
+
+export interface ComparisonRow {
+  key: 'price' | 'devices' | 'users' | 'storage' | 'disk' | 'duration';
+  label: string;
+  values: string[];
+}
+
+/**
+ * Numeric comparison rows, generated only from the structured plan
+ * fields. Free-text features are never turned into a check/dash
+ * matrix — the copy does not support per-feature presence claims.
+ */
+export function comparisonRows(plans: PublicPlan[], lang: LandingLang): ComparisonRow[] {
+  const copy = landingCopy[lang];
+  return [
+    {key: 'price', label: copy.comparePriceLabel, values: plans.map((p) => planPriceLabel(p, lang))},
+    {key: 'devices', label: copy.devicesLabel, values: plans.map((p) => limitLabel(p.max_devices, lang))},
+    {key: 'users', label: copy.usersLabel, values: plans.map((p) => limitLabel(p.max_users, lang))},
+    {key: 'storage', label: copy.storageLabelText, values: plans.map((p) => storageLabel(p.storage_quota_bytes, lang))},
+    {key: 'disk', label: copy.diskLabelText, values: plans.map((p) => storageLabel(p.disk_quota_bytes, lang))},
+    {
+      key: 'duration',
+      label: copy.durationLabel,
+      values: plans.map((p) => (p.duration_days > 0 ? copy.durationDaysValue(p.duration_days) : copy.notSet)),
+    },
+  ];
+}
+
+/**
+ * Banner near signup after a plan CTA click. The pick is page state
+ * only: signup starts the trial and does not buy/select the paid
+ * plan in the backend (no plan id is sent).
+ */
+export function selectedPlanMessage(plan: PublicPlan, lang: LandingLang): string {
+  const name = pickLocalized(plan.name_ar, plan.name_en, lang) || landingCopy[lang].product;
+  return landingCopy[lang].selectedPlan(name, planPriceLabel(plan, lang));
+}
+
+export interface LandingFaq {
+  q: string;
+  a: string;
+}
+
+/** Objection FAQ from existing data/copy only — no invented terms. */
+export function landingFaqs(trial: PublicTrial | null, lang: LandingLang): LandingFaq[] {
+  const copy = landingCopy[lang];
+  return [
+    {
+      q: copy.faqTrialQ,
+      a: trial?.enabled ? copy.faqTrialEnabled(trial.duration_days) : copy.faqTrialUnavailable,
+    },
+    {q: copy.faqPlanClickQ, a: copy.faqPlanClickA},
+    {q: copy.faqLimitsQ, a: copy.faqLimitsA},
+    {q: copy.faqPeriodQ, a: copy.faqPeriodA},
   ];
 }
 

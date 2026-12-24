@@ -45,17 +45,18 @@ describe('landing (PR4)', () => {
     assert.ok(withDisk.some((l) => l.includes('مساحة قرص') && l.includes('2')), withDisk.join(' | '));
   });
 
-  it('plan cards show separate disk quota and plan duration', () => {
+  it('plan cards show separate disk quota; duration is a subline, not a limit', () => {
     const lines = planLimitLines({...plan, disk_quota_bytes: 2147483648, duration_days: 61}, 'en');
     assert.ok(lines.includes('Disk space: 2 GB'), lines.join(' | '));
-    assert.ok(lines.includes('Plan duration: 61 days'), lines.join(' | '));
+    assert.ok(!lines.some((l) => l.startsWith('Plan duration')), lines.join(' | '));
     const ar = planLimitLines({...plan, disk_quota_bytes: 2147483648, duration_days: 61}, 'ar');
     assert.ok(ar.some((l) => l.startsWith('مساحة قرص:')), ar.join(' | '));
-    assert.ok(ar.some((l) => l.startsWith('مدة الخطة: 61')), ar.join(' | '));
-    // Duration 0 = not set: no duration claim; disk 0 = unlimited.
+    // Duration copy still exists for the card subline (shown only when > 0).
+    assert.equal(landingCopy.en.planDuration(61), 'Plan duration: 61 days');
+    assert.ok(landingCopy.ar.planDuration(61).startsWith('مدة الخطة: 61'));
+    // Disk 0 = unlimited.
     const unset = planLimitLines({...plan, disk_quota_bytes: 0, duration_days: 0}, 'en');
     assert.ok(unset.includes('Disk space: Unlimited'), unset.join(' | '));
-    assert.ok(!unset.some((l) => l.startsWith('Plan duration')), unset.join(' | '));
   });
 
   it('copy does not promise assignment or timely replies', () => {
