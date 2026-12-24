@@ -184,6 +184,7 @@ describe('multi-gateway-stage6-convergence', () => {
       permissions: [
         'chats:read',
         'chats:write',
+        'chats:create',
         'chats:revoke_own',
         'chats:assign',
         'chats:close',

@@ -1,8 +1,19 @@
 import type {NextFunction, Response} from 'express';
-import {getCachedMessage, type ConversationNote, type PublicUser} from '../db.ts';
+import {
+  getCachedMessage,
+  hasExistingChatHistory,
+  type ConversationNote,
+  type PublicUser,
+} from '../db.ts';
 import {GowaError} from '../errors.ts';
 import {assertDeviceAccess, handleRouteError, readRequestConnectionId} from './auth.ts';
 import {hasChatReadPermission, hasPermission, isAdminSubject} from '../rbac.ts';
+import {
+  isGroupJid,
+  isNewsletterJid,
+  isStatusBroadcastJid,
+  normalizeWhatsAppJid,
+} from '../../shared/whatsapp-identity.ts';
 import {decodeRouteParam} from '../security.ts';
 import {
   assertChatContentAccess,
@@ -124,6 +135,41 @@ export async function assertInboxSendContext(
     connectionId: options?.connectionId,
     liveIndex: options?.liveIndex,
   });
+}
+
+/**
+ * chats:create gate for interactive user sends (text / media / forward
+ * target / creating a scheduled send). Starting a conversation — the
+ * first send to a (connection, device, jid) with no conversation on
+ * record (see hasExistingChatHistory for the exact definition and its
+ * limits) — requires chats:create on top of the route's chats:write /
+ * schedules:write. Replying in an existing chat needs no create.
+ *
+ * Exempt by design, and why:
+ * - group / newsletter / status JIDs: joining or creating a group is
+ *   already gated by groups:write, and a group the device belongs to
+ *   exists whether or not its messages were cached here;
+ * - reactions and revokes: they act on an existing message;
+ * - automatic sends (business-hours reply, call auto-reject message,
+ *   close-rating prompt) and already-created schedules executing on
+ *   the gateway: no interactive user is starting anything.
+ */
+export function assertCanStartChatIfNew(
+  user: PublicUser,
+  deviceId: string,
+  chatJid: string,
+  connectionId = '',
+): void {
+  if (hasPermission(user, 'chats', 'create')) return;
+  if (isGroupJid(chatJid) || isNewsletterJid(chatJid) || isStatusBroadcastJid(chatJid)) return;
+  const normalized = normalizeWhatsAppJid(chatJid);
+  const candidates = normalized && normalized !== chatJid ? [chatJid, normalized] : [chatJid];
+  if (candidates.some((jid) => hasExistingChatHistory(connectionId, deviceId, jid))) return;
+  throw new GowaError(
+    403,
+    'CHATS_CREATE_FORBIDDEN',
+    'ليس لديك صلاحية بدء محادثة جديدة — يمكنك الرد على المحادثات الموجودة فقط',
+  );
 }
 
 /**

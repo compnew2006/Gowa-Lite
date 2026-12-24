@@ -29,6 +29,7 @@ import {
   recordCreatedScheduleOwnership,
 } from '../services/schedule-ownership.ts';
 import {normalizeWhatsAppJid} from '../../shared/whatsapp-identity.ts';
+import {assertCanStartChatIfNew} from '../middleware/inbox-guard.ts';
 import type {AuthedRequest} from '../types.ts';
 
 export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
@@ -100,6 +101,11 @@ export function registerScheduleRoutes(wsBridge: GowaWsBridge): Router {
         if (payloadChatJid && getDeletedChat(connectionId, deviceId, payloadChatJid)) {
           res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
           return;
+        }
+        // Same chats:create gate as the chat-drawer schedule route:
+        // scheduling the first-ever message to a number starts a chat.
+        if (payloadChatJid) {
+          assertCanStartChatIfNew(req.user!, deviceId, payloadChatJid, connectionId);
         }
         const result = await createScheduleViaGowa(deviceId, payload, undefined, undefined, connectionId);
         await recordCreatedScheduleOwnership(

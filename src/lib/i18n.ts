@@ -69,6 +69,7 @@ const ar = {
     LAST_ADMIN_PROTECTED: 'لا يمكن حذف أو تعطيل آخر مسؤول',
     LAST_SUPER_ADMIN_PROTECTED: 'لا يمكن حذف أو تعطيل آخر مسؤول منصة',
     FORBIDDEN: 'غير مصرح لك بتنفيذ هذا الإجراء',
+    CHATS_CREATE_FORBIDDEN: 'ليس لديك صلاحية بدء محادثة جديدة — يمكنك الرد على المحادثات الموجودة فقط',
     DEVICE_FORBIDDEN: 'غير مصرح لك بالوصول إلى حساب واتساب هذا',
     SEND_ALREADY_IN_PROGRESS: 'الإرسال جارٍ بالفعل، انتظر لحظة',
     DEVICE_NOT_READY: 'حساب الواتساب غير جاهز حاليًا',
@@ -1256,6 +1257,7 @@ const ar = {
     actions: {
       'chats:read': 'عرض المحادثات والرسائل',
       'chats:write': 'إرسال الردود والوسائط وإعادة التوجيه',
+      'chats:create': 'بدء محادثة جديدة',
       'chats:revoke': 'حذف الرسائل لدى الجميع',
       'chats:revoke_own': 'سحب رسائلي فقط لدى الجميع',
       'chats:view_all': 'رؤية محادثات جميع الوكلاء',

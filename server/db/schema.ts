@@ -16,6 +16,8 @@ import {db, queryAll, queryOne, withImmediateTransaction} from './connection.ts'
  * On failure the error names the bootstrap; the caller decides whether
  * to block startup (server.ts does).
  */
+const CHATS_CREATE_BACKFILL_MARKER = 'chats_create_permission_backfill_v1';
+
 export function seedAndMigrateRbac(): void {
   const sp = 'gowa_rbac_seed';
   db.exec(`SAVEPOINT ${sp}`);
@@ -73,6 +75,29 @@ export function seedAndMigrateRbac(): void {
       db.prepare("UPDATE users SET role_id = ? WHERE role != 'admin' AND role_id IS NULL").run(
         agentId,
       );
+    }
+
+    // chats:create back-compat (one-time): the permission did not exist
+    // before, so every pre-existing role holding chats:write could
+    // already start chats — grant chats:create to exactly those roles
+    // once, guarded by a settings marker. After the marker is set the
+    // grant never re-runs, so a role an admin later strips of
+    // chats:create (or a new write-only role) stays write-only.
+    // System roles are reseeded from their definitions above and
+    // already carry it; this covers custom roles.
+    const chatsCreateBackfill = queryOne<{value: string}>(
+      'SELECT value FROM settings WHERE key = ?',
+      CHATS_CREATE_BACKFILL_MARKER,
+    );
+    if (!chatsCreateBackfill) {
+      db.exec(`
+        INSERT OR IGNORE INTO role_permissions (role_id, permission_key)
+        SELECT role_id, 'chats:create' FROM role_permissions
+        WHERE permission_key = 'chats:write'
+      `);
+      db.prepare(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))",
+      ).run(CHATS_CREATE_BACKFILL_MARKER, new Date().toISOString());
     }
 
     db.exec(`RELEASE SAVEPOINT ${sp}`);

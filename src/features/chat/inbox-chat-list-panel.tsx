@@ -49,6 +49,10 @@ export function InboxChatListPanel({
 }) {
   const user = useAuthStore((s) => s.user);
   const canWriteChats = hasUserPermission(user, 'chats:write');
+  // Starting a chat = opening it AND sending the first message, so the
+  // new-chat button/dialog need chats:create on top of chats:write. A
+  // write-only user replies to existing chats and never sees the button.
+  const canStartNewChat = canWriteChats && hasUserPermission(user, 'chats:create');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const {
     search, setSearch, hasMedia, setHasMedia, unreadOnly, setUnreadOnly,
@@ -106,12 +110,12 @@ export function InboxChatListPanel({
         onSelectedListIdChange={setSelectedListId}
         onRefresh={() => void paginated.refresh()}
         onLoadMore={() => void paginated.loadMore()}
-        onOpenNewChat={canWriteChats ? () => setNewChatOpen(true) : undefined}
+        onOpenNewChat={canStartNewChat ? () => setNewChatOpen(true) : undefined}
         onChatDeleted={onChatDeleted}
         onSelect={onSelect}
         onVisibleCountChange={onVisibleCountChange}
       />
-      {newChatOpen && (
+      {canStartNewChat && newChatOpen && (
         <Suspense fallback={null}>
           <NewChatDialog
             open={newChatOpen}

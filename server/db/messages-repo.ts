@@ -214,6 +214,43 @@ export function getCachedMessage(
   return row ? rowToMessagePayload(row) : null;
 }
 
+/**
+ * Does this (connection, device, chat) already have a conversation on
+ * record? "Existing" for the chats:create gate means EITHER a cached
+ * message row (revoked rows count — the conversation happened) OR a
+ * chat_sync_state row with a real last-message timestamp (history was
+ * synced even if the message cache was later pruned). A deleted chat
+ * has both purged, so re-opening it counts as starting a new chat.
+ * Limits: identity is the exact JID — a person known only under an
+ * @lid JID is "new" when addressed by phone JID (and vice versa), and
+ * a chat that exists on WhatsApp/the gateway but was never synced
+ * into this database is also "new" here.
+ */
+export function hasExistingChatHistory(
+  connectionId: string,
+  deviceId: string,
+  chatJid: string,
+): boolean {
+  if (!deviceId || !chatJid) return false;
+  const row = queryOne<{found: number}>(
+    `SELECT EXISTS(
+       SELECT 1 FROM cached_messages
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
+     ) OR EXISTS(
+       SELECT 1 FROM chat_sync_state
+       WHERE connection_id = ? AND device_id = ? AND chat_jid = ?
+         AND last_message_ms > 0
+     ) AS found`,
+    connectionId,
+    deviceId,
+    chatJid,
+    connectionId,
+    deviceId,
+    chatJid,
+  );
+  return row?.found === 1;
+}
+
 export function upsertCachedMessages(
   deviceId: string,
   chatJid: string,

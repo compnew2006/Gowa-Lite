@@ -94,6 +94,7 @@ export {initializeFirstAdmin} from './db/bootstrap-repo.ts';
 
 export {
   getCachedMessage,
+  hasExistingChatHistory,
   markCachedMessageRevoked,
   storeMessageReaction,
   syncAndMergeChatMessages,

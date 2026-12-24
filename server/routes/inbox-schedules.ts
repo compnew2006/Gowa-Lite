@@ -20,7 +20,7 @@ import {filterAllowedDevices} from '../rbac.ts';
 import {decodeRouteParam} from '../security.ts';
 import {getChatContentAccessState} from '../services/chat-lifecycle.ts';
 import {resolveDefaultConnectionId, resolveOwnedDeviceConnection, resolveRoutingConnectionId, resolveWriteConnectionIdStrict} from '../services/gateway-binding.ts';
-import {requireInboxChatAccess} from '../middleware/inbox-guard.ts';
+import {assertCanStartChatIfNew, requireInboxChatAccess} from '../middleware/inbox-guard.ts';
 import {
   MAX_MEDIA_UPLOAD_BYTES,
   normalizePhoneQueryForGowa,
@@ -337,6 +337,10 @@ export function registerInboxScheduleRoutes(router: Router, wsBridge: GowaWsBrid
           res.status(404).json({code: 'CHAT_DELETED', message: 'المحادثة محذوفة'});
           return;
         }
+        // Creating a scheduled send to a number with no existing chat
+        // starts that chat when it fires — same chats:create gate as
+        // an immediate first send. Existing schedules are untouched.
+        assertCanStartChatIfNew(req.user!, deviceId, chatJid, connectionId);
         if (!(await parseScheduleUpload(req, res))) return;
         const uploaded = req.file;
         const body = normalizeScheduleBody(
