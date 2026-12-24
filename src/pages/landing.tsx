@@ -5,6 +5,14 @@
 // terms from GET /api/public/trial, signup POST /api/public/signup
 // with auto-login into the app. Logged-in users never see this page:
 // App routes them into the app instead.
+//
+// Pricing clarity (paywall-expert principles, owner order
+// 2026-12-24): five-second clarity (what it costs + one clear CTA),
+// the billed amount most prominent, a trial timeline before the
+// cards, localized formatting, and honest copy only — no invented
+// prices, discounts, urgency, or social proof. A plan CTA click is
+// page state only; signup starts the trial, it never buys/selects
+// a paid plan (no plan id is sent).
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {
   ArrowDown,
@@ -25,11 +33,14 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {InboxMockup} from '@/features/landing/inbox-mockup';
 import {
+  comparisonRows,
   landingCopy,
+  landingFaqs,
   pickLocalized,
   planFeatureLines,
   planLimitLines,
-  planPriceLabel,
+  planPriceParts,
+  selectedPlanMessage,
   signupErrorMessage,
   trialLimitLines,
   type LandingLang,
@@ -72,6 +83,9 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
   const [trialError, setTrialError] = useState(false);
   const signupRef = useRef<HTMLElement | null>(null);
   const pricingRef = useRef<HTMLElement | null>(null);
+  // Plan picked via a pricing CTA — UI context for the signup
+  // banner only, never sent to the backend.
+  const [selectedPlan, setSelectedPlan] = useState<PublicPlan | null>(null);
 
   const [tenantName, setTenantName] = useState('');
   const [username, setUsername] = useState('');
@@ -128,10 +142,14 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
     loadTrial();
   }, [loadPlans, loadTrial]);
 
+  const scrollBehavior = (): ScrollBehavior =>
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+
   useEffect(() => {
     if (focusSignup) {
-      signupRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+      signupRef.current?.scrollIntoView({behavior: scrollBehavior(), block: 'start'});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSignup]);
 
   const toggleLang = () => {
@@ -146,7 +164,16 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
   };
 
   const scrollToSignup = () => {
-    signupRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    // A generic trial CTA is not a plan pick — drop any stale pick
+    // so the signup banner never names a plan the user did not just
+    // choose.
+    setSelectedPlan(null);
+    signupRef.current?.scrollIntoView({behavior: scrollBehavior(), block: 'start'});
+  };
+
+  const choosePlan = (plan: PublicPlan) => {
+    setSelectedPlan(plan);
+    signupRef.current?.scrollIntoView({behavior: scrollBehavior(), block: 'start'});
   };
 
   const trialDisabled = trial !== null && !trial.enabled;
@@ -228,7 +255,14 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
             >
               {copy.login}
             </Link>
-            <Button type="button" size="sm" onClick={scrollToSignup} disabled={trialUnavailable} className="hidden sm:inline-flex">
+            <Button
+              type="button"
+              size="sm"
+              onClick={scrollToSignup}
+              disabled={trialUnavailable}
+              aria-describedby={trialUnavailable ? 'trial-cta-disabled-reason' : undefined}
+              className="hidden sm:inline-flex"
+            >
               {copy.startTrial}
             </Button>
           </span>
@@ -236,6 +270,11 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
       </header>
 
       <main className="mx-auto max-w-6xl px-4">
+        {trialUnavailable && (
+          <p id="trial-cta-disabled-reason" className="sr-only">
+            {copy.ctaDisabledReason}
+          </p>
+        )}
         {/* Hero */}
         <section className="grid items-center gap-10 py-12 lg:grid-cols-2 lg:py-16">
           <div>
@@ -248,14 +287,20 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
             </h1>
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">{copy.heroSub}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Button type="button" size="lg" onClick={scrollToSignup} disabled={trialUnavailable}>
+              <Button
+                type="button"
+                size="lg"
+                onClick={scrollToSignup}
+                disabled={trialUnavailable}
+                aria-describedby={trialUnavailable ? 'trial-cta-disabled-reason' : undefined}
+              >
                 {copy.startTrial}
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 size="lg"
-                onClick={() => pricingRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'})}
+                onClick={() => pricingRef.current?.scrollIntoView({behavior: scrollBehavior(), block: 'start'})}
               >
                 {copy.seePricing}
                 <ArrowDown className="size-4" />
@@ -285,8 +330,8 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         </section>
 
         {/* Pain */}
-        <section className="py-10">
-          <h2 className="text-2xl font-bold text-balance">{copy.painTitle}</h2>
+        <section className="py-10" aria-labelledby="pain-title">
+          <h2 id="pain-title" className="text-2xl font-bold text-balance">{copy.painTitle}</h2>
           <ul className="mt-6 grid gap-3 sm:grid-cols-2">
             {copy.pains.map((pain) => (
               <li key={pain} className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-4 text-sm leading-relaxed">
@@ -298,8 +343,8 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         </section>
 
         {/* Solution */}
-        <section className="py-10">
-          <h2 className="text-2xl font-bold text-balance">{copy.solutionTitle}</h2>
+        <section className="py-10" aria-labelledby="solution-title">
+          <h2 id="solution-title" className="text-2xl font-bold text-balance">{copy.solutionTitle}</h2>
           <p className="mt-3 max-w-3xl leading-relaxed text-muted-foreground">{copy.solutionSub}</p>
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {copy.features.map((feature) => (
@@ -315,8 +360,8 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         </section>
 
         {/* How it works */}
-        <section className="py-10">
-          <h2 className="text-2xl font-bold">{copy.howTitle}</h2>
+        <section className="py-10" aria-labelledby="how-title">
+          <h2 id="how-title" className="text-2xl font-bold">{copy.howTitle}</h2>
           <ol className="mt-6 grid gap-3 sm:grid-cols-3">
             {copy.steps.map((step, i) => (
               <li key={step.title} className="rounded-xl border border-border bg-card p-4">
@@ -331,9 +376,44 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
         </section>
 
         {/* Pricing */}
-        <section ref={pricingRef} id="pricing" className="scroll-mt-20 py-10">
-          <h2 className="text-2xl font-bold">{copy.pricingTitle}</h2>
+        <section ref={pricingRef} id="pricing" className="scroll-mt-20 py-10" aria-labelledby="pricing-title">
+          <h2 id="pricing-title" className="text-2xl font-bold">{copy.pricingTitle}</h2>
           <p className="mt-2 text-muted-foreground">{copy.pricingSub}</p>
+
+          {/* Trial explainer: only once terms loaded AND enabled —
+              a disabled/failed trial must not show a timeline that
+              implies signup is open (F-13). */}
+          {trial?.enabled && (
+            <div
+              className="mt-6 rounded-2xl border border-primary/30 bg-accent/40 p-5"
+              aria-labelledby="trial-strip-title"
+            >
+              <h3 id="trial-strip-title" className="font-bold">{copy.trialStripTitle}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                {copy.trialStripIntro(trial.duration_days)}
+              </p>
+              <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
+                {trialLimitLines(trial, lang).map((line) => (
+                  <li key={line} className="flex items-center gap-1.5">
+                    <Check className="size-4 text-primary" />
+                    {line}
+                  </li>
+                ))}
+              </ul>
+              <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {copy.trialTimeline.map((step, i) => (
+                  <li key={step.title} className="rounded-xl border border-border bg-card p-3.5">
+                    <span className="flex size-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                      {i + 1}
+                    </span>
+                    <h4 className="mt-2.5 text-sm font-bold">{step.title}</h4>
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{step.body}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
           {plansError ? (
             <div role="alert" className="mt-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
               <p>{copy.pricingError}</p>
@@ -351,41 +431,166 @@ export default function LandingPage({focusSignup = false}: {focusSignup?: boolea
               {copy.pricingEmpty}
             </p>
           ) : (
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {plans.map((plan) => (
-                <article key={plan.id} className="flex flex-col rounded-2xl border border-border bg-card p-5">
-                  <h3 className="text-lg font-bold">
-                    {pickLocalized(plan.name_ar, plan.name_en, lang) || copy.product}
-                  </h3>
-                  <p className="mt-2 text-2xl font-extrabold text-primary">{planPriceLabel(plan, lang)}</p>
-                  <ul className="mt-4 flex flex-col gap-1.5 text-sm">
-                    {planLimitLines(plan, lang).map((line) => (
-                      <li key={line} className="flex items-center gap-1.5">
-                        <Check className="size-4 shrink-0 text-primary" />
-                        {line}
-                      </li>
-                    ))}
-                    {planFeatureLines(plan, lang).map((line) => (
-                      <li key={line} className="flex items-start gap-1.5">
-                        <Check className="mt-0.5 size-4 shrink-0 text-primary" />
-                        <span>{line}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Button type="button" className="mt-5 w-full" onClick={scrollToSignup} disabled={trialUnavailable}>
-                    {copy.planCta}
-                  </Button>
-                </article>
+            <>
+              <div
+                className={
+                  plans.length === 1
+                    ? 'mx-auto mt-6 grid max-w-md gap-4'
+                    : plans.length === 2
+                      ? 'mx-auto mt-6 grid max-w-3xl gap-4 sm:grid-cols-2'
+                      : 'mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3'
+                }
+              >
+                {plans.map((plan) => {
+                  const price = planPriceParts(plan, lang);
+                  const features = planFeatureLines(plan, lang);
+                  const isSelected = selectedPlan?.id === plan.id;
+                  return (
+                    <article
+                      key={plan.id}
+                      className={`flex h-full flex-col rounded-2xl border bg-card p-5 ${
+                        isSelected ? 'border-primary ring-2 ring-primary/40' : 'border-border'
+                      }`}
+                    >
+                      <h3 className="text-lg font-bold">
+                        {pickLocalized(plan.name_ar, plan.name_en, lang) || copy.product}
+                      </h3>
+                      {price.amount !== null ? (
+                        <p className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
+                          <span className="text-4xl font-extrabold tracking-tight text-primary">{price.amount}</span>
+                          {price.currency && (
+                            <span className="text-sm font-semibold text-muted-foreground">{price.currency}</span>
+                          )}
+                          {price.period && (
+                            <span className="text-sm text-muted-foreground">{price.period}</span>
+                          )}
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-2xl font-extrabold text-primary">{copy.contactUs}</p>
+                      )}
+                      {plan.duration_days > 0 && (
+                        <p className="mt-1 text-sm whitespace-nowrap text-muted-foreground">{copy.planDuration(plan.duration_days)}</p>
+                      )}
+                      <h4 className="mt-5 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                        {copy.limitsHeading}
+                      </h4>
+                      <ul className="mt-2 flex flex-col gap-1.5 text-sm">
+                        {planLimitLines(plan, lang).map((line) => (
+                          <li key={line} className="flex items-center gap-1.5">
+                            <Check className="size-4 shrink-0 text-primary" />
+                            {line}
+                          </li>
+                        ))}
+                      </ul>
+                      {features.length > 0 && (
+                        <>
+                          <h4 className="mt-4 text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                            {copy.featuresHeading}
+                          </h4>
+                          <ul className="mt-2 flex flex-col gap-1.5 text-sm">
+                            {features.map((line) => (
+                              <li key={line} className="flex items-start gap-1.5">
+                                <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+                                <span>{line}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+                      <div className="mt-auto pt-5">
+                        <Button
+                          type="button"
+                          className="w-full"
+                          onClick={() => choosePlan(plan)}
+                          disabled={trialUnavailable}
+                          aria-describedby={trialUnavailable ? 'trial-cta-disabled-reason' : undefined}
+                        >
+                          {copy.planCta}
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {plans.length >= 2 && (
+                <div className="mt-10" aria-labelledby="compare-title">
+                  <h3 id="compare-title" className="text-xl font-bold">{copy.compareTitle}</h3>
+                  <div className="mt-4 overflow-x-auto rounded-2xl border border-border bg-card">
+                    <table className="w-full min-w-[560px] border-collapse text-sm">
+                      <caption className="sr-only">{copy.compareTitle}</caption>
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th scope="col" className="sticky start-0 bg-card px-4 py-3 text-start font-bold">
+                            {copy.comparePlanLabel}
+                          </th>
+                          {plans.map((plan) => (
+                            <th key={plan.id} scope="col" className="px-4 py-3 text-start font-bold">
+                              {pickLocalized(plan.name_ar, plan.name_en, lang) || copy.product}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {comparisonRows(plans, lang).map((row) => (
+                          <tr key={row.key} className="border-b border-border last:border-b-0">
+                            <th scope="row" className="sticky start-0 bg-card px-4 py-3 text-start font-medium text-muted-foreground">
+                              {row.label}
+                            </th>
+                            {row.values.map((value, i) => (
+                              <td
+                                key={plans[i].id}
+                                className={`px-4 py-3 text-start whitespace-nowrap ${row.key === 'price' ? 'font-bold text-primary' : ''}`}
+                              >
+                                {value}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          <div className="mt-10" aria-labelledby="faq-title">
+            <h3 id="faq-title" className="text-xl font-bold">{copy.faqTitle}</h3>
+            <div className="mt-4 grid items-start gap-3 sm:grid-cols-2">
+              {landingFaqs(trial, lang).map((faq) => (
+                <details key={faq.q} className="rounded-xl border border-border bg-card p-4">
+                  <summary className="cursor-pointer font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                    {faq.q}
+                  </summary>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{faq.a}</p>
+                </details>
               ))}
             </div>
-          )}
+          </div>
         </section>
 
         {/* Signup */}
-        <section ref={signupRef} id="signup" className="scroll-mt-20 py-10 pb-16">
+        <section ref={signupRef} id="signup" className="scroll-mt-20 py-10 pb-16" aria-labelledby="signup-title">
           <div className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6">
-            <h2 className="text-xl font-bold">{copy.signupTitle}</h2>
+            <h2 id="signup-title" className="text-xl font-bold">{copy.signupTitle}</h2>
             <p className="mt-1.5 text-sm text-muted-foreground">{copy.signupSub}</p>
+            {selectedPlan && trial?.enabled && (
+              <div
+                role="status"
+                className="mt-3 flex items-start gap-2 rounded-lg border border-primary/30 bg-accent/40 px-3 py-2 text-sm leading-relaxed"
+              >
+                <p className="flex-1">{selectedPlanMessage(selectedPlan, lang)}</p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlan(null)}
+                  aria-label={copy.clearSelectedPlan}
+                  className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
             {trial?.enabled && (
               <p className="mt-3 inline-flex rounded-full bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">
                 {copy.trialDays(trial.duration_days)} · {trialLimitLines(trial, lang).join(' · ')}
