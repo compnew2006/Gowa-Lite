@@ -27,6 +27,7 @@ import {
 } from './gateway-binding.ts';
 import {
   assertCanRevokeMessage,
+  assertCanStartChatIfNew,
   assertInboxChatContentAccess,
   assertInboxChatNotBlocked,
   assertInboxChatReadAccess,
@@ -199,6 +200,7 @@ export async function sendTextMessage(params: {
   // exists. The scoped check runs after resolution, below.
   assertInboxDeviceAccess(user, deviceId);
   const {connectionId, liveIndex} = resolveSendConnection(deviceId, params.connectionId, wsBridge);
+  assertCanStartChatIfNew(user, deviceId, chatJid, connectionId);
   await assertInboxSendContext(deviceId, chatJid, {connectionId, liveIndex});
 
   const policyResult = enforceInboxPolicyBeforeSend(user, deviceId, chatJid, undefined, connectionId);
@@ -291,6 +293,7 @@ export async function sendMediaMessage(params: {
   }
 
   assertInboxChatNotBlocked(deviceId, chatJid, connectionId);
+  assertCanStartChatIfNew(user, deviceId, chatJid, connectionId);
   const target = resolveGowaMediaTarget(rawMimeType, rawFilename);
   await assertInboxDeviceConnected(deviceId, undefined, {connectionId, liveIndex});
 
@@ -515,6 +518,7 @@ export async function forwardMessage(params: {
   const sourceConnectionId = sourceResolved.connectionId;
   const targetConnectionId = targetResolved.connectionId;
   assertInboxDeviceAccess(user, targetDeviceId, targetConnectionId);
+  assertCanStartChatIfNew(user, targetDeviceId, targetJid, targetConnectionId);
   assertInboxChatReadAccess(
     user,
     sourceDeviceId,

@@ -40,6 +40,7 @@ export const PERMISSION_GROUPS: PermissionGroupDefinition[] = [
     permissions: [
       {key: 'chats:read', resource: 'chats', action: 'read'},
       {key: 'chats:write', resource: 'chats', action: 'write'},
+      {key: 'chats:create', resource: 'chats', action: 'create'},
       {key: 'chats:revoke', resource: 'chats', action: 'revoke'},
       {key: 'chats:revoke_own', resource: 'chats', action: 'revoke_own'},
       {key: 'chats:view_all', resource: 'chats', action: 'view_all'},
@@ -138,6 +139,7 @@ export const SYSTEM_ROLE_DEFINITIONS: SystemRoleDefinition[] = [
     permissions: [
       'chats:read',
       'chats:write',
+      'chats:create',
       'chats:revoke',
       'chats:view_all',
       'chats:assign',
@@ -170,6 +172,7 @@ export const SYSTEM_ROLE_DEFINITIONS: SystemRoleDefinition[] = [
     permissions: [
       'chats:read',
       'chats:write',
+      'chats:create',
       'chats:revoke_own',
       'chats:assign',
       'chats:close',

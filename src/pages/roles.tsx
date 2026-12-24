@@ -55,6 +55,7 @@ export default function RolesPage() {
   const [newPermissions, setNewPermissions] = useState<string[]>([
     'chats:read',
     'chats:write',
+    'chats:create',
     'notes:read',
     'notes:write',
   ]);
@@ -263,7 +264,7 @@ export default function RolesPage() {
                 setNewName('');
                 setNewDesc('');
                 setNewDefault(false);
-                setNewPermissions(['chats:read', 'chats:write']);
+                setNewPermissions(['chats:read', 'chats:write', 'chats:create']);
                 setCreateOpen(true);
               }}
               className="whitespace-nowrap shrink-0"

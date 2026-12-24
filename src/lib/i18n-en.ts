@@ -50,6 +50,7 @@ const en: AppTranslations = {
     LAST_ADMIN_PROTECTED: 'The last admin cannot be deleted or disabled',
     LAST_SUPER_ADMIN_PROTECTED: 'The last platform admin cannot be deleted or disabled',
     FORBIDDEN: 'You are not allowed to perform this action',
+    CHATS_CREATE_FORBIDDEN: 'You do not have permission to start a new chat — you can only reply to existing chats',
     DEVICE_FORBIDDEN: 'You do not have access to this WhatsApp account',
     SEND_ALREADY_IN_PROGRESS: 'Sending is already in progress, please wait a moment',
     DEVICE_NOT_READY: 'The WhatsApp account is not ready right now',
@@ -1236,6 +1237,7 @@ const en: AppTranslations = {
     actions: {
       'chats:read': 'View chats & messages',
       'chats:write': 'Send replies, media & forward messages',
+      'chats:create': 'Start new chats',
       'chats:revoke': 'Revoke messages for everyone',
       'chats:revoke_own': 'Revoke only my own messages for everyone',
       'chats:view_all': 'View all agents chats',
