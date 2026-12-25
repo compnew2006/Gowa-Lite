@@ -55,10 +55,14 @@ export function mediaPressScope(
   file: {name: string; size: number; lastModified: number},
   caption?: string,
   skipAgentSignature?: boolean,
+  asNote?: boolean,
 ): string {
   return scopeOf([
     'media', connectionId, deviceId, chatJid, file.name, file.size, file.lastModified,
-    caption ?? '', skipAgentSignature ? 'skip-signature' : null,
+    // A video note is a different send from the same file as a
+    // plain video — and it never carries the caption.
+    asNote ? '' : caption ?? '', skipAgentSignature ? 'skip-signature' : null,
+    asNote ? 'video-note' : null,
   ]);
 }
 

@@ -3,6 +3,7 @@ import {getDeleteOpKey, releaseDeleteOpKey} from '@/features/chat/delete-op-key'
 import type {
   ChatInfo,
   ChatListSummary,
+  ChatPresenceAction,
   ChatRedactionReason,
   MessageInfo,
   MuteDuration,
@@ -113,16 +114,29 @@ export function sendUnifiedTextMessage(
 export async function sendUnifiedMediaMessage(
   deviceId: string,
   chatJid: string,
-  payload: {file: File; caption?: string; idempotencyKey?: string; skipAgentSignature?: boolean},
+  payload: {
+    file: File;
+    caption?: string;
+    idempotencyKey?: string;
+    skipAgentSignature?: boolean;
+    // Circular video note (video files only, never with a caption):
+    // sent as the `as_note=true` form field the backend accepts.
+    asNote?: boolean;
+  },
 ): Promise<{message_id: string; status: string}> {
   // Multipart upload: the File goes straight into FormData (field `file`) so
   // the browser streams it without copying the whole file into an
   // ArrayBuffer first. Axios sets the multipart boundary automatically.
   const form = new FormData();
   form.append('file', payload.file, payload.file.name || 'attachment');
-  const caption = payload.caption?.trim();
+  // A video note carries no caption — never send one alongside it,
+  // even if a stale draft caption reaches this layer.
+  const caption = payload.asNote ? '' : payload.caption?.trim();
   if (caption) {
     form.append('caption', caption);
+  }
+  if (payload.asNote) {
+    form.append('as_note', 'true');
   }
   // Review fix 1/3 — the press's idempotency key rides as a FormData
   // field (multipart bodies have no JSON body for the server to read).
@@ -135,6 +149,24 @@ export async function sendUnifiedMediaMessage(
   return results(
     http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/send-media`, form, {
       timeout: 60_000,
+    }),
+  );
+}
+
+/**
+ * Recording presence for a chat (`chats:write` server-side).
+ * Presence only — this never records or uploads audio.
+ */
+export function sendUnifiedChatPresence(
+  deviceId: string,
+  chatJid: string,
+  action: ChatPresenceAction,
+  connectionId?: string,
+): Promise<unknown> {
+  return results(
+    http.post(`/unified/chats/${enc(deviceId)}/${enc(chatJid)}/presence`, {
+      action,
+      ...(connectionId ? {connection_id: connectionId} : {}),
     }),
   );
 }

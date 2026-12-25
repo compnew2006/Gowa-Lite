@@ -65,6 +65,7 @@ import {toApiError} from '@/lib/http';
 import {useI18n} from '@/lib/i18n';
 import {isDownloadableMedia} from '@/lib/media-download';
 import {useMessageActions} from '@/features/chat/use-message-actions';
+import {useRecordingPresence} from '@/features/chat/use-recording-presence';
 import {useMessageHistory} from '@/features/chat/use-message-history';
 import {hasUserAnyPermission, hasUserPermission, useAuthStore} from '@/stores/auth';
 
@@ -142,6 +143,10 @@ export function MessageView({
   // so a repress replays the identical press (same idempotency
   // scope), never a second send.
   const [skipAgentSignature, setSkipAgentSignature] = useState(false);
+  // Circular video note for the staged video attachment. Reset on
+  // chat switch, attachment change/removal (composer effect), and
+  // a confirmed send.
+  const [videoNote, setVideoNote] = useState(false);
 
   useEffect(() => {
     setSearchOpen(false);
@@ -157,6 +162,7 @@ export function MessageView({
     setRevokingMessage(null);
     setForwardingMessage(null);
     setSkipAgentSignature(false);
+    setVideoNote(false);
   }, [chat.connection_id, chat.device_id, chat.jid]);
 
   const lowerJid = chat.jid.toLowerCase();
@@ -302,6 +308,15 @@ export function MessageView({
   });
   const isSendingBlocked = Boolean(lockState);
 
+  // Recording presence (presence only, chats:write): stops on send,
+  // chat switch, unmount, or losing write/device/lock — see hook.
+  const recordingPresence = useRecordingPresence({
+    deviceId: chat.device_id,
+    chatJid: chat.jid,
+    connectionId: chat.connection_id,
+    enabled: canWriteChats && isDeviceReady && !isSendingBlocked && !isContentRedacted,
+  });
+
   const {scrollRef, timelineContentRef, maybeLoadOlder, resetScroll, scheduleScrollToBottom, followLatest} =
     useMessageTimelineScroll({
       scope: JSON.stringify([chat.device_id, chat.jid, search, mediaOnly]),
@@ -333,7 +348,10 @@ export function MessageView({
     invalidateLifecycleScope,
     onSent: (hasAttachment, confirmed) => {
       if (hasAttachment) setAttachment(null);
-      if (confirmed) setSkipAgentSignature(false);
+      if (confirmed) {
+        setSkipAgentSignature(false);
+        setVideoNote(false);
+      }
       if (sendingDraftKeyRef.current && sendingDraftKeyRef.current !== draftKey) {
         setComposerDraft(sendingDraftKeyRef.current, '');
       } else {
@@ -356,9 +374,17 @@ export function MessageView({
     if (!canWriteChats || !isDeviceReady || isAnySending || isSendingBlocked) return;
     const trimmed = draft.trim();
     sendingDraftKeyRef.current = draftKey;
+    // Sending ends the recording presence, whatever goes out.
+    recordingPresence.stop();
     if (attachment) {
       // Review fix 1 — sendMedia mints one idempotency key per press.
-      sendMedia(attachment, trimmed || undefined, skipAgentSignature);
+      const asNote = videoNote && attachment.type.startsWith('video/');
+      sendMedia(
+        attachment,
+        asNote ? undefined : trimmed || undefined,
+        skipAgentSignature,
+        asNote,
+      );
       return;
     }
     if (!trimmed) return;
@@ -566,7 +592,7 @@ export function MessageView({
           deviceDisplayName={chat.device_display_name}
           isDeviceReady={isDeviceReady}
           canWrite={canWriteChats}
-          canSchedule={canWriteSchedules}
+          canSchedule={canWriteSchedules && !videoNote}
           lockState={lockState}
           autoReopenHint={autoReopenHint}
           canReopenFromComposer={canCloseChats}
@@ -580,13 +606,31 @@ export function MessageView({
           replyingTo={replyingTo}
           isSending={isAnySending}
           onDraftChange={updateDraft}
-          onAttachmentChange={setAttachment}
-          onCancelReply={() => setReplyingTo(null)}
+          onAttachmentChange={(file) => {
+            // Cancelling the staged attachment also ends any
+            // recording presence.
+            if (!file) recordingPresence.stop();
+            setAttachment(file);
+          }}
+          onCancelReply={() => {
+            recordingPresence.stop();
+            setReplyingTo(null);
+          }}
           onOpenSchedule={() => setScheduleDialogOpen(true)}
           onSubmit={handleSend}
           agentNameSettings={agentNameQuery.data}
           skipAgentSignature={skipAgentSignature}
           onSkipAgentSignatureChange={setSkipAgentSignature}
+          recordingPresence={recordingPresence.active}
+          recordingPresencePending={recordingPresence.pending}
+          onToggleRecordingPresence={
+            canWriteChats ? () => void recordingPresence.toggle() : undefined
+          }
+          videoNote={videoNote}
+          onVideoNoteChange={setVideoNote}
+          allowVideoNote={
+            lowerJid !== 'status@broadcast' && !lowerJid.endsWith('@newsletter')
+          }
         />
       </div>
 

@@ -13,3 +13,11 @@ export type * from '@/api/contracts/canned-responses';
 export type * from '@/api/contracts/platform-admin';
 export type * from '@/api/contracts/blast';
 export type * from '@/api/contracts/public';
+
+// Privacy contract values (the one runtime export of the contracts):
+// re-exported here so feature code never imports contracts directly.
+export {
+  PRIVACY_SETTINGS,
+  PRIVACY_SETTING_VALUES,
+  isPrivacySettingValue,
+} from '@/api/contracts/profile';

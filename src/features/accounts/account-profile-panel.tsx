@@ -11,8 +11,16 @@ import {
   fileToImageUpload,
   getAccountPrivacy,
   lookupUserAvatar,
+  updateAccountPrivacy,
 } from '@/api/client';
-import type {RegistryDevice} from '@/api/types';
+import {
+  PRIVACY_SETTINGS,
+  PRIVACY_SETTING_VALUES,
+  isPrivacySettingValue,
+  type PrivacySetting,
+  type PrivacySettingValue,
+  type RegistryDevice,
+} from '@/api/types';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -36,6 +44,9 @@ export function AccountProfilePanel({
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const canWriteAccounts = hasUserPermission(user, 'accounts:write');
+  // Privacy edits are their own permission: reading the card stays
+  // accounts:read, only the selects need accounts:privacy.
+  const canEditPrivacy = hasUserPermission(user, 'accounts:privacy');
   const [pushName, setPushName] = useState('');
   const [pushNameError, setPushNameError] = useState(false);
   const [about, setAbout] = useState('');
@@ -51,6 +62,27 @@ export function AccountProfilePanel({
     queryKey: ['account-privacy', connectionId ?? TRANSITIONAL_CONNECTION_ID, device.id],
     queryFn: () => getAccountPrivacy(device.id, connectionId),
     retry: 1,
+  });
+
+  const privacyQueryKey = [
+    'account-privacy',
+    connectionId ?? TRANSITIONAL_CONNECTION_ID,
+    device.id,
+  ] as const;
+  const privacyMutation = useMutation({
+    mutationFn: ({setting, value}: {setting: PrivacySetting; value: PrivacySettingValue}) =>
+      updateAccountPrivacy(device.id, setting, value, connectionId),
+    onSuccess: (data) => {
+      // The POST returns every setting — seed the card with it
+      // instead of refetching.
+      queryClient.setQueryData(privacyQueryKey, data);
+      toastWithView(t.account.privacyUpdatedToast, {
+        label: t.scheduled.viewAction,
+        to: '/account',
+        navigate,
+      });
+    },
+    onError: (err) => toast.error(accountErrorMessage(err, t, t.account.privacyUpdateError)),
   });
 
   const pushNameMutation = useMutation({
@@ -117,9 +149,18 @@ export function AccountProfilePanel({
     onError: (err) => toast.error(accountErrorMessage(err, t, t.account.avatarLoadError)),
   });
 
-  const privacyEntries = Object.entries(privacyQuery.data ?? {}).filter(
+  const privacyData = privacyQuery.data ?? {};
+  const privacyEntries = Object.entries(privacyData).filter(
     ([, v]) => v !== undefined && v !== '',
   );
+  // Known settings render in contract order; anything else the
+  // server returns stays visible read-only below them.
+  const extraPrivacyEntries = privacyEntries.filter(
+    ([key]) => !(PRIVACY_SETTINGS as string[]).includes(key),
+  );
+  const pendingPrivacySetting = privacyMutation.isPending
+    ? privacyMutation.variables?.setting
+    : undefined;
   const title = device.resolved_name || device.alias || device.display_name || device.id;
 
   return (
@@ -311,20 +352,76 @@ export function AccountProfilePanel({
               {t.refresh}
             </Button>
           </div>
-        ) : privacyEntries.length === 0 ? (
+        ) : privacyEntries.length === 0 && !canEditPrivacy ? (
           <p className="p-4 text-xs text-muted-foreground">—</p>
         ) : (
-          <dl className="divide-y divide-border">
-            {privacyEntries.map(([key, value]) => (
-              <div
-                key={key}
-                className="flex items-center justify-between gap-4 px-5 py-2.5 text-xs"
-              >
-                <dt className="text-muted-foreground">{t.account.privacyKeys[key] || key}</dt>
-                <dd className="font-medium text-foreground">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          <>
+            {!canEditPrivacy && (
+              <p className="border-b border-border px-5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                {t.account.privacyReadOnlyHint}
+              </p>
+            )}
+            <dl className="divide-y divide-border">
+              {PRIVACY_SETTINGS.map((setting) => {
+                const value = privacyData[setting];
+                const knownValue = isPrivacySettingValue(setting, value) ? value : undefined;
+                return (
+                  <div
+                    key={setting}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 text-xs"
+                  >
+                    <dt className="text-muted-foreground">
+                      {t.account.privacyKeys[setting] || setting}
+                    </dt>
+                    <dd className="font-medium text-foreground">
+                      {canEditPrivacy ? (
+                        <select
+                          aria-label={t.account.privacyKeys[setting] || setting}
+                          data-privacy-setting={setting}
+                          className="min-w-[170px] rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+                          value={knownValue ?? ''}
+                          disabled={privacyMutation.isPending}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            if (isPrivacySettingValue(setting, next)) {
+                              privacyMutation.mutate({setting, value: next});
+                            }
+                          }}
+                        >
+                          {!knownValue && (
+                            <option value="" disabled>
+                              {value ? t.account.privacyValues[value] || value : '—'}
+                            </option>
+                          )}
+                          {PRIVACY_SETTING_VALUES[setting].map((option) => (
+                            <option key={option} value={option}>
+                              {t.account.privacyValues[option] || option}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        (value && (t.account.privacyValues[value] || value)) || '—'
+                      )}
+                      {pendingPrivacySetting === setting && (
+                        <span className="ms-2 text-[11px] text-muted-foreground">{t.loading}</span>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
+              {extraPrivacyEntries.map(([key, value]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-4 px-5 py-2.5 text-xs"
+                >
+                  <dt className="text-muted-foreground">{t.account.privacyKeys[key] || key}</dt>
+                  <dd className="font-medium text-foreground">
+                    {(value && (t.account.privacyValues[value] || value)) || value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
         )}
       </div>
     </div>

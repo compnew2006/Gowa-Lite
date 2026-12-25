@@ -106,17 +106,18 @@ export function useMessageActions({
   });
 
   const sendMediaMutation = useMutation({
-    mutationFn: ({file, caption, idempotencyKey, skipAgentSignature}: {
+    mutationFn: ({file, caption, idempotencyKey, skipAgentSignature, asNote}: {
       file: File;
       caption?: string;
       skipAgentSignature?: boolean;
+      asNote?: boolean;
       // Review fix 1/3 — the press's key, generated once per press by
       // sendMedia below.
       idempotencyKey: string;
       // F-NEW-1 — the draft's scope, as for the text send.
       scope: string;
     }) =>
-      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption, idempotencyKey, skipAgentSignature}),
+      sendUnifiedMediaMessage(chat.device_id, chat.jid, {file, caption, idempotencyKey, skipAgentSignature, asNote}),
     onSuccess: (result, variables) => {
       if (result?.status === 'unknown') {
         toastWithView(t.chats.sendStatusUnknown, {
@@ -154,12 +155,18 @@ export function useMessageActions({
   );
 
   const sendMedia = useCallback(
-    (file: File, caption?: string, skipAgentSignature?: boolean) => {
+    (file: File, caption?: string, skipAgentSignature?: boolean, asNote?: boolean) => {
       const scope = mediaPressScope(
-        chat.connection_id ?? '', chat.device_id, chat.jid, file, caption, skipAgentSignature,
+        chat.connection_id ?? '', chat.device_id, chat.jid, file, caption, skipAgentSignature, asNote,
       );
       sendMediaMutation.mutate({
-        file, caption, skipAgentSignature, idempotencyKey: getPressKey(scope), scope,
+        file,
+        // A video note never carries a caption.
+        caption: asNote ? undefined : caption,
+        skipAgentSignature,
+        asNote,
+        idempotencyKey: getPressKey(scope),
+        scope,
       });
     },
     [chat.connection_id, chat.device_id, chat.jid, sendMediaMutation],

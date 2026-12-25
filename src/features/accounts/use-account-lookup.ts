@@ -5,11 +5,13 @@ import {
   lookupUserAvatar,
   lookupUserCheck,
   lookupUserInfo,
+  lookupUserLid,
 } from '@/api/client';
 import type {
   AvatarResponse,
   BusinessProfileResponse,
   CheckResponse,
+  LidLookupResponse,
   UserInfoResponse,
 } from '@/api/types';
 import {toApiError} from '@/lib/http';
@@ -18,11 +20,11 @@ import {accountErrorMessage} from './account-display';
 import {normalizeSearchInput} from '@/lib/phone';
 import {isBusinessProfileNotFoundCode} from '../../../shared/business-profile.ts';
 
-export type AccountLookupMode = 'info' | 'check' | 'avatar' | 'business';
+export type AccountLookupMode = 'info' | 'check' | 'avatar' | 'business' | 'lid';
 
 // Phase 6.2: lookup state + mutation moved verbatim from src/pages/account.tsx.
 // The page keeps the device/contacts sidebar; this hook owns the detail side.
-export function useAccountLookup(deviceId: string) {
+export function useAccountLookup(deviceId: string, connectionId?: string) {
   const {t} = useI18n();
   const [lookupMode, setLookupMode] = useState<AccountLookupMode>('info');
   const [isPreviewAvatar, setIsPreviewAvatar] = useState(false);
@@ -33,8 +35,14 @@ export function useAccountLookup(deviceId: string) {
   const [checkResult, setCheckResult] = useState<CheckResponse | null>(null);
   const [avatarResult, setAvatarResult] = useState<AvatarResponse | null>(null);
   const [businessResult, setBusinessResult] = useState<BusinessProfileResponse | null>(null);
+  const [lidResult, setLidResult] = useState<LidLookupResponse | null>(null);
 
-  const latestLookupRef = useRef({deviceId: '', mode: 'info' as AccountLookupMode, target: ''});
+  const latestLookupRef = useRef({
+    deviceId: '',
+    connectionId: undefined as string | undefined,
+    mode: 'info' as AccountLookupMode,
+    target: '',
+  });
 
   const resetResults = useCallback(() => {
     setLookupError(null);
@@ -43,57 +51,53 @@ export function useAccountLookup(deviceId: string) {
     setCheckResult(null);
     setAvatarResult(null);
     setBusinessResult(null);
+    setLidResult(null);
   }, []);
 
   const lookupMutation = useMutation({
     mutationFn: async ({
       targetDeviceId,
+      targetConnectionId,
       targetMode,
       rawTarget,
       preview,
       community,
     }: {
       targetDeviceId: string;
+      // The (connection, device) pair: the same device id on two
+      // connections must look up on the gateway the page selected.
+      targetConnectionId?: string;
       targetMode: AccountLookupMode;
       rawTarget: string;
       preview: boolean;
       community: boolean;
     }) => {
       const normalized = normalizeSearchInput(rawTarget) || rawTarget.trim();
+      const base = {targetDeviceId, targetConnectionId, targetMode, rawTarget};
       if (targetMode === 'info') {
-        return {
-          targetDeviceId,
-          targetMode,
-          rawTarget,
-          data: await lookupUserInfo(targetDeviceId, normalized),
-        };
+        return {...base, data: await lookupUserInfo(targetDeviceId, normalized, targetConnectionId)};
       }
       if (targetMode === 'check') {
-        return {
-          targetDeviceId,
-          targetMode,
-          rawTarget,
-          data: await lookupUserCheck(targetDeviceId, normalized),
-        };
+        return {...base, data: await lookupUserCheck(targetDeviceId, normalized, targetConnectionId)};
       }
       if (targetMode === 'avatar') {
         return {
-          targetDeviceId,
-          targetMode,
-          rawTarget,
-          data: await lookupUserAvatar(targetDeviceId, normalized, preview, community),
+          ...base,
+          data: await lookupUserAvatar(targetDeviceId, normalized, preview, community, targetConnectionId),
         };
       }
+      if (targetMode === 'lid') {
+        return {...base, data: await lookupUserLid(targetDeviceId, normalized, targetConnectionId)};
+      }
       return {
-        targetDeviceId,
-        targetMode,
-        rawTarget,
-        data: await lookupBusinessProfile(targetDeviceId, normalized),
+        ...base,
+        data: await lookupBusinessProfile(targetDeviceId, normalized, targetConnectionId),
       };
     },
     onMutate: (vars) => {
       latestLookupRef.current = {
         deviceId: vars.targetDeviceId,
+        connectionId: vars.targetConnectionId,
         mode: vars.targetMode,
         target: vars.rawTarget,
       };
@@ -103,6 +107,7 @@ export function useAccountLookup(deviceId: string) {
       const latest = latestLookupRef.current;
       if (
         res.targetDeviceId !== latest.deviceId ||
+        res.targetConnectionId !== latest.connectionId ||
         res.targetMode !== latest.mode ||
         res.rawTarget !== latest.target
       ) {
@@ -111,12 +116,14 @@ export function useAccountLookup(deviceId: string) {
       if (res.targetMode === 'info') setUserInfoResult(res.data as UserInfoResponse);
       else if (res.targetMode === 'check') setCheckResult(res.data as CheckResponse);
       else if (res.targetMode === 'avatar') setAvatarResult(res.data as AvatarResponse);
+      else if (res.targetMode === 'lid') setLidResult(res.data as LidLookupResponse);
       else setBusinessResult(res.data as BusinessProfileResponse);
     },
     onError: (err, vars) => {
       const latest = latestLookupRef.current;
       if (
         vars.targetDeviceId !== latest.deviceId ||
+        vars.targetConnectionId !== latest.connectionId ||
         vars.targetMode !== latest.mode ||
         vars.rawTarget !== latest.target
       ) {
@@ -152,23 +159,29 @@ export function useAccountLookup(deviceId: string) {
       const mode = modeOverride ?? lookupMode;
       lookupMutation.mutate({
         targetDeviceId: deviceId,
+        targetConnectionId: connectionId,
         targetMode: mode,
         rawTarget: trimmed,
         preview: previewOverride ?? isPreviewAvatar,
         community: communityOverride ?? isCommunityAvatar,
       });
     },
-    [deviceId, isCommunityAvatar, isPreviewAvatar, lookupMode, lookupMutation, t],
+    [connectionId, deviceId, isCommunityAvatar, isPreviewAvatar, lookupMode, lookupMutation, t],
   );
 
   // Called when the sidebar switches device: the in-flight lookup belongs
   // to the old device, so the guard ref is reset and results cleared.
   const resetForDevice = useCallback(
     (nextDeviceId: string) => {
-      latestLookupRef.current = {deviceId: nextDeviceId, mode: lookupMode, target: ''};
+      latestLookupRef.current = {
+        deviceId: nextDeviceId,
+        connectionId,
+        mode: lookupMode,
+        target: '',
+      };
       resetResults();
     },
-    [lookupMode, resetResults],
+    [connectionId, lookupMode, resetResults],
   );
 
   return {
@@ -184,6 +197,7 @@ export function useAccountLookup(deviceId: string) {
     checkResult,
     avatarResult,
     businessResult,
+    lidResult,
     lookupMutation,
     runLookup,
     clearLookupError: useCallback(() => setLookupError(null), []),

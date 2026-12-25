@@ -5,7 +5,10 @@ import type {
   AvatarResponse,
   BusinessProfileResponse,
   CheckResponse,
+  LidLookupResponse,
   PrivacyResponse,
+  PrivacySetting,
+  PrivacySettingValue,
   UserInfoResponse,
 } from '@/api/contracts/profile';
 
@@ -21,6 +24,26 @@ export async function getAccountPrivacy(
   const res = await results<PrivacyResponse | null>(
     http.get(`/devices/${enc(deviceId)}/user/privacy`, {
       params: {connection_id: connectionId || undefined},
+    }),
+  );
+  return res ?? {};
+}
+
+/**
+ * Change one privacy setting (`accounts:privacy` server-side).
+ * Returns the full updated settings, like the GET above.
+ */
+export async function updateAccountPrivacy<S extends PrivacySetting>(
+  deviceId: string,
+  setting: S,
+  value: PrivacySettingValue<S>,
+  connectionId?: string,
+): Promise<PrivacyResponse> {
+  const res = await results<PrivacyResponse | null>(
+    http.post(`/devices/${enc(deviceId)}/user/privacy`, {
+      setting,
+      value,
+      ...(connectionId ? {connection_id: connectionId} : {}),
     }),
   );
   return res ?? {};
@@ -95,17 +118,51 @@ export function lookupUserAvatar(
   );
 }
 
-export function lookupUserInfo(deviceId: string, phone: string): Promise<UserInfoResponse> {
-  return results(http.get(`/devices/${enc(deviceId)}/user/info`, {params: {phone}}));
+export function lookupUserInfo(
+  deviceId: string,
+  phone: string,
+  connectionId?: string,
+): Promise<UserInfoResponse> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/user/info`, {
+      params: {phone, connection_id: connectionId || undefined},
+    }),
+  );
 }
 
-export function lookupUserCheck(deviceId: string, phone: string): Promise<CheckResponse> {
-  return results(http.get(`/devices/${enc(deviceId)}/user/check`, {params: {phone}}));
+export function lookupUserCheck(
+  deviceId: string,
+  phone: string,
+  connectionId?: string,
+): Promise<CheckResponse> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/user/check`, {
+      params: {phone, connection_id: connectionId || undefined},
+    }),
+  );
 }
 
 export function lookupBusinessProfile(
   deviceId: string,
   phone: string,
+  connectionId?: string,
 ): Promise<BusinessProfileResponse> {
-  return results(http.get(`/devices/${enc(deviceId)}/user/business-profile`, {params: {phone}}));
+  return results(
+    http.get(`/devices/${enc(deviceId)}/user/business-profile`, {
+      params: {phone, connection_id: connectionId || undefined},
+    }),
+  );
+}
+
+/** Resolve a phone number to its LID/PN pair on this device/connection. */
+export function lookupUserLid(
+  deviceId: string,
+  phone: string,
+  connectionId?: string,
+): Promise<LidLookupResponse> {
+  return results(
+    http.get(`/devices/${enc(deviceId)}/user/lid`, {
+      params: {phone, connection_id: connectionId || undefined},
+    }),
+  );
 }
