@@ -44,7 +44,7 @@ export default function AccountPage() {
   const [lookupTarget, setLookupTarget] = useState('');
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
-  const lookup = useAccountLookup(deviceId);
+  const lookup = useAccountLookup(deviceId, connectionId);
 
   const contactsQuery = useQuery({
     // Task 2.7 (U13): the key is tagged with the scoped pair — the same

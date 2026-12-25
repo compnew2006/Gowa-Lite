@@ -5,6 +5,8 @@ import {
   Building2,
   Camera,
   CheckCircle2,
+  Copy,
+  Fingerprint,
   Loader2,
   MessagesSquare,
   Search,
@@ -13,6 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import {Link} from 'react-router-dom';
+import {toast} from 'sonner';
+import {copyTextWithFallback} from '@/lib/clipboard';
 import {ContactAvatar} from '@/components/contact-avatar';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -61,6 +65,7 @@ export function AccountLookupDetail({
     checkResult,
     avatarResult,
     businessResult,
+    lidResult,
     lookupMutation,
     runLookup,
   } = lookup;
@@ -153,6 +158,7 @@ export function AccountLookupDetail({
             {id: 'check', label: t.account.lookupModeCheck, icon: UserCheck},
             {id: 'avatar', label: t.account.lookupModeAvatar, icon: Camera},
             {id: 'business', label: t.account.lookupModeBusiness, icon: Building2},
+            {id: 'lid', label: t.account.lookupModeLid, icon: Fingerprint},
           ] as const
         ).map((mode) => {
           const Icon = mode.icon;
@@ -329,6 +335,46 @@ export function AccountLookupDetail({
                 <p className="text-xs text-muted-foreground">{t.account.noAvatarFound}</p>
               )}
             </div>
+          )}
+
+          {lookupMode === 'lid' && lidResult && (
+            <dl className="divide-y divide-border rounded-xl border border-border bg-card text-sm">
+              {(
+                [
+                  {label: t.account.lidLabel, value: lidResult.lid},
+                  {label: t.account.pnLabel, value: lidResult.pn},
+                ] as const
+              ).map((row) => (
+                <div key={row.label} className="flex items-center justify-between gap-4 px-5 py-3">
+                  <dt className="shrink-0 text-muted-foreground">{row.label}</dt>
+                  <dd className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-mono text-xs text-foreground" dir="ltr">
+                      {row.value || '—'}
+                    </span>
+                    {row.value && (
+                      <button
+                        type="button"
+                        aria-label={`${t.account.lidCopy} ${row.label}`}
+                        title={`${t.account.lidCopy} ${row.label}`}
+                        onClick={() => {
+                          void copyTextWithFallback(row.value).then((ok) =>
+                            ok
+                              ? toast.success(t.account.lidCopiedToast)
+                              : toast.error(t.account.lidCopyFailedToast),
+                          );
+                        }}
+                        className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <Copy className="size-3.5" />
+                      </button>
+                    )}
+                  </dd>
+                </div>
+              ))}
+              {!lidResult.lid && !lidResult.pn && (
+                <p className="px-5 py-3 text-xs text-muted-foreground">{t.account.lidEmpty}</p>
+              )}
+            </dl>
           )}
 
           {lookupMode === 'business' && businessResult && (

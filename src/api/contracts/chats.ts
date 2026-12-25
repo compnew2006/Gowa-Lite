@@ -34,6 +34,12 @@ export interface ChatAssignmentSummary {
 
 export type MuteDuration = '8h' | '1w' | 'always' | 'unmute';
 
+/**
+ * Recording presence (`POST /api/unified/chats/:deviceId/:jid/presence`).
+ * Presence only — no audio is recorded or uploaded.
+ */
+export type ChatPresenceAction = 'recording' | 'stop';
+
 export interface ChatListSummary {
   id: number;
   name: string;

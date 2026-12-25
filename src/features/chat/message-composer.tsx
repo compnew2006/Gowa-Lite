@@ -16,6 +16,7 @@ import {
   Loader2,
   Lock,
   MessageSquareText,
+  Mic,
   Music,
   Paperclip,
   RotateCcw,
@@ -100,6 +101,12 @@ export function MessageComposer({
   agentNameSettings,
   skipAgentSignature = false,
   onSkipAgentSignatureChange,
+  recordingPresence = false,
+  recordingPresencePending = false,
+  onToggleRecordingPresence,
+  videoNote,
+  onVideoNoteChange,
+  allowVideoNote = true,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   deviceDisplayName: string;
@@ -129,12 +136,46 @@ export function MessageComposer({
   agentNameSettings?: AgentNameSettings;
   skipAgentSignature?: boolean;
   onSkipAgentSignatureChange?: (skip: boolean) => void;
+  // Recording presence (presence only — no audio is recorded).
+  // The button renders only when the parent wires the toggle.
+  recordingPresence?: boolean;
+  recordingPresencePending?: boolean;
+  onToggleRecordingPresence?: () => void;
+  // Circular video note for a video attachment (no caption).
+  // Controlled by the parent when provided; internal otherwise.
+  videoNote?: boolean;
+  onVideoNoteChange?: (videoNote: boolean) => void;
+  // False for status/newsletter chats, where a video note is not
+  // a thing — the toggle never renders there.
+  allowVideoNote?: boolean;
 }) {
   const {lang, t} = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
+  const [internalVideoNote, setInternalVideoNote] = useState(false);
+  const videoNoteActive = videoNote ?? internalVideoNote;
+  const setVideoNote = onVideoNoteChange ?? setInternalVideoNote;
+  // A new/removed attachment is a new draft: the video-note choice
+  // never carries over to the next file.
+  const previousAttachmentRef = useRef<File | null>(attachment);
+  useEffect(() => {
+    if (previousAttachmentRef.current !== attachment) {
+      previousAttachmentRef.current = attachment;
+      if (videoNoteActive) setVideoNote(false);
+    }
+  }, [attachment, setVideoNote, videoNoteActive]);
+  // Never stay locked in video-note mode without a video attachment
+  // it applies to (status/newsletter, non-video file, removal).
+  useEffect(() => {
+    if (
+      videoNoteActive &&
+      (!allowVideoNote || !attachment?.type.startsWith('video/'))
+    ) {
+      setVideoNote(false);
+    }
+  }, [allowVideoNote, attachment, setVideoNote, videoNoteActive]);
   // Last known cursor/selection in the composer input. Clicking the emoji
   // toggle or an emoji blurs the input, so the selection is tracked on
   // select/click/key/change instead of being read only at insert time.
@@ -475,6 +516,45 @@ export function MessageComposer({
         </div>
       )}
 
+      {attachment && isVideoAttachment && allowVideoNote && canWrite && (
+        <div className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xs">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {t.chats.videoNoteHint}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={videoNoteActive}
+            disabled={!isDeviceReady || isSending}
+            onClick={() => {
+              const next = !videoNoteActive;
+              setVideoNote(next);
+              // A video note has no caption: clear the draft so it
+              // cannot ride along or confuse the send.
+              if (next) onDraftChange('');
+            }}
+            className={`shrink-0 cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40 ${
+              videoNoteActive
+                ? 'border-primary/60 bg-accent/60 text-foreground'
+                : 'border-border text-muted-foreground hover:bg-muted/40'
+            }`}
+          >
+            {t.chats.videoNoteToggle}
+          </button>
+        </div>
+      )}
+
+      {recordingPresence && canWrite && (
+        <div
+          role="status"
+          className="mx-auto mb-2 flex max-w-4xl items-center gap-2 rounded-xl border border-destructive/30 bg-card/95 px-3 py-1.5 text-xs text-destructive"
+        >
+          <span className="size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse" />
+          <span>{t.chats.recordingPresenceActive}</span>
+        </div>
+      )}
+
       <div className="relative mx-auto max-w-4xl">
         {canWrite && emojiOpen && (
           <EmojiPicker onSelect={insertEmoji} onClose={() => setEmojiOpen(false)} />
@@ -514,7 +594,7 @@ export function MessageComposer({
             <button
               type="button"
               data-emoji-toggle
-              disabled={!isDeviceReady || isSending}
+              disabled={!isDeviceReady || isSending || videoNoteActive}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setCannedOpen(false);
@@ -531,7 +611,7 @@ export function MessageComposer({
             <button
               type="button"
               data-canned-toggle
-              disabled={!isDeviceReady || isSending}
+              disabled={!isDeviceReady || isSending || videoNoteActive}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setEmojiOpen(false);
@@ -546,21 +626,54 @@ export function MessageComposer({
               <MessageSquareText className="size-4" />
             </button>
 
+            {onToggleRecordingPresence && (
+              <button
+                type="button"
+                data-recording-presence-toggle
+                aria-pressed={recordingPresence}
+                disabled={!isDeviceReady || isSending || recordingPresencePending}
+                onClick={onToggleRecordingPresence}
+                title={
+                  recordingPresence
+                    ? t.chats.recordingPresenceStop
+                    : t.chats.recordingPresenceStart
+                }
+                aria-label={
+                  recordingPresence
+                    ? t.chats.recordingPresenceStop
+                    : t.chats.recordingPresenceStart
+                }
+                className={`flex size-8 shrink-0 sm:size-9 cursor-pointer items-center justify-center rounded-full motion-control focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40 ${
+                  recordingPresence
+                    ? 'bg-destructive text-white hover:bg-destructive/90'
+                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                }`}
+              >
+                {recordingPresencePending ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Mic className="size-4" />
+                )}
+              </button>
+            )}
+
             <textarea
               ref={inputRef}
               rows={1}
               placeholder={
                 !isDeviceReady
                   ? t.chats.accountCurrentlyOffline
-                  : attachment
-                    ? t.chats.captionPlaceholder
+                  : videoNoteActive
+                    ? t.chats.videoNoteCaptionPlaceholder
+                    : attachment
+                      ? t.chats.captionPlaceholder
                     : isNarrow
                       ? t.chats.replyPlaceholderShort
                       : t.chats.replyPlaceholder(deviceDisplayName)
               }
               title={isNarrow ? t.chats.replyPlaceholder(deviceDisplayName) : undefined}
               value={draft}
-              disabled={!isDeviceReady || isSending}
+              disabled={!isDeviceReady || isSending || videoNoteActive}
               onChange={(event) => {
                 onDraftChange(event.target.value);
                 recordSelection();
@@ -574,7 +687,10 @@ export function MessageComposer({
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 } else if (event.key === 'Escape') {
-                  if (emojiOpen) {
+                  if (recordingPresence && onToggleRecordingPresence) {
+                    event.preventDefault();
+                    onToggleRecordingPresence();
+                  } else if (emojiOpen) {
                     event.preventDefault();
                     setEmojiOpen(false);
                   } else if (cannedOpen) {
